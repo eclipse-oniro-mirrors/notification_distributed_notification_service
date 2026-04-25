@@ -21,7 +21,10 @@ ohos_fuzztest("TlvboxFuzzTest") {
   module_out_path = "distributed_notification_service/distributed_notification_service"
 
   include_dirs = [
+    "${services_path}/ans/include",
+    "${services_path}/distributed/include",
     "${services_path}/distributed/include/tlv_box",
+    "${frameworks_path}/core/common/include",
   ]
   cflags = [
     "-g",
@@ -29,14 +32,23 @@ ohos_fuzztest("TlvboxFuzzTest") {
     "-Wno-unused-variable",
     "-fno-omit-frame-pointer",
   ]
-  sources = [ "tlvbox_fuzzer.cpp" ]
+  sources = [
+    "tlvbox_fuzzer.cpp",
+    "${services_path}/distributed/src/tlv_box/tlv_box.cpp",
+  ]
 
-  deps = [ "${services_path}/distributed:libdans" ]
+  deps = [ "${frameworks_module_ans_path}:ans_innerkits" ]
+
+  configs = [
+    "${services_path}/distributed/:ans_distributed_config",
+    "${frameworks_module_ans_path}:ans_innerkits_public_config",
+  ]
 
   external_deps = [
     "c_utils:utils",
     "hilog:libhilog",
     "ipc:ipc_core",
+    "zlib:libz",
   ]
 }
 ###############################################################################
