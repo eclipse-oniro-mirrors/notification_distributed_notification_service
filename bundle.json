@@ -72,7 +72,7 @@
     ],
     "rom": "3000KB",
     "ram": "16000KB",
-    "hisysevent_config":[
+    "hisysevent_config": [
       "//base/notification/distributed_notification_service/hisysevent.yaml",
       "//base/notification/distributed_notification_service/hisysevent_notification_ue.yaml"
     ],
@@ -142,9 +142,7 @@
     },
     "build": {
       "group_type": {
-        "base_group": [
-
-        ],
+        "base_group": [],
         "fwk_group": [
           "//base/notification/distributed_notification_service/frameworks/ans:ans_client",
           "//base/notification/distributed_notification_service/frameworks/js/napi:napi_extension_subscription",
@@ -170,34 +168,34 @@
           "header": {
             "header_base": "//base/notification/distributed_notification_service/interfaces/inner_api",
             "header_files": [
-                "badge_number_callback_data.h",
-                "enabled_notification_callback_data.h",
-                "message_user.h",
-                "notification.h",
-                "notification_action_button.h",
-                "notification_basic_content.h",
-                "notification_bundle_option.h",
-                "notification_content.h",
-                "notification_conversational_content.h",
-                "notification_conversational_message.h",
-                "notification_disable.h",
-                "notification_distributed_options.h",
-                "notification_do_not_disturb_date.h",
-                "notification_flags.h",
-                "notification_helper.h",
-                "notification_long_text_content.h",
-                "notification_media_content.h",
-                "notification_multiline_content.h",
-                "notification_normal_content.h",
-                "notification_picture_content.h",
-                "notification_request.h",
-                "notification_slot.h",
-                "notification_sorting.h",
-                "notification_sorting_map.h",
-                "notification_subscribe_info.h",
-                "notification_subscriber.h",
-                "notification_template.h",
-                "notification_user_input.h"
+              "badge_number_callback_data.h",
+              "enabled_notification_callback_data.h",
+              "message_user.h",
+              "notification.h",
+              "notification_action_button.h",
+              "notification_basic_content.h",
+              "notification_bundle_option.h",
+              "notification_content.h",
+              "notification_conversational_content.h",
+              "notification_conversational_message.h",
+              "notification_disable.h",
+              "notification_distributed_options.h",
+              "notification_do_not_disturb_date.h",
+              "notification_flags.h",
+              "notification_helper.h",
+              "notification_long_text_content.h",
+              "notification_media_content.h",
+              "notification_multiline_content.h",
+              "notification_normal_content.h",
+              "notification_picture_content.h",
+              "notification_request.h",
+              "notification_slot.h",
+              "notification_sorting.h",
+              "notification_sorting_map.h",
+              "notification_subscribe_info.h",
+              "notification_subscriber.h",
+              "notification_template.h",
+              "notification_user_input.h"
             ]
           },
           "name": "//base/notification/distributed_notification_service/frameworks/ans:ans_innerkits"
@@ -205,9 +203,7 @@
         {
           "header": {
             "header_base": "//base/notification/distributed_notification_service/frameworks/cj/ffi/include",
-            "header_files": [
-
-            ]
+            "header_files": []
           },
           "name": "//base/notification/distributed_notification_service/frameworks/cj/ffi:cj_notification_manager_ffi"
         }
@@ -228,7 +224,10 @@
         "//base/notification/distributed_notification_service/test:systemtest",
         "//base/notification/distributed_notification_service/tools:unittest",
         "//base/notification/distributed_notification_service/test/bechmarktest:benchmarktest",
-        "//base/notification/distributed_notification_service/test/fuzztest:fuzztest"
+        "//base/notification/distributed_notification_service/test/fuzztest:fuzztest",
+        "//base/notification/distributed_notification_service/test/fuzztest/distributedpublishservicev2_fuzzer:fuzztest",
+        "//base/notification/distributed_notification_service/test/fuzztest/notificationshellcommand_fuzzer:fuzztest",
+        "//base/notification/distributed_notification_service/test/fuzztest/distributeddeviceservice_fuzzer:fuzztest"
       ]
     }
   }
