@@ -432,6 +432,7 @@ void FillRequestBoxButtons(const sptr<Notification::NotificationRequest> &reques
     }
 }
 
+#ifndef DISTRIBUTED_FEATURE_MASTER
 void FillRequestFromReminderFields(const Notification::NotificationRequestBox &box,
     const sptr<Notification::NotificationRequest> &request)
 {
@@ -625,6 +626,7 @@ void FillRequestFromContent(const Notification::NotificationRequestBox &box,
     content->SetExtraInfo(std::make_shared<AAFwk::WantParams>());
     request->SetContent(std::make_shared<Notification::NotificationContent>(content));
 }
+#endif
 
 void PrepareDevices(FuzzedDataProvider &fdp)
 {
