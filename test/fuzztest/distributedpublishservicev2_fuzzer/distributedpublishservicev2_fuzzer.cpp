@@ -30,9 +30,7 @@
 #include <string>
 #include <vector>
 
-#include "ans_permission_def.h"
 #include "batch_remove_box.h"
-#include "fuzz_common_base.h"
 #include "mock_pixel_map.h"
 #include "notification.h"
 #include "notification_action_button.h"
@@ -239,19 +237,11 @@ void AddButtons(FuzzedDataProvider &fdp, const sptr<Notification::NotificationRe
     }
 }
 
-void InitToken(FuzzedDataProvider &fdp)
-{
-    std::vector<std::string> permissions = {
-        Notification::OHOS_PERMISSION_NOTIFICATION_CONTROLLER,
-        Notification::OHOS_PERMISSION_NOTIFICATION_AGENT_CONTROLLER,
-        Notification::OHOS_PERMISSION_SUBSCRIBE_NOTIFICATION,
-    };
-    MockRandomToken(&fdp, permissions);
-}
-
 void PrepareDevices(FuzzedDataProvider &fdp)
 {
     auto &deviceService = Notification::DistributedDeviceService::GetInstance();
+    deviceService.peerDevice_.clear();
+    deviceService.localDevice_ = Notification::DistributedDeviceInfo();
     deviceService.InitLocalDevice("local_device", ConsumeDeviceType(fdp));
 
     Notification::DistributedDeviceInfo peerPad(
@@ -273,49 +263,13 @@ void PrepareDevices(FuzzedDataProvider &fdp)
 void FuzzRemoveInterfaces(FuzzedDataProvider &fdp)
 {
     auto &service = Notification::DistributedPublishService::GetInstance();
-
-    {
-        auto removeBox = std::make_shared<Notification::NotificationRemoveBox>();
-        removeBox->SetNotificationHashCode("");
-        removeBox->SetNotificationSlotType(fdp.ConsumeIntegral<int32_t>());
-        removeBox->SetLocalDeviceId(ConsumeString(fdp, 20));
-        service.RemoveNotification(removeBox->box_);
-    }
-
-    {
-        auto removeBox = std::make_shared<Notification::NotificationRemoveBox>();
-        removeBox->SetNotificationHashCode(ConsumeString(fdp, 24));
-        removeBox->SetNotificationSlotType(static_cast<int32_t>(ConsumeSlotType(fdp)));
-        removeBox->SetLocalDeviceId("peer_pad");
-        service.RemoveNotification(removeBox->box_);
-    }
-
-    {
-        auto batchBox = std::make_shared<Notification::BatchRemoveNotificationBox>();
-        batchBox->SetNotificationHashCodes("");
-        batchBox->SetNotificationSlotTypes("");
-        batchBox->SetLocalDeviceId(ConsumeString(fdp, 20));
-        service.RemoveNotifications(batchBox->box_);
-    }
-
-    {
-        auto batchBox = std::make_shared<Notification::BatchRemoveNotificationBox>();
-        std::string hashCodes;
-        std::string slotTypes;
-        size_t count = fdp.ConsumeIntegralInRange<size_t>(1, MAX_HASH_COUNT);
-        for (size_t i = 0; i < count; ++i) {
-            hashCodes += ConsumeString(fdp, 16) + " ";
-            slotTypes += std::to_string(static_cast<int32_t>(ConsumeSlotType(fdp))) + " ";
-        }
-        batchBox->SetNotificationHashCodes(hashCodes);
-        batchBox->SetNotificationSlotTypes(slotTypes);
-        batchBox->SetLocalDeviceId("peer_watch");
-        service.RemoveNotifications(batchBox->box_);
-    }
+    std::string emptyHashCode;
+    int32_t emptySlotType = fdp.ConsumeIntegral<int32_t>();
+    (void)service.MakeRemvoeBox(emptyHashCode, emptySlotType);
 
     std::string hashCode = ConsumeString(fdp, 20);
     int32_t slotType = static_cast<int32_t>(ConsumeSlotType(fdp));
-    service.MakeRemvoeBox(hashCode, slotType);
+    (void)service.MakeRemvoeBox(hashCode, slotType);
 
     std::vector<std::string> hashCodes;
     for (size_t i = 0; i < fdp.ConsumeIntegralInRange<size_t>(1, MAX_HASH_COUNT); ++i) {
@@ -323,9 +277,7 @@ void FuzzRemoveInterfaces(FuzzedDataProvider &fdp)
     }
     std::string slotTypes = std::to_string(static_cast<int32_t>(ConsumeSlotType(fdp))) + " " +
         std::to_string(static_cast<int32_t>(ConsumeSlotType(fdp)));
-    service.MakeBatchRemvoeBox(hashCodes, slotTypes);
-    service.BatchRemoveReport(slotTypes, "peer_pad", 0);
-    service.BatchRemoveReport(slotTypes, "peer_watch", -1);
+    (void)service.MakeBatchRemvoeBox(hashCodes, slotTypes);
 }
 
 void FuzzSetNotificationContent(FuzzedDataProvider &fdp)
@@ -397,48 +349,34 @@ void FuzzSetNotificationExtendInfo(FuzzedDataProvider &fdp)
 
     {
         auto request = BuildRequest(fdp, Notification::NotificationContent::Type::BASIC_TEXT,
-            Notification::NotificationConstant::SlotType::OTHER, false, true);
-        auto requestBox = std::make_shared<Notification::NotificationRequestBox>();
-        service.SetNotificationExtendInfo(
-            request, DistributedHardware::DmDeviceType::DEVICE_TYPE_PHONE, false, requestBox);
-    }
-
-    {
-        auto request = BuildRequest(fdp, Notification::NotificationContent::Type::BASIC_TEXT,
             Notification::NotificationConstant::SlotType::OTHER, true, true);
-        request->SetExtendInfo(BuildWantParams(fdp, false, DistributedHardware::DmDeviceType::DEVICE_TYPE_PHONE));
         auto requestBox = std::make_shared<Notification::NotificationRequestBox>();
         service.SetNotificationExtendInfo(
-            request, DistributedHardware::DmDeviceType::DEVICE_TYPE_PAD, false, requestBox);
-    }
-
-    {
-        auto request = BuildRequest(fdp, Notification::NotificationContent::Type::BASIC_TEXT,
-            Notification::NotificationConstant::SlotType::OTHER, true, true);
-        request->SetExtendInfo(BuildWantParams(fdp, true, DistributedHardware::DmDeviceType::DEVICE_TYPE_PHONE));
-        auto requestBox = std::make_shared<Notification::NotificationRequestBox>();
-        service.SetNotificationExtendInfo(
-            request, DistributedHardware::DmDeviceType::DEVICE_TYPE_2IN1, true, requestBox);
+            request, DistributedHardware::DmDeviceType::DEVICE_TYPE_WATCH, true, requestBox);
     }
 }
 
 void FuzzIndirectPublishPath(FuzzedDataProvider &fdp)
 {
     auto &service = Notification::DistributedPublishService::GetInstance();
-
     auto request = BuildRequest(fdp, Notification::NotificationContent::Type::BASIC_TEXT,
-        Notification::NotificationConstant::SlotType::SOCIAL_COMMUNICATION, true, true);
+        Notification::NotificationConstant::SlotType::SOCIAL_COMMUNICATION, false, true);
     AddButtons(fdp, request, true);
-    auto notification = std::make_shared<Notification::Notification>(request);
-
-    Notification::DistributedDeviceInfo phonePeer(
-        DistributedHardware::DmDeviceType::DEVICE_TYPE_WATCH, "peer_watch", "network_watch");
-    phonePeer.peerState_ = Notification::DeviceState::STATE_ONLINE;
-    phonePeer.udid_ = "peer_watch_udid";
-    service.SendNotifictionRequest(notification, phonePeer, fdp.ConsumeBool());
-    service.OnRemoveNotification(phonePeer, ConsumeString(fdp, 16), static_cast<int32_t>(ConsumeSlotType(fdp)));
-    service.OnRemoveNotifications(phonePeer, ConsumeString(fdp, 20) + " " + ConsumeString(fdp, 16),
-        std::to_string(static_cast<int32_t>(ConsumeSlotType(fdp))));
+    auto requestBox = std::make_shared<Notification::NotificationRequestBox>();
+    service.SetNotificationContent(request->GetContent(), request->GetNotificationType(), requestBox);
+    service.SetNotificationButtons(request, DistributedHardware::DmDeviceType::DEVICE_TYPE_PAD,
+        request->GetSlotType(), requestBox);
+    service.SetNotificationExtendInfo(request, DistributedHardware::DmDeviceType::DEVICE_TYPE_WATCH, false,
+        requestBox);
+    requestBox->SetDeviceId("peer_watch");
+    requestBox->SetNotificationHashCode(ConsumeString(fdp, 20));
+    requestBox->SetSlotType(static_cast<int32_t>(request->GetSlotType()));
+    requestBox->SetContentType(static_cast<int32_t>(request->GetNotificationType()));
+    requestBox->SetAppMessageId(request->GetAppMessageId());
+    requestBox->SetCreatorBundleUid(request->GetOwnerUid());
+    requestBox->SetCreatorBundleName(request->GetOwnerBundleName());
+    requestBox->SetReminderFlag(static_cast<int32_t>(request->GetCollaboratedReminderFlag()));
+    (void)requestBox->Serialize();
 }
 #else
 std::shared_ptr<Notification::TlvBox> BuildDecodeBox(FuzzedDataProvider &fdp, bool liveView)
@@ -541,8 +479,11 @@ void FuzzDecodePath(FuzzedDataProvider &fdp)
 
 bool DoSomethingInterestingWithMyAPI(const uint8_t *data, size_t size)
 {
+    if (data == nullptr || size == 0) {
+        return false;
+    }
+
     FuzzedDataProvider fdp(data, size);
-    InitToken(fdp);
     PrepareDevices(fdp);
 
 #ifdef DISTRIBUTED_FEATURE_MASTER

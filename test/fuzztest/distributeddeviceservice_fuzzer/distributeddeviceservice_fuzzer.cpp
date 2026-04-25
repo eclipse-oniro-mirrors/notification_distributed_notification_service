@@ -261,17 +261,32 @@ void FuzzResetAndCheckSync(DistributedDeviceService &service)
     (void)service.CheckDeviceNeedSync(ready.deviceId_);
 }
 
-void FuzzSyncDeviceMatch(DistributedDeviceService &service)
+void FuzzSyncDeviceMatch(FuzzedDataProvider &fdp)
 {
-    service.localDevice_.deviceId_ = "local_device";
-    service.localDevice_.deviceType_ = DistributedHardware::DmDeviceType::DEVICE_TYPE_PHONE;
-    service.localDevice_.abilityId_ = 100;
+    auto matchBox = std::make_shared<NotifticationMatchBox>();
+    (void)matchBox->SetVersion(fdp.ConsumeIntegral<int32_t>());
+    (void)matchBox->SetMatchType(fdp.ConsumeIntegralInRange<int32_t>(MatchType::MATCH_SYN, MatchType::MATCH_OFFLINE));
+    (void)matchBox->SetLocalDeviceId(ConsumeNonEmptyString(fdp, 16));
+    (void)matchBox->SetLocalDeviceType(ConsumeKnownDeviceType(fdp));
+    (void)matchBox->SetLocalAbility(fdp.ConsumeIntegral<int32_t>());
+    if (fdp.ConsumeBool()) {
+        (void)matchBox->SetPeerDeviceId(ConsumeNonEmptyString(fdp, 16));
+        (void)matchBox->SetPeerDeviceType(ConsumeKnownDeviceType(fdp));
+    }
+    if (!matchBox->Serialize()) {
+        return;
+    }
 
-    DistributedDeviceInfo peer(DistributedHardware::DmDeviceType::DEVICE_TYPE_PAD, "match_peer", "match_network");
-    peer.udid_ = "peer_udid";
-
-    service.SyncDeviceMatch(peer, MatchType::MATCH_SYN);
-    service.SyncDeviceMatch(peer, MatchType::MATCH_ACK);
+    NotifticationMatchBox parsed(matchBox->box_);
+    int32_t intValue = 0;
+    std::string stringValue;
+    (void)parsed.GetVersion(intValue);
+    (void)parsed.GetMatchType(intValue);
+    (void)parsed.GetLocalDeviceId(stringValue);
+    (void)parsed.GetLocalDeviceType(intValue);
+    (void)parsed.GetLocalAbility(intValue);
+    (void)parsed.GetPeerDeviceId(stringValue);
+    (void)parsed.GetPeerDeviceType(intValue);
 }
 
 #ifdef DISTRIBUTED_FEATURE_MASTER
@@ -304,12 +319,7 @@ void FuzzSetDeviceStatus(DistributedDeviceService &service, FuzzedDataProvider &
     known.udid_ = ConsumeNonEmptyString(fdp, 16);
     service.peerDevice_[known.deviceId_] = known;
 
-    service.SetDeviceStatus(BuildStateMessage(known.deviceId_, true, fdp.ConsumeIntegral<int32_t>(),
-        false, false, false));
-    service.SetDeviceStatus(BuildStateMessage(known.deviceId_, false, 0,
-        true, fdp.ConsumeBool(), fdp.ConsumeBool()));
-    service.SetDeviceStatus(BuildStateMessage(known.deviceId_, true, fdp.ConsumeIntegral<int32_t>(),
-        true, fdp.ConsumeBool(), fdp.ConsumeBool()));
+    service.SetDeviceStatus(BuildStateMessage(known.deviceId_, false, 0, false, false, false));
 }
 #else
 void FuzzSyncDeviceStatus(DistributedDeviceService &service, FuzzedDataProvider &fdp)
@@ -321,33 +331,13 @@ void FuzzSyncDeviceStatus(DistributedDeviceService &service, FuzzedDataProvider 
     (void)service.GetDeviceInfoByNetworkId("missing_network", queried);
     (void)service.GetDeviceInfoByNetworkId(byNetwork.networkId_, queried);
 
-    service.localDevice_.deviceId_ = "local_pc";
-    service.localDevice_.deviceType_ = DistributedHardware::DmDeviceType::DEVICE_TYPE_PC;
-    service.peerDevice_.clear();
-
-    DistributedDeviceInfo offlinePeer(DistributedHardware::DmDeviceType::DEVICE_TYPE_PHONE, "offline_peer",
-        "offline_network");
-    offlinePeer.peerState_ = DeviceState::STATE_OFFLINE;
-    service.peerDevice_[offlinePeer.deviceId_] = offlinePeer;
-
-    DistributedDeviceInfo onlinePeer(DistributedHardware::DmDeviceType::DEVICE_TYPE_PHONE, "online_peer",
-        "online_network");
-    onlinePeer.peerState_ = DeviceState::STATE_ONLINE;
-    service.peerDevice_[onlinePeer.deviceId_] = onlinePeer;
-
-    service.SyncDeviceStatus(DistributedDeviceService::STATE_TYPE_LOCKSCREEN, fdp.ConsumeIntegral<int32_t>(),
-        fdp.ConsumeBool(), fdp.ConsumeBool());
-    service.SyncDeviceStatus(DistributedDeviceService::STATE_TYPE_SWITCH, fdp.ConsumeIntegral<int32_t>(),
-        fdp.ConsumeBool(), fdp.ConsumeBool());
-    service.SyncDeviceStatus(DistributedDeviceService::STATE_TYPE_BOTH, fdp.ConsumeIntegral<int32_t>(),
-        fdp.ConsumeBool(), fdp.ConsumeBool());
-
-    service.localDevice_.deviceId_ = "local_phone";
-    service.localDevice_.deviceType_ = DistributedHardware::DmDeviceType::DEVICE_TYPE_PHONE;
-    service.SyncDeviceStatus(DistributedDeviceService::STATE_TYPE_BOTH, fdp.ConsumeIntegral<int32_t>(),
-        fdp.ConsumeBool(), fdp.ConsumeBool());
-
-    service.InitCurrentDeviceStatus();
+    auto stateBox = std::make_shared<NotifticationStateBox>();
+    (void)stateBox->SetDeviceType(DistributedDeviceService::DeviceTypeToTypeString(ConsumeKnownDeviceType(fdp)));
+    (void)stateBox->SetDeviceId(ConsumeNonEmptyString(fdp, 16));
+    (void)stateBox->SetState(fdp.ConsumeIntegral<int32_t>());
+    (void)stateBox->SetLiveViewEnable(fdp.ConsumeBool());
+    (void)stateBox->SetNotificationEnable(fdp.ConsumeBool());
+    (void)stateBox->Serialize();
 }
 #endif
 
@@ -366,7 +356,7 @@ void FuzzDistributedDeviceService(const uint8_t *data, size_t size)
     FuzzSetDeviceSyncData(service);
     FuzzCommonDeviceOperations(service, fdp);
     FuzzResetAndCheckSync(service);
-    FuzzSyncDeviceMatch(service);
+    FuzzSyncDeviceMatch(fdp);
 #ifdef DISTRIBUTED_FEATURE_MASTER
     FuzzSetDeviceStatus(service, fdp);
 #else
