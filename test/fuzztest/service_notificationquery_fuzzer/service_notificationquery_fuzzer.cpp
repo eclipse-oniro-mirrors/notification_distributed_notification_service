@@ -22,6 +22,12 @@
 #include <vector>
 #include <string>
 
+namespace {
+    constexpr int32_t LOOP_INDEX_START = 0;
+    constexpr int32_t MAX_EXTRA_INFO_KEYS_PRIMARY = 5;
+    constexpr int32_t MAX_EXTRA_INFO_KEYS_SECONDARY = 3;
+}
+
 namespace OHOS {
 namespace Notification {
     bool DoSomethingInterestingWithMyAPI(FuzzedDataProvider *fuzzData)
@@ -36,8 +42,8 @@ namespace Notification {
         // GetActiveNotificationByFilter: query active notifications with rich multi-field filter
         // Covers: bundle option, notification id, label, userId, and arbitrary extra info keys
         std::vector<std::string> extraInfoKeys;
-        int32_t keyCount = fuzzData->ConsumeIntegralInRange<int32_t>(0, 5);
-        for (int32_t i = 0; i < keyCount; ++i) {
+        int32_t keyCount = fuzzData->ConsumeIntegralInRange<int32_t>(LOOP_INDEX_START, MAX_EXTRA_INFO_KEYS_PRIMARY);
+        for (int32_t i = LOOP_INDEX_START; i < keyCount; ++i) {
             extraInfoKeys.emplace_back(fuzzData->ConsumeRandomLengthString());
         }
         sptr<NotificationRequest> filteredRequest;
@@ -88,8 +94,8 @@ namespace Notification {
         int32_t userId2 = fuzzData->ConsumeIntegral<int32_t>();
 
         std::vector<std::string> extraInfoKeys2;
-        int32_t keyCount2 = fuzzData->ConsumeIntegralInRange<int32_t>(0, 3);
-        for (int32_t i = 0; i < keyCount2; ++i) {
+        int32_t keyCount2 = fuzzData->ConsumeIntegralInRange<int32_t>(LOOP_INDEX_START, MAX_EXTRA_INFO_KEYS_SECONDARY);
+        for (int32_t i = LOOP_INDEX_START; i < keyCount2; ++i) {
             extraInfoKeys2.emplace_back(fuzzData->ConsumeRandomLengthString());
         }
         sptr<NotificationRequest> filteredRequest2;
