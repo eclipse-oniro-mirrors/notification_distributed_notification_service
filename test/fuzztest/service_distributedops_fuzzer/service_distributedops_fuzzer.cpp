@@ -35,24 +35,9 @@ namespace {
 
 namespace OHOS {
 namespace Notification {
-    bool DoSomethingInterestingWithMyAPI(FuzzedDataProvider *fuzzData)
+    static void FuzzDistributedAndBadgeOps(sptr<AdvancedNotificationService> service,
+        FuzzedDataProvider *fuzzData, sptr<NotificationBundleOption> bundleOption)
     {
-        auto service = AdvancedNotificationService::GetInstance();
-
-        // Build common fuzzed bundle option
-        sptr<NotificationBundleOption> bundleOption = ObjectBuilder<NotificationBundleOption>::Build(fuzzData);
-        int32_t userId = fuzzData->ConsumeIntegral<int32_t>();
-
-        // IsDistributedEnabled: query whether distributed notification is globally enabled
-        bool distributedEnabled = false;
-        service->IsDistributedEnabled(distributedEnabled);
-
-        // EnableDistributed: toggle global distributed notification on/off
-        bool enableFlag = fuzzData->ConsumeBool();
-        service->EnableDistributed(enableFlag);
-
-        // RemoveDistributedNotifications: remove distributed notifications with fuzzed hash codes,
-        // slot type, delete type, reason and optional device id
         std::vector<std::string> hashcodes;
         int32_t hashCount = fuzzData->ConsumeIntegralInRange<int32_t>(LOOP_INDEX_START, MAX_HASHCODES_PRIMARY);
         for (int32_t i = LOOP_INDEX_START; i < hashCount; ++i) {
@@ -63,8 +48,6 @@ namespace Notification {
         int32_t removeReason = fuzzData->ConsumeIntegral<int32_t>();
         std::string deviceId = fuzzData->ConsumeRandomLengthString();
         service->RemoveDistributedNotifications(hashcodes, slotTypeInt, deleteTypeInt, removeReason, deviceId);
-
-        // RemoveDistributedNotifications: also test with empty deviceId (default parameter path)
         std::vector<std::string> hashcodes2;
         int32_t hashCount2 = fuzzData->ConsumeIntegralInRange<int32_t>(LOOP_INDEX_START, MAX_HASHCODES_SECONDARY);
         for (int32_t i = LOOP_INDEX_START; i < hashCount2; ++i) {
@@ -72,51 +55,45 @@ namespace Notification {
         }
         service->RemoveDistributedNotifications(hashcodes2, fuzzData->ConsumeIntegral<int32_t>(),
             fuzzData->ConsumeIntegral<int32_t>(), fuzzData->ConsumeIntegral<int32_t>());
-
-        // SetShowBadgeEnabledForBundles: bulk set badge enabled for multiple bundles
         sptr<NotificationBundleOption> bundleOption2 = ObjectBuilder<NotificationBundleOption>::Build(fuzzData);
         std::map<sptr<NotificationBundleOption>, bool> badgeEnableMap;
         badgeEnableMap.emplace(bundleOption, fuzzData->ConsumeBool());
         badgeEnableMap.emplace(bundleOption2, fuzzData->ConsumeBool());
         service->SetShowBadgeEnabledForBundles(badgeEnableMap);
-
-        // GetShowBadgeEnabledForBundles: bulk get badge enabled status for multiple bundles
         std::vector<sptr<NotificationBundleOption>> bundleOptionList;
         bundleOptionList.emplace_back(bundleOption);
         bundleOptionList.emplace_back(bundleOption2);
         std::map<sptr<NotificationBundleOption>, bool> badgeEnabledResult;
         service->GetShowBadgeEnabledForBundles(bundleOptionList, badgeEnabledResult);
+    }
 
-        // IsDoNotDisturbEnabled: query whether DND mode is currently active for the given userId
+    bool DoSomethingInterestingWithMyAPI(FuzzedDataProvider *fuzzData)
+    {
+        auto service = AdvancedNotificationService::GetInstance();
+        sptr<NotificationBundleOption> bundleOption = ObjectBuilder<NotificationBundleOption>::Build(fuzzData);
+        int32_t userId = fuzzData->ConsumeIntegral<int32_t>();
+        bool distributedEnabled = false;
+        service->IsDistributedEnabled(distributedEnabled);
+        bool enableFlag = fuzzData->ConsumeBool();
+        service->EnableDistributed(enableFlag);
+        FuzzDistributedAndBadgeOps(service, fuzzData, bundleOption);
         bool dndEnabled = false;
         service->IsDoNotDisturbEnabled(userId, dndEnabled);
-
-        // IsNotifyAllowedInDoNotDisturb: check if notification is allowed within current DND mode
         bool dndAllowed = false;
         service->IsNotifyAllowedInDoNotDisturb(userId, dndAllowed);
-
-        // DoesSupportDoNotDisturbMode: whether the device supports DND mode at all
         bool dndSupported = false;
         service->DoesSupportDoNotDisturbMode(dndSupported);
-
-        // CancelGroup: cancel all notifications belonging to a fuzzed group name
         std::string groupName = fuzzData->ConsumeRandomLengthString();
         std::string instanceKey = fuzzData->ConsumeRandomLengthString();
         service->CancelGroup(groupName, instanceKey);
-
-        // Second round: test same APIs with fresh fuzzed userId and group to increase path coverage
         int32_t userId2 = fuzzData->ConsumeIntegral<int32_t>();
         service->IsDoNotDisturbEnabled(userId2, dndEnabled);
         service->IsNotifyAllowedInDoNotDisturb(userId2, dndAllowed);
-
         std::string groupName2 = fuzzData->ConsumeRandomLengthString();
         std::string instanceKey2 = fuzzData->ConsumeRandomLengthString();
         service->CancelGroup(groupName2, instanceKey2);
-
-        // EnableDistributed: test toggle with the opposite flag
         service->EnableDistributed(!enableFlag);
         service->IsDistributedEnabled(distributedEnabled);
-
         return true;
     }
 }
