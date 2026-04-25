@@ -18,27 +18,16 @@
 #include <fuzzer/FuzzedDataProvider.h>
 #include <getopt.h>
 
-// NOLINTBEGIN(readability-identifier-naming,cppcoreguidelines-macro-usage)
-#define private public
-#define protected public
 #include "notification_shell_command.h"
-#undef private
-#undef protected
-// NOLINTEND(readability-identifier-naming,cppcoreguidelines-macro-usage)
 
-#include <memory>
 #include <string>
 #include <vector>
-
-#include "ans_const_define.h"
 
 namespace OHOS {
 namespace {
 constexpr size_t MAX_TOKEN_LENGTH = 32;
 constexpr size_t BUNDLE_SEGMENT_LENGTH = 12;
-constexpr size_t SHORT_TOKEN_LENGTH = 8;
 constexpr size_t SINGLE_OPTION_LENGTH = 1;
-constexpr size_t MAX_ARG_COUNT = 8;
 constexpr int32_t VALID_RECENT_MIN = 1;
 constexpr int32_t VALID_RECENT_MAX = 1024;
 constexpr int32_t VALID_SLOT_TYPE = 1;
@@ -143,15 +132,6 @@ void WithCommand(const std::vector<std::string> &args, Callback callback)
     callback(command);
 }
 
-template<typename Callback>
-void WithOptArg(Notification::NotificationShellCommand &command, std::string value, Callback callback)
-{
-    (void)command;
-    optarg = value.empty() ? const_cast<char *>("") : value.data();
-    callback();
-    optarg = nullptr;
-}
-
 void FuzzDumpExec(FuzzedDataProvider &fdp)
 {
     std::string bundle = ConsumeBundleName(fdp);
@@ -159,6 +139,8 @@ void FuzzDumpExec(FuzzedDataProvider &fdp)
     std::string recvUserId = ConsumeIntString(fdp);
 
     std::vector<std::vector<std::string>> argvSets = {
+        {"anm"},
+        {"anm", "help"},
         {"anm", "dump"},
         {"anm", "dump", "-h"},
         {"anm", "dump", "-A"},
@@ -178,45 +160,7 @@ void FuzzDumpExec(FuzzedDataProvider &fdp)
         WithCommand(args, [](Notification::NotificationShellCommand &command) {
             (void)command.ExecCommand();
         });
-        WithCommand(args, [](Notification::NotificationShellCommand &command) {
-            (void)command.Init();
-            (void)command.RunAsDumpCommand();
-        });
     }
-}
-
-void FuzzSetDumpCmdInfo(FuzzedDataProvider &fdp)
-{
-    std::string bundle = ConsumeBundleName(fdp);
-    std::string userId = ConsumeIntString(fdp);
-    std::string recvUserId = ConsumeIntString(fdp);
-    std::vector<std::vector<std::string>> argvSets = {
-        {"anm", "dump", "-h"},
-        {"anm", "dump", "-A", "-b", bundle, "-u", userId, "-r", recvUserId},
-        {"anm", "dump", "-R", "-u", userId},
-        {"anm", "dump", "-b"},
-    };
-#ifdef ANS_FEATURE_ORIGINAL_DISTRIBUTED
-    argvSets.push_back({"anm", "dump", "-D", "-b", bundle});
-#endif
-
-    for (const auto &args : argvSets) {
-        WithCommand(args, [](Notification::NotificationShellCommand &command) {
-            std::string dumpCmd;
-            std::string bundleName;
-            int32_t userIdValue = Notification::SUBSCRIBE_USER_INIT;
-            int32_t recvUserIdValue = Notification::SUBSCRIBE_USER_INIT;
-            ErrCode ret = ERR_OK;
-            command.SetDumpCmdInfo(dumpCmd, bundleName, userIdValue, ret, recvUserIdValue);
-        });
-    }
-
-    WithCommand({"anm", "dump", "-A"}, [](Notification::NotificationShellCommand &command) {
-        for (int ch : {'b', 'u', 'r', 'x'}) {
-            optopt = ch;
-            command.CheckDumpOpt();
-        }
-    });
 }
 
 void FuzzSettingExec(FuzzedDataProvider &fdp)
@@ -249,64 +193,20 @@ void FuzzSettingExec(FuzzedDataProvider &fdp)
         {"anm", "setting", "-b"},
         {"anm", "setting", "-o"},
         {"anm", "setting", "-g"},
+        {"anm", "setting", "-" + ConsumeToken(fdp, SINGLE_OPTION_LENGTH)},
     };
 
     for (const auto &args : argvSets) {
         WithCommand(args, [](Notification::NotificationShellCommand &command) {
             (void)command.ExecCommand();
         });
-        WithCommand(args, [](Notification::NotificationShellCommand &command) {
-            (void)command.Init();
-            (void)command.RunAsSettingCommand();
-        });
     }
-}
-
-void FuzzDirectSettingSubCommands(FuzzedDataProvider &fdp)
-{
-    std::string enableInfo = BuildEnableInfo(fdp);
-    std::string invalidEnableInfo = ConsumeToken(fdp, SHORT_TOKEN_LENGTH);
-    std::string deviceStatusInfo = BuildDeviceStatusInfo(fdp);
-    std::string bundleInfo = BuildDistributedBundleInfo(fdp);
-    std::string validSlotInfo = BuildDistributedSlotInfo(fdp, true);
-    std::string invalidSlotInfo = BuildDistributedSlotInfo(fdp, false);
-    std::string emptyInfo;
-    std::string deviceType = ConsumeDeviceType(fdp);
-
-    WithCommand({"anm", "setting"}, [&](Notification::NotificationShellCommand &command) {
-        command.ans_ = nullptr;
-        WithOptArg(command, enableInfo, [&command]() { (void)command.RunSetEnableCmd(); });
-        WithOptArg(command, deviceType, [&command]() { (void)command.RunGetDeviceStatusCmd(); });
-        WithOptArg(command, deviceStatusInfo, [&command]() { (void)command.RunSetDeviceStatusCmd(); });
-        WithOptArg(command, deviceStatusInfo, [&command]() { (void)command.RunSetSmartReminderEnabledCmd(); });
-        WithOptArg(command, bundleInfo, [&command]() { (void)command.RunSetDistributedEnabledByBundleCmd(); });
-        WithOptArg(command, validSlotInfo, [&command]() { (void)command.RunSetDistributedEnabledBySlotCmd(); });
-    });
-
-    WithCommand({"anm", "setting"}, [&](Notification::NotificationShellCommand &command) {
-        (void)command.Init();
-        WithOptArg(command, invalidEnableInfo, [&command]() { (void)command.RunSetEnableCmd(); });
-        WithOptArg(command, enableInfo, [&command]() { (void)command.RunSetEnableCmd(); });
-        WithOptArg(command, emptyInfo, [&command]() { (void)command.RunGetDeviceStatusCmd(); });
-        WithOptArg(command, deviceType, [&command]() { (void)command.RunGetDeviceStatusCmd(); });
-        WithOptArg(command, invalidEnableInfo, [&command]() { (void)command.RunSetDeviceStatusCmd(); });
-        WithOptArg(command, deviceStatusInfo, [&command]() { (void)command.RunSetDeviceStatusCmd(); });
-        WithOptArg(command, invalidEnableInfo, [&command]() { (void)command.RunSetSmartReminderEnabledCmd(); });
-        WithOptArg(command, deviceStatusInfo, [&command]() { (void)command.RunSetSmartReminderEnabledCmd(); });
-        WithOptArg(command, invalidEnableInfo, [&command]() { (void)command.RunSetDistributedEnabledByBundleCmd(); });
-        WithOptArg(command, bundleInfo, [&command]() { (void)command.RunSetDistributedEnabledByBundleCmd(); });
-        WithOptArg(command, invalidEnableInfo, [&command]() { (void)command.RunSetDistributedEnabledBySlotCmd(); });
-        WithOptArg(command, invalidSlotInfo, [&command]() { (void)command.RunSetDistributedEnabledBySlotCmd(); });
-        WithOptArg(command, validSlotInfo, [&command]() { (void)command.RunSetDistributedEnabledBySlotCmd(); });
-    });
 }
 
 bool DoSomethingInterestingWithMyAPI(FuzzedDataProvider &fdp)
 {
     FuzzDumpExec(fdp);
-    FuzzSetDumpCmdInfo(fdp);
     FuzzSettingExec(fdp);
-    FuzzDirectSettingSubCommands(fdp);
     return true;
 }
 }  // namespace

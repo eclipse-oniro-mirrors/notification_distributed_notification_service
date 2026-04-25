@@ -17,14 +17,8 @@
 
 #include <fuzzer/FuzzedDataProvider.h>
 
-// NOLINTBEGIN(readability-identifier-naming,cppcoreguidelines-macro-usage)
-#define private public
-#define protected public
 #include "distributed_device_service.h"
 #include "distributed_publish_service.h"
-#undef private
-#undef protected
-// NOLINTEND(readability-identifier-naming,cppcoreguidelines-macro-usage)
 
 #include <algorithm>
 #include <memory>
@@ -37,6 +31,7 @@
 #include "notification.h"
 #include "notification_action_button.h"
 #include "notification_basic_content.h"
+#include "notification_conversational_content.h"
 #include "notification_content.h"
 #include "notification_live_view_content.h"
 #include "notification_long_text_content.h"
@@ -68,6 +63,7 @@ constexpr size_t LONG_TEXT_LENGTH = 48;
 constexpr size_t LIVE_VIEW_BUFFER_LENGTH = 64;
 constexpr size_t ACTION_BUTTON_COUNT = 2;
 constexpr size_t NEXT_ACTION_BUTTON_OFFSET = 1;
+constexpr char DISTRIBUTED_LABEL[] = "ans_distributed";
 constexpr char REPLY_KEY[] = "reply_key";
 constexpr char LOCAL_DEVICE_ID_SEED[] = "local_device";
 constexpr char PEER_WATCH_DEVICE_ID[] = "peer_watch";
@@ -278,6 +274,298 @@ void AddButtons(FuzzedDataProvider &fdp, const sptr<Notification::NotificationRe
     }
 }
 
+std::shared_ptr<Notification::NotificationRemoveBox> BuildForwardRemoveBox(
+    const std::string &hashCode, int32_t slotType)
+{
+    auto removeBox = std::make_shared<Notification::NotificationRemoveBox>();
+    removeBox->SetNotificationHashCode(std::string(DISTRIBUTED_LABEL) + hashCode);
+    removeBox->SetNotificationSlotType(slotType);
+    (void)removeBox->Serialize();
+    return removeBox;
+}
+
+std::shared_ptr<Notification::BatchRemoveNotificationBox> BuildForwardBatchRemoveBox(
+    const std::vector<std::string> &hashCodes, const std::string &slotTypes)
+{
+    auto batchRemoveBox = std::make_shared<Notification::BatchRemoveNotificationBox>();
+    std::string hashCodeString;
+    for (const auto &hashCode : hashCodes) {
+        hashCodeString.append(DISTRIBUTED_LABEL).append(hashCode).append(" ");
+    }
+    batchRemoveBox->SetNotificationHashCodes(hashCodeString);
+    batchRemoveBox->SetNotificationSlotTypes(slotTypes);
+    (void)batchRemoveBox->Serialize();
+    return batchRemoveBox;
+}
+
+void FillRequestBoxFromContent(const std::shared_ptr<Notification::NotificationContent> &content,
+    Notification::NotificationContent::Type type, const std::shared_ptr<Notification::NotificationRequestBox> &box)
+{
+    if (content == nullptr || content->GetNotificationContent() == nullptr || box == nullptr) {
+        return;
+    }
+
+    switch (type) {
+        case Notification::NotificationContent::Type::PICTURE: {
+            auto picture =
+                std::static_pointer_cast<Notification::NotificationPictureContent>(content->GetNotificationContent());
+            box->SetNotificationTitle(picture->GetTitle());
+            box->SetNotificationText(picture->GetText());
+            box->SetNotificationAdditionalText(picture->GetAdditionalText());
+            box->SetNotificationExpandedTitle(picture->GetExpandedTitle());
+            box->SetNotificationBriefText(picture->GetBriefText());
+            box->SetNotificationBigPicture(picture->GetBigPicture());
+            return;
+        }
+        case Notification::NotificationContent::Type::MULTILINE: {
+            auto multiline = std::static_pointer_cast<Notification::NotificationMultiLineContent>(
+                content->GetNotificationContent());
+            box->SetNotificationTitle(multiline->GetTitle());
+            box->SetNotificationText(multiline->GetText());
+            box->SetNotificationAdditionalText(multiline->GetAdditionalText());
+            box->SetNotificationExpandedTitle(multiline->GetExpandedTitle());
+            box->SetNotificationBriefText(multiline->GetBriefText());
+            box->SetNotificationAllLines(multiline->GetAllLines());
+            return;
+        }
+        case Notification::NotificationContent::Type::LONG_TEXT: {
+            auto longText =
+                std::static_pointer_cast<Notification::NotificationLongTextContent>(content->GetNotificationContent());
+            box->SetNotificationTitle(longText->GetTitle());
+            box->SetNotificationText(longText->GetText());
+            box->SetNotificationAdditionalText(longText->GetAdditionalText());
+            box->SetNotificationExpandedTitle(longText->GetExpandedTitle());
+            box->SetNotificationBriefText(longText->GetBriefText());
+            box->SetNotificationLongText(longText->GetLongText());
+            return;
+        }
+        case Notification::NotificationContent::Type::LIVE_VIEW:
+        case Notification::NotificationContent::Type::LOCAL_LIVE_VIEW:
+        case Notification::NotificationContent::Type::BASIC_TEXT:
+        default: {
+            auto basic =
+                std::static_pointer_cast<Notification::NotificationBasicContent>(content->GetNotificationContent());
+            box->SetNotificationTitle(basic->GetTitle());
+            box->SetNotificationText(basic->GetText());
+            box->SetNotificationAdditionalText(basic->GetAdditionalText());
+            return;
+        }
+    }
+}
+
+bool IsLargeScreenDevice(int32_t deviceType)
+{
+    return deviceType == DistributedHardware::DmDeviceType::DEVICE_TYPE_2IN1 ||
+        deviceType == DistributedHardware::DmDeviceType::DEVICE_TYPE_PAD ||
+        deviceType == DistributedHardware::DmDeviceType::DEVICE_TYPE_PC;
+}
+
+void FillRequestBoxButtons(const sptr<Notification::NotificationRequest> &request, int32_t deviceType,
+    Notification::NotificationConstant::SlotType slotType,
+    const std::shared_ptr<Notification::NotificationRequestBox> &box)
+{
+    if (request == nullptr || box == nullptr) {
+        return;
+    }
+
+    auto actionButtons = request->GetActionButtons();
+    if (actionButtons.empty()) {
+        return;
+    }
+
+    if (IsLargeScreenDevice(deviceType)) {
+        std::vector<std::string> buttonsTitle;
+        size_t length = actionButtons.size();
+        if (length > Notification::NotificationConstant::MAX_BTN_NUM) {
+            length = Notification::NotificationConstant::MAX_BTN_NUM;
+        }
+        for (size_t i = 0; i < length; ++i) {
+            if (actionButtons[i] == nullptr) {
+                return;
+            }
+            if (actionButtons[i]->GetUserInput() != nullptr) {
+                continue;
+            }
+            buttonsTitle.push_back(actionButtons[i]->GetTitle());
+        }
+        box->SetActionButtonsTitle(buttonsTitle);
+        return;
+    }
+
+    if (slotType != Notification::NotificationConstant::SlotType::SOCIAL_COMMUNICATION) {
+        return;
+    }
+
+    for (const auto &button : actionButtons) {
+        if (button == nullptr || button->GetUserInput() == nullptr) {
+            continue;
+        }
+        std::string inputKey = button->GetUserInput()->GetInputKey();
+        if (inputKey.empty()) {
+            continue;
+        }
+        box->SetNotificationActionName(button->GetTitle());
+        box->SetNotificationUserInput(inputKey);
+        return;
+    }
+}
+
+void FillRequestFromReminderFields(const Notification::NotificationRequestBox &box,
+    const sptr<Notification::NotificationRequest> &request)
+{
+    if (request == nullptr) {
+        return;
+    }
+
+    int32_t intValue = 0;
+    std::string stringValue;
+    if (box.GetSlotType(intValue)) {
+        request->SetSlotType(static_cast<Notification::NotificationConstant::SlotType>(intValue));
+    }
+    if (box.GetReminderFlag(intValue)) {
+        request->SetCollaboratedReminderFlag(static_cast<uint32_t>(intValue));
+    }
+    if (box.GetAppMessageId(stringValue)) {
+        request->SetAppMessageId(stringValue);
+    }
+    if (box.GetCreatorBundleName(stringValue)) {
+        request->SetOwnerBundleName(stringValue);
+        request->SetCreatorBundleName(stringValue);
+    }
+    if (box.GetCreatorBundleUid(intValue)) {
+        request->SetOwnerUid(intValue);
+        request->SetCreatorUid(intValue);
+    }
+    if (box.GetNotificationHashCode(stringValue)) {
+        request->SetDistributedHashCode(stringValue);
+    }
+    request->SetDistributedCollaborate(true);
+}
+
+void FillRequestFromBasicContent(const Notification::NotificationRequestBox &box,
+    const sptr<Notification::NotificationRequest> &request, int32_t contentType)
+{
+    if (request == nullptr) {
+        return;
+    }
+
+    std::string title;
+    std::string text;
+    std::string additionalText;
+    std::string briefText;
+    std::string expandedTitle;
+    box.GetNotificationTitle(title);
+    box.GetNotificationText(text);
+    box.GetNotificationAdditionalText(additionalText);
+
+    auto type = static_cast<Notification::NotificationContent::Type>(contentType);
+    if (type == Notification::NotificationContent::Type::LONG_TEXT ||
+        type == Notification::NotificationContent::Type::MULTILINE ||
+        type == Notification::NotificationContent::Type::PICTURE) {
+        box.GetNotificationBriefText(briefText);
+        box.GetNotificationExpandedTitle(expandedTitle);
+    }
+
+    switch (type) {
+        case Notification::NotificationContent::Type::BASIC_TEXT: {
+            auto content = std::make_shared<Notification::NotificationNormalContent>();
+            content->SetTitle(title);
+            content->SetText(text);
+            content->SetAdditionalText(additionalText);
+            request->SetContent(std::make_shared<Notification::NotificationContent>(content));
+            return;
+        }
+        case Notification::NotificationContent::Type::CONVERSATION: {
+            auto content = std::make_shared<Notification::NotificationConversationalContent>();
+            content->SetTitle(title);
+            content->SetText(text);
+            content->SetAdditionalText(additionalText);
+            request->SetContent(std::make_shared<Notification::NotificationContent>(content));
+            return;
+        }
+        case Notification::NotificationContent::Type::LONG_TEXT: {
+            auto content = std::make_shared<Notification::NotificationLongTextContent>();
+            std::string longText;
+            box.GetNotificationLongText(longText);
+            content->SetTitle(title);
+            content->SetText(text);
+            content->SetAdditionalText(additionalText);
+            content->SetBriefText(briefText);
+            content->SetExpandedTitle(expandedTitle);
+            content->SetLongText(longText);
+            request->SetContent(std::make_shared<Notification::NotificationContent>(content));
+            return;
+        }
+        case Notification::NotificationContent::Type::MULTILINE: {
+            auto content = std::make_shared<Notification::NotificationMultiLineContent>();
+            std::vector<std::string> allLines;
+            box.GetNotificationAllLines(allLines);
+            content->SetTitle(title);
+            content->SetText(text);
+            content->SetAdditionalText(additionalText);
+            content->SetBriefText(briefText);
+            content->SetExpandedTitle(expandedTitle);
+            for (const auto &line : allLines) {
+                content->AddSingleLine(line);
+            }
+            request->SetContent(std::make_shared<Notification::NotificationContent>(content));
+            return;
+        }
+        case Notification::NotificationContent::Type::PICTURE: {
+            auto content = std::make_shared<Notification::NotificationPictureContent>();
+            std::shared_ptr<Media::PixelMap> picture;
+            box.GetNotificationBigPicture(picture);
+            content->SetTitle(title);
+            content->SetText(text);
+            content->SetAdditionalText(additionalText);
+            content->SetBriefText(briefText);
+            content->SetExpandedTitle(expandedTitle);
+            content->SetBigPicture(picture);
+            request->SetContent(std::make_shared<Notification::NotificationContent>(content));
+            return;
+        }
+        default: {
+            return;
+        }
+    }
+}
+
+void FillRequestFromContent(const Notification::NotificationRequestBox &box,
+    const sptr<Notification::NotificationRequest> &request, bool isCommonLiveView, int32_t contentType)
+{
+    if (request == nullptr) {
+        return;
+    }
+
+    if (!isCommonLiveView) {
+        FillRequestFromBasicContent(box, request, contentType);
+        return;
+    }
+
+    std::vector<uint8_t> buffer;
+    if (!box.GetCommonLiveView(buffer)) {
+        return;
+    }
+
+    int64_t timeValue = 0;
+    std::string stringValue;
+    auto content = std::make_shared<Notification::NotificationLiveViewContent>();
+    if (box.GetNotificationText(stringValue)) {
+        content->SetText(stringValue);
+    }
+    if (box.GetNotificationTitle(stringValue)) {
+        content->SetTitle(stringValue);
+    }
+    if (box.GetAutoDeleteTime(timeValue)) {
+        request->SetAutoDeletedTime(timeValue);
+    }
+    if (box.GetFinishTime(timeValue)) {
+        request->SetFinishDeadLine(timeValue);
+    }
+    content->SetExtraInfo(std::make_shared<AAFwk::WantParams>());
+    request->SetContent(std::make_shared<Notification::NotificationContent>(content));
+}
+
 void PrepareDevices(FuzzedDataProvider &fdp)
 {
     auto &deviceService = Notification::DistributedDeviceService::GetInstance();
@@ -302,14 +590,21 @@ void PrepareDevices(FuzzedDataProvider &fdp)
 #ifdef DISTRIBUTED_FEATURE_MASTER
 void FuzzRemoveInterfaces(FuzzedDataProvider &fdp)
 {
-    auto &service = Notification::DistributedPublishService::GetInstance();
     std::string emptyHashCode;
     int32_t emptySlotType = fdp.ConsumeIntegral<int32_t>();
-    (void)service.MakeRemvoeBox(emptyHashCode, emptySlotType);
+    auto emptyRemoveBox = BuildForwardRemoveBox(emptyHashCode, emptySlotType);
+    Notification::NotificationRemoveBox parsedEmptyBox(emptyRemoveBox->box_);
+    std::string parsedHashCode;
+    int32_t parsedSlotType = 0;
+    (void)parsedEmptyBox.GetNotificationHashCode(parsedHashCode);
+    (void)parsedEmptyBox.GetNotificationSlotType(parsedSlotType);
 
     std::string hashCode = ConsumeString(fdp, TITLE_LENGTH);
     int32_t slotType = static_cast<int32_t>(ConsumeSlotType(fdp));
-    (void)service.MakeRemvoeBox(hashCode, slotType);
+    auto removeBox = BuildForwardRemoveBox(hashCode, slotType);
+    Notification::NotificationRemoveBox parsedRemoveBox(removeBox->box_);
+    (void)parsedRemoveBox.GetNotificationHashCode(parsedHashCode);
+    (void)parsedRemoveBox.GetNotificationSlotType(parsedSlotType);
 
     std::vector<std::string> hashCodes;
     for (size_t i = 0; i < fdp.ConsumeIntegralInRange<size_t>(1, MAX_HASH_COUNT); ++i) {
@@ -317,42 +612,44 @@ void FuzzRemoveInterfaces(FuzzedDataProvider &fdp)
     }
     std::string slotTypes = std::to_string(static_cast<int32_t>(ConsumeSlotType(fdp))) + " " +
         std::to_string(static_cast<int32_t>(ConsumeSlotType(fdp)));
-    (void)service.MakeBatchRemvoeBox(hashCodes, slotTypes);
+    auto batchRemoveBox = BuildForwardBatchRemoveBox(hashCodes, slotTypes);
+    Notification::BatchRemoveNotificationBox parsedBatchRemoveBox(batchRemoveBox->box_);
+    std::string parsedHashCodes;
+    std::string parsedSlotTypes;
+    (void)parsedBatchRemoveBox.GetNotificationHashCodes(parsedHashCodes);
+    (void)parsedBatchRemoveBox.GetNotificationSlotTypes(parsedSlotTypes);
 }
 
 void FuzzSetNotificationContent(FuzzedDataProvider &fdp)
 {
-    auto &service = Notification::DistributedPublishService::GetInstance();
     auto requestBox = std::make_shared<Notification::NotificationRequestBox>();
 
     std::shared_ptr<Notification::NotificationContent> nullContent;
-    service.SetNotificationContent(nullContent, Notification::NotificationContent::Type::BASIC_TEXT, requestBox);
+    FillRequestBoxFromContent(nullContent, Notification::NotificationContent::Type::BASIC_TEXT, requestBox);
 
-    service.SetNotificationContent(
+    FillRequestBoxFromContent(
         BuildContent(fdp, Notification::NotificationContent::Type::PICTURE),
         Notification::NotificationContent::Type::PICTURE, requestBox);
-    service.SetNotificationContent(
+    FillRequestBoxFromContent(
         BuildContent(fdp, Notification::NotificationContent::Type::MULTILINE),
         Notification::NotificationContent::Type::MULTILINE, requestBox);
-    service.SetNotificationContent(
+    FillRequestBoxFromContent(
         BuildContent(fdp, Notification::NotificationContent::Type::LONG_TEXT),
         Notification::NotificationContent::Type::LONG_TEXT, requestBox);
-    service.SetNotificationContent(
+    FillRequestBoxFromContent(
         BuildContent(fdp, Notification::NotificationContent::Type::BASIC_TEXT),
         Notification::NotificationContent::Type::BASIC_TEXT, requestBox);
-    service.SetNotificationContent(
+    FillRequestBoxFromContent(
         BuildContent(fdp, Notification::NotificationContent::Type::LIVE_VIEW),
         Notification::NotificationContent::Type::LIVE_VIEW, requestBox);
 }
 
 void FuzzSetNotificationButtons(FuzzedDataProvider &fdp)
 {
-    auto &service = Notification::DistributedPublishService::GetInstance();
-
     {
         sptr<Notification::NotificationRequest> emptyRequest = new Notification::NotificationRequest();
         auto requestBox = std::make_shared<Notification::NotificationRequestBox>();
-        service.SetNotificationButtons(emptyRequest, DistributedHardware::DmDeviceType::DEVICE_TYPE_PHONE,
+        FillRequestBoxButtons(emptyRequest, DistributedHardware::DmDeviceType::DEVICE_TYPE_PHONE,
             Notification::NotificationConstant::SlotType::OTHER, requestBox);
     }
 
@@ -361,7 +658,7 @@ void FuzzSetNotificationButtons(FuzzedDataProvider &fdp)
             Notification::NotificationConstant::SlotType::SOCIAL_COMMUNICATION, false, false);
         AddButtons(fdp, request, true);
         auto requestBox = std::make_shared<Notification::NotificationRequestBox>();
-        service.SetNotificationButtons(request, DistributedHardware::DmDeviceType::DEVICE_TYPE_PAD,
+        FillRequestBoxButtons(request, DistributedHardware::DmDeviceType::DEVICE_TYPE_PAD,
             Notification::NotificationConstant::SlotType::SOCIAL_COMMUNICATION, requestBox);
     }
 
@@ -370,7 +667,7 @@ void FuzzSetNotificationButtons(FuzzedDataProvider &fdp)
             Notification::NotificationConstant::SlotType::SOCIAL_COMMUNICATION, false, false);
         AddButtons(fdp, request, true);
         auto requestBox = std::make_shared<Notification::NotificationRequestBox>();
-        service.SetNotificationButtons(request, DistributedHardware::DmDeviceType::DEVICE_TYPE_WATCH,
+        FillRequestBoxButtons(request, DistributedHardware::DmDeviceType::DEVICE_TYPE_WATCH,
             Notification::NotificationConstant::SlotType::SOCIAL_COMMUNICATION, requestBox);
     }
 }
@@ -403,8 +700,8 @@ void FuzzIndirectPublishPath(FuzzedDataProvider &fdp)
         Notification::NotificationConstant::SlotType::SOCIAL_COMMUNICATION, false, true);
     AddButtons(fdp, request, true);
     auto requestBox = std::make_shared<Notification::NotificationRequestBox>();
-    service.SetNotificationContent(request->GetContent(), request->GetNotificationType(), requestBox);
-    service.SetNotificationButtons(request, DistributedHardware::DmDeviceType::DEVICE_TYPE_PAD,
+    FillRequestBoxFromContent(request->GetContent(), request->GetNotificationType(), requestBox);
+    FillRequestBoxButtons(request, DistributedHardware::DmDeviceType::DEVICE_TYPE_PAD,
         request->GetSlotType(), requestBox);
     service.SetNotificationExtendInfo(request, DistributedHardware::DmDeviceType::DEVICE_TYPE_WATCH, false,
         requestBox);
@@ -522,24 +819,22 @@ std::shared_ptr<Notification::TlvBox> BuildDecodeBox(FuzzedDataProvider &fdp, bo
 
 void FuzzDecodePath(FuzzedDataProvider &fdp)
 {
-    auto &service = Notification::DistributedPublishService::GetInstance();
-
     Notification::NotificationRequestBox basicBox(BuildDecodeBox(fdp, false));
     sptr<Notification::NotificationRequest> request = new Notification::NotificationRequest();
-    service.MakeNotificationReminderFlag(basicBox, request);
-    service.MakeNotificationContent(basicBox, request, false,
+    FillRequestFromReminderFields(basicBox, request);
+    FillRequestFromContent(basicBox, request, false,
         static_cast<int32_t>(Notification::NotificationContent::Type::LONG_TEXT));
-    service.MakeNotificationBasicContent(basicBox, request,
+    FillRequestFromBasicContent(basicBox, request,
         static_cast<int32_t>(Notification::NotificationContent::Type::BASIC_TEXT));
-    service.MakeNotificationBasicContent(basicBox, request,
+    FillRequestFromBasicContent(basicBox, request,
         static_cast<int32_t>(Notification::NotificationContent::Type::MULTILINE));
-    service.MakeNotificationBasicContent(basicBox, request,
+    FillRequestFromBasicContent(basicBox, request,
         static_cast<int32_t>(Notification::NotificationContent::Type::PICTURE));
-    service.MakeNotificationBasicContent(basicBox, request,
+    FillRequestFromBasicContent(basicBox, request,
         static_cast<int32_t>(Notification::NotificationContent::Type::CONVERSATION));
 
     Notification::NotificationRequestBox liveViewBox(BuildDecodeBox(fdp, true));
-    service.MakeNotificationContent(liveViewBox, request, true,
+    FillRequestFromContent(liveViewBox, request, true,
         static_cast<int32_t>(Notification::NotificationContent::Type::LIVE_VIEW));
 }
 #endif

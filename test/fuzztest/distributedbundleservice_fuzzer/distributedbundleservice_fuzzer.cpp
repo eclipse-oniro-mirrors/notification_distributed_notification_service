@@ -263,12 +263,8 @@ void FuzzMasterBranch(FuzzedDataProvider &fdp)
     FuzzMasterSetDeviceBundles(bundleService, deviceService, fdp);
 }
 #else
-void FuzzSlaveBranch(FuzzedDataProvider &fdp)
+void FuzzSlaveHandleLocalChanges(DistributedBundleService &bundleService, FuzzedDataProvider &fdp)
 {
-    auto &bundleService = DistributedBundleService::GetInstance();
-    auto &deviceService = DistributedDeviceService::GetInstance();
-    PrepareDeviceService(deviceService);
-
     auto emptyInfo = std::make_shared<NotificationApplicationChangeInfo>();
     bundleService.HandleLocalApplicationChanged(emptyInfo);
 
@@ -278,13 +274,19 @@ void FuzzSlaveBranch(FuzzedDataProvider &fdp)
         DistributedBundleChangeType::COLLABORATION_LIVEVIEW_ENABLE, true, false));
     bundleService.HandleLocalApplicationChanged(BuildChangeInfo(fdp,
         DistributedBundleChangeType::MASTER_BUNDLE_ADD, true, true));
+}
 
+void FuzzSlaveHandleRemoteChanges(DistributedBundleService &bundleService, FuzzedDataProvider &fdp)
+{
     bundleService.HandleRemoteApplicationChanged(BuildRemoteApplicationBox(fdp, -1, false, false, 0));
     bundleService.HandleRemoteApplicationChanged(BuildRemoteApplicationBox(
         fdp, DistributedBundleChangeType::MASTER_BUNDLE_ADD, false, false, 0));
     bundleService.HandleRemoteApplicationChanged(BuildRemoteApplicationBox(
         fdp, DistributedBundleChangeType::MASTER_NOTIFICATION_ENABLE, false, true, REMOTE_BUNDLE_PAIR_COUNT));
+}
 
+void FuzzSlavePrepareSyncDevices(DistributedDeviceService &deviceService)
+{
     deviceService.AddDeviceInfo(BuildPeerDevice({
         "sync_phone",
         DistributedHardware::DmDeviceType::DEVICE_TYPE_PHONE,
@@ -306,7 +308,11 @@ void FuzzSlaveBranch(FuzzedDataProvider &fdp)
         DistributedAbilityType::APPLICATION_SWITCH,
         "bundle_network",
     }));
+}
 
+void FuzzSlaveSyncInstalledBundles(DistributedBundleService &bundleService, DistributedDeviceService &deviceService,
+    FuzzedDataProvider &fdp)
+{
     DistributedDeviceInfo missing(DistributedHardware::DmDeviceType::DEVICE_TYPE_PHONE, "missing_peer", "missing");
     bundleService.SyncInstalledBundles(missing, fdp.ConsumeBool());
 
@@ -314,7 +320,12 @@ void FuzzSlaveBranch(FuzzedDataProvider &fdp)
     bundleService.SyncInstalledBundles(peerDevices["watch_peer"], false);
     bundleService.SyncInstalledBundles(peerDevices["sync_phone"], false);
     bundleService.SyncInstalledBundles(peerDevices["sync_phone"], true);
+}
 
+void FuzzSlaveSendInstalledBundles(DistributedBundleService &bundleService, DistributedDeviceService &deviceService,
+    FuzzedDataProvider &fdp)
+{
+    auto &peerDevices = GetPeerDevices(deviceService);
     std::vector<std::pair<std::string, std::string>> bundles;
     size_t bundleCount = fdp.ConsumeIntegralInRange<size_t>(0, MAX_BUNDLE_COUNT);
     for (size_t i = 0; i < bundleCount; ++i) {
@@ -326,6 +337,19 @@ void FuzzSlaveBranch(FuzzedDataProvider &fdp)
         BundleListOperationType::ADD_BUNDLES);
     bundleService.SendInstalledBundles(peerDevices["bundle_phone"], "local_device", {},
         BundleListOperationType::REMOVE_BUNDLES);
+}
+
+void FuzzSlaveBranch(FuzzedDataProvider &fdp)
+{
+    auto &bundleService = DistributedBundleService::GetInstance();
+    auto &deviceService = DistributedDeviceService::GetInstance();
+    PrepareDeviceService(deviceService);
+
+    FuzzSlaveHandleLocalChanges(bundleService, fdp);
+    FuzzSlaveHandleRemoteChanges(bundleService, fdp);
+    FuzzSlavePrepareSyncDevices(deviceService);
+    FuzzSlaveSyncInstalledBundles(bundleService, deviceService, fdp);
+    FuzzSlaveSendInstalledBundles(bundleService, deviceService, fdp);
 }
 #endif
 
