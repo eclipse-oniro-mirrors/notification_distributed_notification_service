@@ -17,12 +17,14 @@
 
 #include <fuzzer/FuzzedDataProvider.h>
 
+// NOLINTBEGIN(readability-identifier-naming,cppcoreguidelines-macro-usage)
 #define private public
 #define protected public
 #include "distributed_device_service.h"
 #include "distributed_publish_service.h"
 #undef private
 #undef protected
+// NOLINTEND(readability-identifier-naming,cppcoreguidelines-macro-usage)
 
 #include <algorithm>
 #include <memory>
@@ -55,6 +57,20 @@ constexpr size_t MAX_STRING_LENGTH = 64;
 constexpr size_t MAX_LINES = 4;
 constexpr size_t MAX_HASH_COUNT = 4;
 constexpr size_t MAX_BUTTON_COUNT = 5;
+constexpr size_t MAX_USER_INPUT_OPTIONS = 3;
+constexpr size_t SHORT_TEXT_LENGTH = 12;
+constexpr size_t DEVICE_TEXT_LENGTH = 16;
+constexpr size_t TITLE_LENGTH = 20;
+constexpr size_t CONTENT_TEXT_LENGTH = 24;
+constexpr size_t APP_NAME_LENGTH = 32;
+constexpr size_t LONG_TITLE_LENGTH = 40;
+constexpr size_t LONG_TEXT_LENGTH = 48;
+constexpr size_t LIVE_VIEW_BUFFER_LENGTH = 64;
+constexpr size_t ACTION_BUTTON_COUNT = 2;
+constexpr size_t NEXT_ACTION_BUTTON_OFFSET = 1;
+constexpr char REPLY_KEY[] = "reply_key";
+constexpr char LOCAL_DEVICE_ID_SEED[] = "local_device";
+constexpr char PEER_WATCH_DEVICE_ID[] = "peer_watch";
 
 std::string ConsumeString(FuzzedDataProvider &fdp, size_t maxLength = MAX_STRING_LENGTH)
 {
@@ -98,10 +114,10 @@ std::shared_ptr<Media::PixelMap> BuildPixelMap(FuzzedDataProvider &fdp)
 std::shared_ptr<AAFwk::WantParams> BuildWantParams(FuzzedDataProvider &fdp, bool withAppName, int32_t deviceType)
 {
     AAFwk::Want want;
-    want.SetParam("seed_str", ConsumeString(fdp, 24));
+    want.SetParam("seed_str", ConsumeString(fdp, CONTENT_TEXT_LENGTH));
     want.SetParam("seed_int", fdp.ConsumeIntegral<int32_t>());
     if (withAppName) {
-        want.SetParam("notification_collaboration_app_name", ConsumeString(fdp, 32));
+        want.SetParam("notification_collaboration_app_name", ConsumeString(fdp, APP_NAME_LENGTH));
     }
     std::string userKey = "notification_collaboration_userId_" +
         Notification::DistributedDeviceService::DeviceTypeToTypeString(deviceType);
@@ -112,16 +128,16 @@ std::shared_ptr<AAFwk::WantParams> BuildWantParams(FuzzedDataProvider &fdp, bool
 std::shared_ptr<Notification::NotificationUserInput> BuildUserInput(FuzzedDataProvider &fdp)
 {
     std::vector<std::string> options;
-    for (size_t i = 0; i < fdp.ConsumeIntegralInRange<size_t>(0, 3); ++i) {
-        options.emplace_back(ConsumeString(fdp, 20));
+    for (size_t i = 0; i < fdp.ConsumeIntegralInRange<size_t>(0, MAX_USER_INPUT_OPTIONS); ++i) {
+        options.emplace_back(ConsumeString(fdp, TITLE_LENGTH));
     }
     std::set<std::string> mimeTypes;
     if (fdp.ConsumeBool()) {
         mimeTypes.emplace("text/plain");
     }
     return Notification::NotificationUserInput::Create(
-        ConsumeNonEmptyString(fdp, 16),
-        ConsumeString(fdp, 16), options, true, mimeTypes, BuildWantParams(fdp, false,
+        ConsumeNonEmptyString(fdp, DEVICE_TEXT_LENGTH),
+        ConsumeString(fdp, DEVICE_TEXT_LENGTH), options, true, mimeTypes, BuildWantParams(fdp, false,
         DistributedHardware::DmDeviceType::DEVICE_TYPE_PHONE),
         Notification::NotificationConstant::InputEditType::EDIT_AUTO);
 }
@@ -131,10 +147,66 @@ std::shared_ptr<Notification::NotificationActionButton> BuildActionButton(Fuzzed
     auto icon = fdp.ConsumeBool() ? BuildPixelMap(fdp) : nullptr;
     auto userInput = withInput ? BuildUserInput(fdp) : nullptr;
     return Notification::NotificationActionButton::Create(icon,
-        ConsumeNonEmptyString(fdp, 24),
+        ConsumeNonEmptyString(fdp, CONTENT_TEXT_LENGTH),
         nullptr, BuildWantParams(fdp, false, DistributedHardware::DmDeviceType::DEVICE_TYPE_PHONE),
         Notification::NotificationConstant::SemanticActionButton::NONE_ACTION_BUTTON, fdp.ConsumeBool(), {},
         userInput, false);
+}
+
+std::shared_ptr<Notification::NotificationContent> BuildPictureContent(FuzzedDataProvider &fdp)
+{
+    auto content = std::make_shared<Notification::NotificationPictureContent>();
+    content->SetTitle(ConsumeString(fdp, TITLE_LENGTH));
+    content->SetText(ConsumeString(fdp, CONTENT_TEXT_LENGTH));
+    content->SetAdditionalText(ConsumeString(fdp, CONTENT_TEXT_LENGTH));
+    content->SetExpandedTitle(ConsumeString(fdp, TITLE_LENGTH));
+    content->SetBriefText(ConsumeString(fdp, TITLE_LENGTH));
+    content->SetBigPicture(BuildPixelMap(fdp));
+    return std::make_shared<Notification::NotificationContent>(content);
+}
+
+std::shared_ptr<Notification::NotificationContent> BuildMultiLineContent(FuzzedDataProvider &fdp)
+{
+    auto content = std::make_shared<Notification::NotificationMultiLineContent>();
+    content->SetTitle(ConsumeString(fdp, TITLE_LENGTH));
+    content->SetText(ConsumeString(fdp, CONTENT_TEXT_LENGTH));
+    content->SetAdditionalText(ConsumeString(fdp, CONTENT_TEXT_LENGTH));
+    content->SetExpandedTitle(ConsumeString(fdp, TITLE_LENGTH));
+    content->SetBriefText(ConsumeString(fdp, TITLE_LENGTH));
+    for (size_t i = 0; i < fdp.ConsumeIntegralInRange<size_t>(0, MAX_LINES); ++i) {
+        content->AddSingleLine(ConsumeString(fdp, CONTENT_TEXT_LENGTH));
+    }
+    return std::make_shared<Notification::NotificationContent>(content);
+}
+
+std::shared_ptr<Notification::NotificationContent> BuildLongTextContent(FuzzedDataProvider &fdp)
+{
+    auto content = std::make_shared<Notification::NotificationLongTextContent>();
+    content->SetTitle(ConsumeString(fdp, TITLE_LENGTH));
+    content->SetText(ConsumeString(fdp, CONTENT_TEXT_LENGTH));
+    content->SetAdditionalText(ConsumeString(fdp, CONTENT_TEXT_LENGTH));
+    content->SetExpandedTitle(ConsumeString(fdp, TITLE_LENGTH));
+    content->SetBriefText(ConsumeString(fdp, TITLE_LENGTH));
+    content->SetLongText(ConsumeString(fdp, LONG_TEXT_LENGTH));
+    return std::make_shared<Notification::NotificationContent>(content);
+}
+
+std::shared_ptr<Notification::NotificationContent> BuildLiveViewContent(FuzzedDataProvider &fdp)
+{
+    auto content = std::make_shared<Notification::NotificationLiveViewContent>();
+    content->SetTitle(ConsumeString(fdp, TITLE_LENGTH));
+    content->SetText(ConsumeString(fdp, CONTENT_TEXT_LENGTH));
+    content->SetAdditionalText(ConsumeString(fdp, CONTENT_TEXT_LENGTH));
+    return std::make_shared<Notification::NotificationContent>(content);
+}
+
+std::shared_ptr<Notification::NotificationContent> BuildNormalContent(FuzzedDataProvider &fdp)
+{
+    auto content = std::make_shared<Notification::NotificationNormalContent>();
+    content->SetTitle(ConsumeString(fdp, TITLE_LENGTH));
+    content->SetText(ConsumeString(fdp, CONTENT_TEXT_LENGTH));
+    content->SetAdditionalText(ConsumeString(fdp, CONTENT_TEXT_LENGTH));
+    return std::make_shared<Notification::NotificationContent>(content);
 }
 
 std::shared_ptr<Notification::NotificationContent> BuildContent(
@@ -142,52 +214,21 @@ std::shared_ptr<Notification::NotificationContent> BuildContent(
 {
     switch (type) {
         case Notification::NotificationContent::Type::PICTURE: {
-            auto content = std::make_shared<Notification::NotificationPictureContent>();
-            content->SetTitle(ConsumeString(fdp, 20));
-            content->SetText(ConsumeString(fdp, 24));
-            content->SetAdditionalText(ConsumeString(fdp, 24));
-            content->SetExpandedTitle(ConsumeString(fdp, 20));
-            content->SetBriefText(ConsumeString(fdp, 20));
-            content->SetBigPicture(BuildPixelMap(fdp));
-            return std::make_shared<Notification::NotificationContent>(content);
+            return BuildPictureContent(fdp);
         }
         case Notification::NotificationContent::Type::MULTILINE: {
-            auto content = std::make_shared<Notification::NotificationMultiLineContent>();
-            content->SetTitle(ConsumeString(fdp, 20));
-            content->SetText(ConsumeString(fdp, 24));
-            content->SetAdditionalText(ConsumeString(fdp, 24));
-            content->SetExpandedTitle(ConsumeString(fdp, 20));
-            content->SetBriefText(ConsumeString(fdp, 20));
-            for (size_t i = 0; i < fdp.ConsumeIntegralInRange<size_t>(0, MAX_LINES); ++i) {
-                content->AddSingleLine(ConsumeString(fdp, 24));
-            }
-            return std::make_shared<Notification::NotificationContent>(content);
+            return BuildMultiLineContent(fdp);
         }
         case Notification::NotificationContent::Type::LONG_TEXT: {
-            auto content = std::make_shared<Notification::NotificationLongTextContent>();
-            content->SetTitle(ConsumeString(fdp, 20));
-            content->SetText(ConsumeString(fdp, 24));
-            content->SetAdditionalText(ConsumeString(fdp, 24));
-            content->SetExpandedTitle(ConsumeString(fdp, 20));
-            content->SetBriefText(ConsumeString(fdp, 20));
-            content->SetLongText(ConsumeString(fdp, 48));
-            return std::make_shared<Notification::NotificationContent>(content);
+            return BuildLongTextContent(fdp);
         }
         case Notification::NotificationContent::Type::LIVE_VIEW:
         case Notification::NotificationContent::Type::LOCAL_LIVE_VIEW: {
-            auto content = std::make_shared<Notification::NotificationLiveViewContent>();
-            content->SetTitle(ConsumeString(fdp, 20));
-            content->SetText(ConsumeString(fdp, 24));
-            content->SetAdditionalText(ConsumeString(fdp, 24));
-            return std::make_shared<Notification::NotificationContent>(content);
+            return BuildLiveViewContent(fdp);
         }
         case Notification::NotificationContent::Type::BASIC_TEXT:
         default: {
-            auto content = std::make_shared<Notification::NotificationNormalContent>();
-            content->SetTitle(ConsumeString(fdp, 20));
-            content->SetText(ConsumeString(fdp, 24));
-            content->SetAdditionalText(ConsumeString(fdp, 24));
-            return std::make_shared<Notification::NotificationContent>(content);
+            return BuildNormalContent(fdp);
         }
     }
 }
@@ -200,18 +241,18 @@ sptr<Notification::NotificationRequest> BuildRequest(FuzzedDataProvider &fdp,
         new Notification::NotificationRequest(fdp.ConsumeIntegral<int32_t>());
     request->SetSlotType(slotType);
     request->SetContent(BuildContent(fdp, contentType));
-    request->SetAppMessageId(ConsumeString(fdp, 24));
+    request->SetAppMessageId(ConsumeString(fdp, CONTENT_TEXT_LENGTH));
     request->SetOwnerUid(fdp.ConsumeIntegral<int32_t>());
     request->SetCreatorUid(fdp.ConsumeIntegral<int32_t>());
     request->SetOwnerUserId(fdp.ConsumeIntegral<int32_t>());
     request->SetCreatorUserId(fdp.ConsumeIntegral<int32_t>());
     request->SetReceiverUserId(fdp.ConsumeIntegral<int32_t>());
-    request->SetOwnerBundleName(ConsumeNonEmptyString(fdp, 24));
-    request->SetCreatorBundleName(ConsumeNonEmptyString(fdp, 24));
+    request->SetOwnerBundleName(ConsumeNonEmptyString(fdp, CONTENT_TEXT_LENGTH));
+    request->SetCreatorBundleName(ConsumeNonEmptyString(fdp, CONTENT_TEXT_LENGTH));
     request->SetAutoDeletedTime(fdp.ConsumeIntegral<int64_t>());
     request->SetFinishDeadLine(fdp.ConsumeIntegral<int64_t>());
     request->SetCollaboratedReminderFlag(fdp.ConsumeIntegral<uint32_t>());
-    request->SetDistributedHashCode(ConsumeString(fdp, 24));
+    request->SetDistributedHashCode(ConsumeString(fdp, CONTENT_TEXT_LENGTH));
     request->SetDistributedCollaborate(fdp.ConsumeBool());
     if (withIcons) {
         request->SetLittleIcon(BuildPixelMap(fdp));
@@ -240,9 +281,8 @@ void AddButtons(FuzzedDataProvider &fdp, const sptr<Notification::NotificationRe
 void PrepareDevices(FuzzedDataProvider &fdp)
 {
     auto &deviceService = Notification::DistributedDeviceService::GetInstance();
-    deviceService.peerDevice_.clear();
-    deviceService.localDevice_ = Notification::DistributedDeviceInfo();
-    deviceService.InitLocalDevice("local_device", ConsumeDeviceType(fdp));
+    deviceService.GetDeviceList().clear();
+    deviceService.InitLocalDevice(LOCAL_DEVICE_ID_SEED, ConsumeDeviceType(fdp));
 
     Notification::DistributedDeviceInfo peerPad(
         DistributedHardware::DmDeviceType::DEVICE_TYPE_PAD, "peer_pad", "network_pad");
@@ -267,13 +307,13 @@ void FuzzRemoveInterfaces(FuzzedDataProvider &fdp)
     int32_t emptySlotType = fdp.ConsumeIntegral<int32_t>();
     (void)service.MakeRemvoeBox(emptyHashCode, emptySlotType);
 
-    std::string hashCode = ConsumeString(fdp, 20);
+    std::string hashCode = ConsumeString(fdp, TITLE_LENGTH);
     int32_t slotType = static_cast<int32_t>(ConsumeSlotType(fdp));
     (void)service.MakeRemvoeBox(hashCode, slotType);
 
     std::vector<std::string> hashCodes;
     for (size_t i = 0; i < fdp.ConsumeIntegralInRange<size_t>(1, MAX_HASH_COUNT); ++i) {
-        hashCodes.emplace_back(ConsumeString(fdp, 16));
+        hashCodes.emplace_back(ConsumeString(fdp, DEVICE_TEXT_LENGTH));
     }
     std::string slotTypes = std::to_string(static_cast<int32_t>(ConsumeSlotType(fdp))) + " " +
         std::to_string(static_cast<int32_t>(ConsumeSlotType(fdp)));
@@ -368,8 +408,8 @@ void FuzzIndirectPublishPath(FuzzedDataProvider &fdp)
         request->GetSlotType(), requestBox);
     service.SetNotificationExtendInfo(request, DistributedHardware::DmDeviceType::DEVICE_TYPE_WATCH, false,
         requestBox);
-    requestBox->SetDeviceId("peer_watch");
-    requestBox->SetNotificationHashCode(ConsumeString(fdp, 20));
+    requestBox->SetDeviceId(PEER_WATCH_DEVICE_ID);
+    requestBox->SetNotificationHashCode(ConsumeString(fdp, TITLE_LENGTH));
     requestBox->SetSlotType(static_cast<int32_t>(request->GetSlotType()));
     requestBox->SetContentType(static_cast<int32_t>(request->GetNotificationType()));
     requestBox->SetAppMessageId(request->GetAppMessageId());
@@ -379,11 +419,10 @@ void FuzzIndirectPublishPath(FuzzedDataProvider &fdp)
     (void)requestBox->Serialize();
 }
 #else
-std::shared_ptr<Notification::TlvBox> BuildDecodeBox(FuzzedDataProvider &fdp, bool liveView)
+void PutDecodeBoxBaseFields(FuzzedDataProvider &fdp, const std::shared_ptr<Notification::TlvBox> &box, bool liveView)
 {
-    auto box = std::make_shared<Notification::TlvBox>();
     box->PutValue(std::make_shared<Notification::TlvItem>(
-        Notification::NOTIFICATION_HASHCODE, ConsumeString(fdp, 20)));
+        Notification::NOTIFICATION_HASHCODE, ConsumeString(fdp, TITLE_LENGTH)));
     box->PutValue(std::make_shared<Notification::TlvItem>(
         Notification::NOTIFICATION_SLOT_TYPE,
         static_cast<int32_t>(liveView ? Notification::NotificationConstant::SlotType::LIVE_VIEW :
@@ -395,33 +434,40 @@ std::shared_ptr<Notification::TlvBox> BuildDecodeBox(FuzzedDataProvider &fdp, bo
     box->PutValue(std::make_shared<Notification::TlvItem>(
         Notification::NOTIFICATION_REMINDERFLAG, fdp.ConsumeIntegral<int32_t>()));
     box->PutValue(std::make_shared<Notification::TlvItem>(
-        Notification::BUNDLE_NAME, ConsumeString(fdp, 24)));
+        Notification::BUNDLE_NAME, ConsumeString(fdp, CONTENT_TEXT_LENGTH)));
     box->PutValue(std::make_shared<Notification::TlvItem>(
         Notification::BUNDLE_UID, fdp.ConsumeIntegral<int32_t>()));
     box->PutValue(std::make_shared<Notification::TlvItem>(
-        Notification::NOTIFICATION_APP_MESSAGE_ID, ConsumeString(fdp, 24)));
+        Notification::NOTIFICATION_APP_MESSAGE_ID, ConsumeString(fdp, CONTENT_TEXT_LENGTH)));
+}
+
+void PutDecodeBoxContentFields(FuzzedDataProvider &fdp, const std::shared_ptr<Notification::TlvBox> &box)
+{
     box->PutValue(std::make_shared<Notification::TlvItem>(
-        Notification::NOTIFICATION_TITLE, ConsumeString(fdp, 20)));
+        Notification::NOTIFICATION_TITLE, ConsumeString(fdp, TITLE_LENGTH)));
     box->PutValue(std::make_shared<Notification::TlvItem>(
-        Notification::NOTIFICATION_CONTENT, ConsumeString(fdp, 24)));
+        Notification::NOTIFICATION_CONTENT, ConsumeString(fdp, CONTENT_TEXT_LENGTH)));
     box->PutValue(std::make_shared<Notification::TlvItem>(
-        Notification::NOTIFICATION_ADDITIONAL_TEXT, ConsumeString(fdp, 24)));
+        Notification::NOTIFICATION_ADDITIONAL_TEXT, ConsumeString(fdp, CONTENT_TEXT_LENGTH)));
     box->PutValue(std::make_shared<Notification::TlvItem>(
-        Notification::NOTIFICATION_BRIEF_TEXT, ConsumeString(fdp, 20)));
+        Notification::NOTIFICATION_BRIEF_TEXT, ConsumeString(fdp, TITLE_LENGTH)));
     box->PutValue(std::make_shared<Notification::TlvItem>(
-        Notification::NOTIFICATION_EXPANDED_TITLE, ConsumeString(fdp, 20)));
+        Notification::NOTIFICATION_EXPANDED_TITLE, ConsumeString(fdp, TITLE_LENGTH)));
     box->PutValue(std::make_shared<Notification::TlvItem>(
-        Notification::NOTIFICATION_LONG_TITLE, ConsumeString(fdp, 40)));
+        Notification::NOTIFICATION_LONG_TITLE, ConsumeString(fdp, LONG_TITLE_LENGTH)));
+}
+
+void PutDecodeBoxActionFields(FuzzedDataProvider &fdp, const std::shared_ptr<Notification::TlvBox> &box)
+{
+    box->PutValue(std::make_shared<Notification::TlvItem>(Notification::ACTION_BUTTONS_LENGTH, ACTION_BUTTON_COUNT));
     box->PutValue(std::make_shared<Notification::TlvItem>(
-        Notification::ACTION_BUTTONS_LENGTH, 2));
+        Notification::ACTION_BUTTONS_TITILE_INDEX, ConsumeString(fdp, SHORT_TEXT_LENGTH)));
     box->PutValue(std::make_shared<Notification::TlvItem>(
-        Notification::ACTION_BUTTONS_TITILE_INDEX, ConsumeString(fdp, 12)));
+        Notification::ACTION_BUTTONS_TITILE_INDEX + NEXT_ACTION_BUTTON_OFFSET,
+        ConsumeString(fdp, SHORT_TEXT_LENGTH)));
     box->PutValue(std::make_shared<Notification::TlvItem>(
-        Notification::ACTION_BUTTONS_TITILE_INDEX + 1, ConsumeString(fdp, 12)));
-    box->PutValue(std::make_shared<Notification::TlvItem>(
-        Notification::ACTION_BUTTON_NAME, ConsumeString(fdp, 12)));
-    box->PutValue(std::make_shared<Notification::TlvItem>(
-        Notification::ACTION_USER_INPUT, std::string("reply_key")));
+        Notification::ACTION_BUTTON_NAME, ConsumeString(fdp, SHORT_TEXT_LENGTH)));
+    box->PutValue(std::make_shared<Notification::TlvItem>(Notification::ACTION_USER_INPUT, std::string(REPLY_KEY)));
     box->PutValue(std::make_shared<Notification::TlvItem>(
         Notification::AUTO_DELETE_TIME, fdp.ConsumeIntegral<int64_t>()));
     box->PutValue(std::make_shared<Notification::TlvItem>(
@@ -431,24 +477,46 @@ std::shared_ptr<Notification::TlvBox> BuildDecodeBox(FuzzedDataProvider &fdp, bo
     box->PutValue(std::make_shared<Notification::TlvItem>(
         Notification::LOCAL_DEVICE_USERID, fdp.ConsumeIntegral<int32_t>()));
     box->PutValue(std::make_shared<Notification::TlvItem>(
-        Notification::LOCAL_DEVICE_ID, std::string("peer_watch")));
+        Notification::LOCAL_DEVICE_ID, std::string(PEER_WATCH_DEVICE_ID)));
+}
+
+void PutDecodeBoxExtendedFields(FuzzedDataProvider &fdp, const std::shared_ptr<Notification::TlvBox> &box)
+{
     box->PutValue(std::make_shared<Notification::TlvItem>(
-        Notification::NOTIFICATION_EXTENDINFO, ConsumeString(fdp, 32)));
+        Notification::NOTIFICATION_EXTENDINFO, ConsumeString(fdp, APP_NAME_LENGTH)));
     box->PutValue(std::make_shared<Notification::TlvItem>(
-        Notification::NOTIFICATION_BASIC_INFO, ConsumeString(fdp, 48)));
+        Notification::NOTIFICATION_BASIC_INFO, ConsumeString(fdp, LONG_TEXT_LENGTH)));
+}
+
+void PutDecodeBoxVariableFields(
+    FuzzedDataProvider &fdp, const std::shared_ptr<Notification::TlvBox> &box, bool liveView)
+{
     if (liveView) {
-        std::vector<uint8_t> buffer = fdp.ConsumeBytes<uint8_t>(fdp.ConsumeIntegralInRange<size_t>(0, 64));
+        std::vector<uint8_t> buffer =
+            fdp.ConsumeBytes<uint8_t>(fdp.ConsumeIntegralInRange<size_t>(0, LIVE_VIEW_BUFFER_LENGTH));
         if (!buffer.empty()) {
             box->PutValue(std::make_shared<Notification::TlvItem>(
                 Notification::NOTIFICATION_COMMON_LIVEVIEW, buffer.data(), buffer.size()));
         }
-    } else {
-        box->PutValue(std::make_shared<Notification::TlvItem>(Notification::ALL_LINES_LENGTH, 2));
-        box->PutValue(std::make_shared<Notification::TlvItem>(
-            Notification::NOTIFICATION_ALL_LINES_START_INDEX, ConsumeString(fdp, 16)));
-        box->PutValue(std::make_shared<Notification::TlvItem>(
-            Notification::NOTIFICATION_ALL_LINES_START_INDEX + 1, ConsumeString(fdp, 16)));
+        return;
     }
+
+    box->PutValue(std::make_shared<Notification::TlvItem>(Notification::ALL_LINES_LENGTH, ACTION_BUTTON_COUNT));
+    box->PutValue(std::make_shared<Notification::TlvItem>(
+        Notification::NOTIFICATION_ALL_LINES_START_INDEX, ConsumeString(fdp, DEVICE_TEXT_LENGTH)));
+    box->PutValue(std::make_shared<Notification::TlvItem>(
+        Notification::NOTIFICATION_ALL_LINES_START_INDEX + NEXT_ACTION_BUTTON_OFFSET,
+        ConsumeString(fdp, DEVICE_TEXT_LENGTH)));
+}
+
+std::shared_ptr<Notification::TlvBox> BuildDecodeBox(FuzzedDataProvider &fdp, bool liveView)
+{
+    auto box = std::make_shared<Notification::TlvBox>();
+    PutDecodeBoxBaseFields(fdp, box, liveView);
+    PutDecodeBoxContentFields(fdp, box);
+    PutDecodeBoxActionFields(fdp, box);
+    PutDecodeBoxExtendedFields(fdp, box);
+    PutDecodeBoxVariableFields(fdp, box, liveView);
     return box;
 }
 

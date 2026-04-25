@@ -13,12 +13,16 @@
  * limitations under the License.
  */
 
+#ifndef DISTRIBUTEDPUBLISHSERVICEV2_FUZZER_H
+#define DISTRIBUTEDPUBLISHSERVICEV2_FUZZER_H
+
 #include <cstdint>
-#include <unistd.h>
 #include <climits>
 #include <cstdio>
 #include <cstdlib>
 #include <fcntl.h>
+#include <unistd.h>
 
 #define FUZZ_PROJECT_NAME "distributedpublishservicev2_fuzzer"
 
+#endif // DISTRIBUTEDPUBLISHSERVICEV2_FUZZER_H

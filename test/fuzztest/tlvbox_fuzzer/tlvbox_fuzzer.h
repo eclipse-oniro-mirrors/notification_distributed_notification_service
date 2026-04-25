@@ -13,12 +13,16 @@
  * limitations under the License.
  */
 
+#ifndef TLVBOX_FUZZER_H
+#define TLVBOX_FUZZER_H
+
 #include <cstdint>
-#include <unistd.h>
 #include <climits>
 #include <cstdio>
 #include <cstdlib>
 #include <fcntl.h>
+#include <unistd.h>
 
 #define FUZZ_PROJECT_NAME "tlvbox_fuzzer"
 
+#endif // TLVBOX_FUZZER_H

@@ -13,12 +13,16 @@
  * limitations under the License.
  */
 
+#ifndef NOTIFICATIONSHELLCOMMAND_FUZZER_H
+#define NOTIFICATIONSHELLCOMMAND_FUZZER_H
+
 #include <cstdint>
-#include <unistd.h>
 #include <climits>
 #include <cstdio>
 #include <cstdlib>
 #include <fcntl.h>
+#include <unistd.h>
 
 #define FUZZ_PROJECT_NAME "notificationshellcommand_fuzzer"
 
+#endif // NOTIFICATIONSHELLCOMMAND_FUZZER_H

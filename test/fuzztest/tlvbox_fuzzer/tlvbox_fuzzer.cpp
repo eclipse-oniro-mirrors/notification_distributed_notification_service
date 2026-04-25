@@ -17,7 +17,9 @@
 
 #include <fuzzer/FuzzedDataProvider.h>
 
+#include <algorithm>
 #include <cstdint>
+#include <limits>
 #include <memory>
 #include <string>
 #include <vector>
@@ -29,6 +31,15 @@ namespace Notification {
 namespace {
 constexpr size_t MAX_STRING_LENGTH = 64;
 constexpr size_t MAX_BUFFER_LENGTH = 256;
+constexpr size_t DEVICE_ID_LENGTH = 32;
+constexpr size_t VALUE_BYTES_LENGTH = 64;
+constexpr size_t SHORT_CRC_BUFFER_LENGTH = 3;
+constexpr uint32_t INVALID_TLV_KEY = std::numeric_limits<uint32_t>::max();
+constexpr size_t TLV_FIELD_LENGTH = sizeof(int32_t);
+constexpr size_t TLV_HEADER_FIELD_COUNT = 2;
+constexpr size_t TRUNCATED_LENGTH_BYTES = TLV_FIELD_LENGTH + 1;
+constexpr uint8_t INVALID_LENGTH_FILL_BYTE = 0x7F;
+constexpr uint8_t CRC_CORRUPTION_MASK = 0xFF;
 
 std::string ConsumeString(FuzzedDataProvider &fdp, size_t maxLength = MAX_STRING_LENGTH)
 {
@@ -44,11 +55,11 @@ TlvBox BuildValidBox(FuzzedDataProvider &fdp)
 {
     TlvBox box;
     (void)box.SetMessageType(fdp.ConsumeIntegral<int32_t>());
-    (void)box.PutValue(std::make_shared<TlvItem>(LOCAL_DEVICE_ID, ConsumeString(fdp, 32)));
+    (void)box.PutValue(std::make_shared<TlvItem>(LOCAL_DEVICE_ID, ConsumeString(fdp, DEVICE_ID_LENGTH)));
     (void)box.PutValue(std::make_shared<TlvItem>(LOCAL_DEVICE_STATUS, fdp.ConsumeIntegral<int32_t>()));
     (void)box.PutValue(std::make_shared<TlvItem>(LIVEVIEW_SYNC_ENABLE, fdp.ConsumeBool()));
 
-    std::vector<uint8_t> bytes = ConsumeBytes(fdp, 64);
+    std::vector<uint8_t> bytes = ConsumeBytes(fdp, VALUE_BYTES_LENGTH);
     const unsigned char *begin = bytes.empty() ? nullptr : bytes.data();
     (void)box.PutValue(std::make_shared<TlvItem>(CHECK_SUM + 1, begin,
         static_cast<uint32_t>(bytes.size())));
@@ -67,10 +78,10 @@ void FuzzPutAndGetApis(FuzzedDataProvider &fdp)
     (void)box.PutValue(firstItem);
     (void)box.PutValue(replaceItem);
 
-    std::string text = ConsumeString(fdp, 32);
+    std::string text = ConsumeString(fdp, DEVICE_ID_LENGTH);
     (void)box.PutValue(std::make_shared<TlvItem>(LOCAL_DEVICE_ID, text));
 
-    std::vector<uint8_t> bytes = ConsumeBytes(fdp, 64);
+    std::vector<uint8_t> bytes = ConsumeBytes(fdp, VALUE_BYTES_LENGTH);
     const unsigned char *begin = bytes.empty() ? nullptr : bytes.data();
     (void)box.PutValue(std::make_shared<TlvItem>(PEER_DEVICE_ID, begin,
         static_cast<uint32_t>(bytes.size())));
@@ -82,15 +93,15 @@ void FuzzPutAndGetApis(FuzzedDataProvider &fdp)
 
     (void)box.GetBoolValue(LIVEVIEW_SYNC_ENABLE, boolValue);
     (void)box.GetBoolValue(LOCAL_DEVICE_TYPE, boolValue);
-    (void)box.GetBoolValue(123456, boolValue);
+    (void)box.GetBoolValue(INVALID_TLV_KEY, boolValue);
 
     (void)box.GetBytes(PEER_DEVICE_ID, bytesValue);
     (void)box.GetBytes(PEER_DEVICE_TYPE, bytesValue);
-    (void)box.GetBytes(123456, bytesValue);
+    (void)box.GetBytes(INVALID_TLV_KEY, bytesValue);
 
     (void)box.GetStringValue(LOCAL_DEVICE_ID, stringValue);
     (void)box.GetStringValue(LOCAL_VERSION, stringValue);
-    (void)box.GetStringValue(123456, stringValue);
+    (void)box.GetStringValue(INVALID_TLV_KEY, stringValue);
 }
 
 void FuzzSerializeAndParse(FuzzedDataProvider &fdp)
@@ -103,17 +114,14 @@ void FuzzSerializeAndParse(FuzzedDataProvider &fdp)
         TlvBox truncatedType;
         (void)truncatedType.Parse(validBox.byteBuffer_, 1);
 
-        if (validBox.bytesLength_ > static_cast<uint32_t>(sizeof(int32_t))) {
+        if (validBox.bytesLength_ > static_cast<uint32_t>(TLV_FIELD_LENGTH)) {
             TlvBox truncatedLength;
-            (void)truncatedLength.Parse(validBox.byteBuffer_, sizeof(int32_t) + 1);
+            (void)truncatedLength.Parse(validBox.byteBuffer_, TRUNCATED_LENGTH_BYTES);
         }
 
         std::vector<uint8_t> malformed(validBox.byteBuffer_, validBox.byteBuffer_ + validBox.bytesLength_);
-        if (malformed.size() >= sizeof(int32_t) * 2) {
-            malformed[sizeof(int32_t)] = 0x7F;
-            malformed[sizeof(int32_t) + 1] = 0x7F;
-            malformed[sizeof(int32_t) + 2] = 0x7F;
-            malformed[sizeof(int32_t) + 3] = 0x7F;
+        if (malformed.size() >= TLV_FIELD_LENGTH * TLV_HEADER_FIELD_COUNT) {
+            std::fill_n(malformed.begin() + TLV_FIELD_LENGTH, TLV_FIELD_LENGTH, INVALID_LENGTH_FILL_BYTE);
             TlvBox invalidLength;
             (void)invalidLength.Parse(malformed.data(), static_cast<uint32_t>(malformed.size()));
         }
@@ -138,7 +146,7 @@ void FuzzSerializeAndParse(FuzzedDataProvider &fdp)
 void FuzzCheckMessageCRC(FuzzedDataProvider &fdp)
 {
     (void)TlvBox::CheckMessageCRC(nullptr, 0);
-    std::vector<uint8_t> smallBuffer = ConsumeBytes(fdp, 3);
+    std::vector<uint8_t> smallBuffer = ConsumeBytes(fdp, SHORT_CRC_BUFFER_LENGTH);
     if (!smallBuffer.empty()) {
         (void)TlvBox::CheckMessageCRC(smallBuffer.data(), static_cast<uint32_t>(smallBuffer.size()));
     } else {
@@ -151,7 +159,7 @@ void FuzzCheckMessageCRC(FuzzedDataProvider &fdp)
 
         std::vector<uint8_t> corrupted(crcBox.byteBuffer_, crcBox.byteBuffer_ + crcBox.bytesLength_);
         if (!corrupted.empty()) {
-            corrupted.back() ^= 0xFF;
+            corrupted.back() ^= CRC_CORRUPTION_MASK;
             (void)TlvBox::CheckMessageCRC(corrupted.data(), static_cast<uint32_t>(corrupted.size()));
         }
     }

@@ -18,11 +18,13 @@
 #include <fuzzer/FuzzedDataProvider.h>
 #include <getopt.h>
 
+// NOLINTBEGIN(readability-identifier-naming,cppcoreguidelines-macro-usage)
 #define private public
 #define protected public
 #include "notification_shell_command.h"
 #undef private
 #undef protected
+// NOLINTEND(readability-identifier-naming,cppcoreguidelines-macro-usage)
 
 #include <memory>
 #include <string>
@@ -33,6 +35,9 @@
 namespace OHOS {
 namespace {
 constexpr size_t MAX_TOKEN_LENGTH = 32;
+constexpr size_t BUNDLE_SEGMENT_LENGTH = 12;
+constexpr size_t SHORT_TOKEN_LENGTH = 8;
+constexpr size_t SINGLE_OPTION_LENGTH = 1;
 constexpr size_t MAX_ARG_COUNT = 8;
 constexpr int32_t VALID_RECENT_MIN = 1;
 constexpr int32_t VALID_RECENT_MAX = 1024;
@@ -86,7 +91,7 @@ std::string ConsumeToken(FuzzedDataProvider &fdp, size_t maxLength = MAX_TOKEN_L
 
 std::string ConsumeBundleName(FuzzedDataProvider &fdp)
 {
-    return ConsumeToken(fdp, 12) + "." + ConsumeToken(fdp, 12);
+    return ConsumeToken(fdp, BUNDLE_SEGMENT_LENGTH) + "." + ConsumeToken(fdp, BUNDLE_SEGMENT_LENGTH);
 }
 
 std::string ConsumeDeviceType(FuzzedDataProvider &fdp)
@@ -163,7 +168,7 @@ void FuzzDumpExec(FuzzedDataProvider &fdp)
         {"anm", "dump", "-A", "-r", recvUserId},
         {"anm", "dump", "-A", "-b"},
         {"anm", "dump", "-u"},
-        {"anm", "dump", "-" + ConsumeToken(fdp, 1)},
+        {"anm", "dump", "-" + ConsumeToken(fdp, SINGLE_OPTION_LENGTH)},
     };
 #ifdef ANS_FEATURE_ORIGINAL_DISTRIBUTED
     argvSets.push_back({"anm", "dump", "-D"});
@@ -219,7 +224,7 @@ void FuzzSettingExec(FuzzedDataProvider &fdp)
     std::string recentCount = std::to_string(fdp.ConsumeIntegralInRange<int32_t>(VALID_RECENT_MIN, VALID_RECENT_MAX));
     std::string invalidCount = std::to_string(fdp.ConsumeBool() ? 0 : (VALID_RECENT_MAX + 1));
     std::string enableInfo = BuildEnableInfo(fdp);
-    std::string invalidEnableInfo = ConsumeToken(fdp, 12);
+    std::string invalidEnableInfo = ConsumeToken(fdp, BUNDLE_SEGMENT_LENGTH);
     std::string deviceStatusInfo = BuildDeviceStatusInfo(fdp);
     std::string distributedBundleInfo = BuildDistributedBundleInfo(fdp);
     std::string distributedSlotInfo = BuildDistributedSlotInfo(fdp, true);
@@ -260,7 +265,7 @@ void FuzzSettingExec(FuzzedDataProvider &fdp)
 void FuzzDirectSettingSubCommands(FuzzedDataProvider &fdp)
 {
     std::string enableInfo = BuildEnableInfo(fdp);
-    std::string invalidEnableInfo = ConsumeToken(fdp, 8);
+    std::string invalidEnableInfo = ConsumeToken(fdp, SHORT_TOKEN_LENGTH);
     std::string deviceStatusInfo = BuildDeviceStatusInfo(fdp);
     std::string bundleInfo = BuildDistributedBundleInfo(fdp);
     std::string validSlotInfo = BuildDistributedSlotInfo(fdp, true);

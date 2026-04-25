@@ -13,12 +13,16 @@
  * limitations under the License.
  */
 
+#ifndef DISTRIBUTEDBUNDLESERVICE_FUZZER_H
+#define DISTRIBUTEDBUNDLESERVICE_FUZZER_H
+
 #include <cstdint>
-#include <unistd.h>
 #include <climits>
 #include <cstdio>
 #include <cstdlib>
 #include <fcntl.h>
+#include <unistd.h>
 
 #define FUZZ_PROJECT_NAME "distributedbundleservice_fuzzer"
 
+#endif // DISTRIBUTEDBUNDLESERVICE_FUZZER_H
