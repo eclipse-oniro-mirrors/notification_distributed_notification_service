@@ -1,0 +1,125 @@
+/*
+ * Copyright (c) 2026 Huawei Device Co., Ltd.
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+#include "service_notificationquery_fuzzer.h"
+
+#include <fuzzer/FuzzedDataProvider.h>
+#include "advanced_notification_service.h"
+#include "ans_permission_def.h"
+#include "mock_notification_request.h"
+
+#include <vector>
+#include <string>
+
+namespace OHOS {
+namespace Notification {
+    bool DoSomethingInterestingWithMyAPI(FuzzedDataProvider *fuzzData)
+    {
+        auto service = AdvancedNotificationService::GetInstance();
+
+        sptr<NotificationBundleOption> bundleOption = ObjectBuilder<NotificationBundleOption>::Build(fuzzData);
+        int32_t notificationId = fuzzData->ConsumeIntegral<int32_t>();
+        std::string label = fuzzData->ConsumeRandomLengthString();
+        int32_t userId = fuzzData->ConsumeIntegral<int32_t>();
+
+        // GetActiveNotificationByFilter: query active notifications with rich multi-field filter
+        // Covers: bundle option, notification id, label, userId, and arbitrary extra info keys
+        std::vector<std::string> extraInfoKeys;
+        int32_t keyCount = fuzzData->ConsumeIntegralInRange<int32_t>(0, 5);
+        for (int32_t i = 0; i < keyCount; ++i) {
+            extraInfoKeys.emplace_back(fuzzData->ConsumeRandomLengthString());
+        }
+        sptr<NotificationRequest> filteredRequest;
+        service->GetActiveNotificationByFilter(bundleOption, notificationId, label, userId,
+            extraInfoKeys, filteredRequest);
+
+        // GetNotificationParameters: retrieve notification parameters by notification id and label
+        sptr<NotificationParameters> parameters;
+        service->GetNotificationParameters(notificationId, label, parameters);
+
+        // GetActiveNotificationNums: count active notifications for current application
+        uint64_t activeNums = 0;
+        service->GetActiveNotificationNums(activeNums);
+
+        // GetAllActiveNotifications: retrieve all active notifications in the system (requires system permission)
+        std::vector<sptr<Notification>> allNotifications;
+        service->GetAllActiveNotifications(allNotifications);
+
+        // IsAllowedNotify: whether this device is currently allowed to publish notifications
+        bool allowed = false;
+        service->IsAllowedNotify(allowed);
+
+        // IsAllowedNotifySelf: whether the calling application is allowed to publish notifications
+        service->IsAllowedNotifySelf(allowed);
+
+        // HasNotificationPolicyAccessPermission: whether caller has permission to modify DND policy
+        bool granted = false;
+        service->HasNotificationPolicyAccessPermission(granted);
+
+        // IsSpecialBundleAllowedNotify: per-bundle notification permission query with fuzzed bundle option
+        service->IsSpecialBundleAllowedNotify(bundleOption, allowed);
+
+        // GetBundleImportance: retrieve the importance level for the current application
+        int32_t importance = 0;
+        service->GetBundleImportance(importance);
+
+        // IsSpecialUserAllowedNotify: per-user notification permission check with fuzzed userId
+        service->IsSpecialUserAllowedNotify(userId, allowed);
+
+        // GetSlotNumAsBundle: count notification slots for a specific bundle
+        uint64_t slotNum = 0;
+        service->GetSlotNumAsBundle(bundleOption, slotNum);
+
+        // Second round with fresh fuzzed inputs to exercise different code paths
+        sptr<NotificationBundleOption> bundleOption2 = ObjectBuilder<NotificationBundleOption>::Build(fuzzData);
+        int32_t notificationId2 = fuzzData->ConsumeIntegral<int32_t>();
+        std::string label2 = fuzzData->ConsumeRandomLengthString();
+        int32_t userId2 = fuzzData->ConsumeIntegral<int32_t>();
+
+        std::vector<std::string> extraInfoKeys2;
+        int32_t keyCount2 = fuzzData->ConsumeIntegralInRange<int32_t>(0, 3);
+        for (int32_t i = 0; i < keyCount2; ++i) {
+            extraInfoKeys2.emplace_back(fuzzData->ConsumeRandomLengthString());
+        }
+        sptr<NotificationRequest> filteredRequest2;
+        service->GetActiveNotificationByFilter(bundleOption2, notificationId2, label2, userId2,
+            extraInfoKeys2, filteredRequest2);
+
+        sptr<NotificationParameters> parameters2;
+        service->GetNotificationParameters(notificationId2, label2, parameters2);
+
+        service->IsSpecialBundleAllowedNotify(bundleOption2, allowed);
+        service->IsSpecialUserAllowedNotify(userId2, allowed);
+
+        return true;
+    }
+}
+}
+
+/* Fuzzer entry point */
+extern "C" int LLVMFuzzerTestOneInput(const uint8_t* data, size_t size)
+{
+    /* Run your code on data */
+    FuzzedDataProvider fdp(data, size);
+    std::vector<std::string> requestPermission = {
+        OHOS::Notification::OHOS_PERMISSION_NOTIFICATION_CONTROLLER,
+        OHOS::Notification::OHOS_PERMISSION_NOTIFICATION_AGENT_CONTROLLER,
+        OHOS::Notification::OHOS_PERMISSION_SET_UNREMOVABLE_NOTIFICATION
+    };
+    MockRandomToken(&fdp, requestPermission);
+    OHOS::Notification::DoSomethingInterestingWithMyAPI(&fdp);
+    constexpr int sleepMs = 1000;
+    std::this_thread::sleep_for(std::chrono::milliseconds(sleepMs));
+    return 0;
+}
