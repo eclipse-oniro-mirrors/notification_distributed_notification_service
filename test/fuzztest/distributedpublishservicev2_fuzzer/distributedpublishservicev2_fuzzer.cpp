@@ -298,6 +298,45 @@ std::shared_ptr<Notification::BatchRemoveNotificationBox> BuildForwardBatchRemov
     return batchRemoveBox;
 }
 
+void FillRequestBoxFromBasicContent(
+    const std::shared_ptr<Notification::NotificationBasicContent> &basic,
+    const std::shared_ptr<Notification::NotificationRequestBox> &box)
+{
+    box->SetNotificationTitle(basic->GetTitle());
+    box->SetNotificationText(basic->GetText());
+    box->SetNotificationAdditionalText(basic->GetAdditionalText());
+}
+
+void FillRequestBoxFromPictureContent(
+    const std::shared_ptr<Notification::NotificationPictureContent> &picture,
+    const std::shared_ptr<Notification::NotificationRequestBox> &box)
+{
+    FillRequestBoxFromBasicContent(picture, box);
+    box->SetNotificationExpandedTitle(picture->GetExpandedTitle());
+    box->SetNotificationBriefText(picture->GetBriefText());
+    box->SetNotificationBigPicture(picture->GetBigPicture());
+}
+
+void FillRequestBoxFromMultiLineContent(
+    const std::shared_ptr<Notification::NotificationMultiLineContent> &multiline,
+    const std::shared_ptr<Notification::NotificationRequestBox> &box)
+{
+    FillRequestBoxFromBasicContent(multiline, box);
+    box->SetNotificationExpandedTitle(multiline->GetExpandedTitle());
+    box->SetNotificationBriefText(multiline->GetBriefText());
+    box->SetNotificationAllLines(multiline->GetAllLines());
+}
+
+void FillRequestBoxFromLongTextContent(
+    const std::shared_ptr<Notification::NotificationLongTextContent> &longText,
+    const std::shared_ptr<Notification::NotificationRequestBox> &box)
+{
+    FillRequestBoxFromBasicContent(longText, box);
+    box->SetNotificationExpandedTitle(longText->GetExpandedTitle());
+    box->SetNotificationBriefText(longText->GetBriefText());
+    box->SetNotificationLongText(longText->GetLongText());
+}
+
 void FillRequestBoxFromContent(const std::shared_ptr<Notification::NotificationContent> &content,
     Notification::NotificationContent::Type type, const std::shared_ptr<Notification::NotificationRequestBox> &box)
 {
@@ -309,34 +348,19 @@ void FillRequestBoxFromContent(const std::shared_ptr<Notification::NotificationC
         case Notification::NotificationContent::Type::PICTURE: {
             auto picture =
                 std::static_pointer_cast<Notification::NotificationPictureContent>(content->GetNotificationContent());
-            box->SetNotificationTitle(picture->GetTitle());
-            box->SetNotificationText(picture->GetText());
-            box->SetNotificationAdditionalText(picture->GetAdditionalText());
-            box->SetNotificationExpandedTitle(picture->GetExpandedTitle());
-            box->SetNotificationBriefText(picture->GetBriefText());
-            box->SetNotificationBigPicture(picture->GetBigPicture());
+            FillRequestBoxFromPictureContent(picture, box);
             return;
         }
         case Notification::NotificationContent::Type::MULTILINE: {
             auto multiline = std::static_pointer_cast<Notification::NotificationMultiLineContent>(
                 content->GetNotificationContent());
-            box->SetNotificationTitle(multiline->GetTitle());
-            box->SetNotificationText(multiline->GetText());
-            box->SetNotificationAdditionalText(multiline->GetAdditionalText());
-            box->SetNotificationExpandedTitle(multiline->GetExpandedTitle());
-            box->SetNotificationBriefText(multiline->GetBriefText());
-            box->SetNotificationAllLines(multiline->GetAllLines());
+            FillRequestBoxFromMultiLineContent(multiline, box);
             return;
         }
         case Notification::NotificationContent::Type::LONG_TEXT: {
             auto longText =
                 std::static_pointer_cast<Notification::NotificationLongTextContent>(content->GetNotificationContent());
-            box->SetNotificationTitle(longText->GetTitle());
-            box->SetNotificationText(longText->GetText());
-            box->SetNotificationAdditionalText(longText->GetAdditionalText());
-            box->SetNotificationExpandedTitle(longText->GetExpandedTitle());
-            box->SetNotificationBriefText(longText->GetBriefText());
-            box->SetNotificationLongText(longText->GetLongText());
+            FillRequestBoxFromLongTextContent(longText, box);
             return;
         }
         case Notification::NotificationContent::Type::LIVE_VIEW:
@@ -345,9 +369,7 @@ void FillRequestBoxFromContent(const std::shared_ptr<Notification::NotificationC
         default: {
             auto basic =
                 std::static_pointer_cast<Notification::NotificationBasicContent>(content->GetNotificationContent());
-            box->SetNotificationTitle(basic->GetTitle());
-            box->SetNotificationText(basic->GetText());
-            box->SetNotificationAdditionalText(basic->GetAdditionalText());
+            FillRequestBoxFromBasicContent(basic, box);
             return;
         }
     }
@@ -442,6 +464,95 @@ void FillRequestFromReminderFields(const Notification::NotificationRequestBox &b
     request->SetDistributedCollaborate(true);
 }
 
+struct RequestContentFields {
+    std::string title;
+    std::string text;
+    std::string additionalText;
+    std::string briefText;
+    std::string expandedTitle;
+};
+
+RequestContentFields ReadRequestContentFields(const Notification::NotificationRequestBox &box,
+    Notification::NotificationContent::Type type)
+{
+    RequestContentFields fields;
+    box.GetNotificationTitle(fields.title);
+    box.GetNotificationText(fields.text);
+    box.GetNotificationAdditionalText(fields.additionalText);
+    if (type == Notification::NotificationContent::Type::LONG_TEXT ||
+        type == Notification::NotificationContent::Type::MULTILINE ||
+        type == Notification::NotificationContent::Type::PICTURE) {
+        box.GetNotificationBriefText(fields.briefText);
+        box.GetNotificationExpandedTitle(fields.expandedTitle);
+    }
+    return fields;
+}
+
+void ApplyBasicFields(const RequestContentFields &fields,
+    const std::shared_ptr<Notification::NotificationBasicContent> &content)
+{
+    content->SetTitle(fields.title);
+    content->SetText(fields.text);
+    content->SetAdditionalText(fields.additionalText);
+}
+
+void FillRequestWithNormalContent(const RequestContentFields &fields,
+    const sptr<Notification::NotificationRequest> &request)
+{
+    auto content = std::make_shared<Notification::NotificationNormalContent>();
+    ApplyBasicFields(fields, content);
+    request->SetContent(std::make_shared<Notification::NotificationContent>(content));
+}
+
+void FillRequestWithConversationContent(const RequestContentFields &fields,
+    const sptr<Notification::NotificationRequest> &request)
+{
+    auto content = std::make_shared<Notification::NotificationConversationalContent>();
+    ApplyBasicFields(fields, content);
+    request->SetContent(std::make_shared<Notification::NotificationContent>(content));
+}
+
+void FillRequestWithLongTextContent(const Notification::NotificationRequestBox &box, const RequestContentFields &fields,
+    const sptr<Notification::NotificationRequest> &request)
+{
+    auto content = std::make_shared<Notification::NotificationLongTextContent>();
+    std::string longText;
+    box.GetNotificationLongText(longText);
+    ApplyBasicFields(fields, content);
+    content->SetBriefText(fields.briefText);
+    content->SetExpandedTitle(fields.expandedTitle);
+    content->SetLongText(longText);
+    request->SetContent(std::make_shared<Notification::NotificationContent>(content));
+}
+
+void FillRequestWithMultiLineContent(const Notification::NotificationRequestBox &box,
+    const RequestContentFields &fields, const sptr<Notification::NotificationRequest> &request)
+{
+    auto content = std::make_shared<Notification::NotificationMultiLineContent>();
+    std::vector<std::string> allLines;
+    box.GetNotificationAllLines(allLines);
+    ApplyBasicFields(fields, content);
+    content->SetBriefText(fields.briefText);
+    content->SetExpandedTitle(fields.expandedTitle);
+    for (const auto &line : allLines) {
+        content->AddSingleLine(line);
+    }
+    request->SetContent(std::make_shared<Notification::NotificationContent>(content));
+}
+
+void FillRequestWithPictureContent(const Notification::NotificationRequestBox &box, const RequestContentFields &fields,
+    const sptr<Notification::NotificationRequest> &request)
+{
+    auto content = std::make_shared<Notification::NotificationPictureContent>();
+    std::shared_ptr<Media::PixelMap> picture;
+    box.GetNotificationBigPicture(picture);
+    ApplyBasicFields(fields, content);
+    content->SetBriefText(fields.briefText);
+    content->SetExpandedTitle(fields.expandedTitle);
+    content->SetBigPicture(picture);
+    request->SetContent(std::make_shared<Notification::NotificationContent>(content));
+}
+
 void FillRequestFromBasicContent(const Notification::NotificationRequestBox &box,
     const sptr<Notification::NotificationRequest> &request, int32_t contentType)
 {
@@ -449,79 +560,28 @@ void FillRequestFromBasicContent(const Notification::NotificationRequestBox &box
         return;
     }
 
-    std::string title;
-    std::string text;
-    std::string additionalText;
-    std::string briefText;
-    std::string expandedTitle;
-    box.GetNotificationTitle(title);
-    box.GetNotificationText(text);
-    box.GetNotificationAdditionalText(additionalText);
-
     auto type = static_cast<Notification::NotificationContent::Type>(contentType);
-    if (type == Notification::NotificationContent::Type::LONG_TEXT ||
-        type == Notification::NotificationContent::Type::MULTILINE ||
-        type == Notification::NotificationContent::Type::PICTURE) {
-        box.GetNotificationBriefText(briefText);
-        box.GetNotificationExpandedTitle(expandedTitle);
-    }
+    RequestContentFields fields = ReadRequestContentFields(box, type);
 
     switch (type) {
         case Notification::NotificationContent::Type::BASIC_TEXT: {
-            auto content = std::make_shared<Notification::NotificationNormalContent>();
-            content->SetTitle(title);
-            content->SetText(text);
-            content->SetAdditionalText(additionalText);
-            request->SetContent(std::make_shared<Notification::NotificationContent>(content));
+            FillRequestWithNormalContent(fields, request);
             return;
         }
         case Notification::NotificationContent::Type::CONVERSATION: {
-            auto content = std::make_shared<Notification::NotificationConversationalContent>();
-            content->SetTitle(title);
-            content->SetText(text);
-            content->SetAdditionalText(additionalText);
-            request->SetContent(std::make_shared<Notification::NotificationContent>(content));
+            FillRequestWithConversationContent(fields, request);
             return;
         }
         case Notification::NotificationContent::Type::LONG_TEXT: {
-            auto content = std::make_shared<Notification::NotificationLongTextContent>();
-            std::string longText;
-            box.GetNotificationLongText(longText);
-            content->SetTitle(title);
-            content->SetText(text);
-            content->SetAdditionalText(additionalText);
-            content->SetBriefText(briefText);
-            content->SetExpandedTitle(expandedTitle);
-            content->SetLongText(longText);
-            request->SetContent(std::make_shared<Notification::NotificationContent>(content));
+            FillRequestWithLongTextContent(box, fields, request);
             return;
         }
         case Notification::NotificationContent::Type::MULTILINE: {
-            auto content = std::make_shared<Notification::NotificationMultiLineContent>();
-            std::vector<std::string> allLines;
-            box.GetNotificationAllLines(allLines);
-            content->SetTitle(title);
-            content->SetText(text);
-            content->SetAdditionalText(additionalText);
-            content->SetBriefText(briefText);
-            content->SetExpandedTitle(expandedTitle);
-            for (const auto &line : allLines) {
-                content->AddSingleLine(line);
-            }
-            request->SetContent(std::make_shared<Notification::NotificationContent>(content));
+            FillRequestWithMultiLineContent(box, fields, request);
             return;
         }
         case Notification::NotificationContent::Type::PICTURE: {
-            auto content = std::make_shared<Notification::NotificationPictureContent>();
-            std::shared_ptr<Media::PixelMap> picture;
-            box.GetNotificationBigPicture(picture);
-            content->SetTitle(title);
-            content->SetText(text);
-            content->SetAdditionalText(additionalText);
-            content->SetBriefText(briefText);
-            content->SetExpandedTitle(expandedTitle);
-            content->SetBigPicture(picture);
-            request->SetContent(std::make_shared<Notification::NotificationContent>(content));
+            FillRequestWithPictureContent(box, fields, request);
             return;
         }
         default: {
