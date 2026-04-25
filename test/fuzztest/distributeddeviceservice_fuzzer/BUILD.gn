@@ -18,15 +18,14 @@ import("//build/test.gni")
 
 ##############################fuzztest##########################################
 ohos_fuzztest("DistributeddeviceserviceFuzzTest") {
-  module_out_path = service_fuzz_test_path
-  fuzz_config_file =
-      "${component_path}/test/fuzztest/distributeddeviceservice_fuzzer"
+  module_out_path = "distributed_notification_service/distributed_notification_service"
 
   include_dirs = [
     "${services_path}/distributed/include",
     "${services_path}/distributed/include/base",
     "${services_path}/distributed/include/soft_bus",
     "${services_path}/distributed/include/tlv_box",
+    "//third_party/musl/include/sys",
   ]
   cflags = [
     "-g",

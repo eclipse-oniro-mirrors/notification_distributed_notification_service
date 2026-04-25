@@ -18,9 +18,7 @@ import("//build/test.gni")
 
 ##############################fuzztest##########################################
 ohos_fuzztest("NotificationshellcommandFuzzTest") {
-  module_out_path = service_fuzz_test_path
-  fuzz_config_file =
-      "${component_path}/test/fuzztest/notificationshellcommand_fuzzer"
+  module_out_path = "distributed_notification_service/distributed_notification_service"
   include_dirs = [
     "${tools_path}/dump/include",
   ]

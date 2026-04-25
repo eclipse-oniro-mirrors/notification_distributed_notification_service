@@ -18,9 +18,7 @@ import("//build/test.gni")
 
 ##############################fuzztest##########################################
 ohos_fuzztest("Distributedpublishservicev2FuzzTest") {
-  module_out_path = service_fuzz_test_path
-  fuzz_config_file =
-      "${component_path}/test/fuzztest/distributedpublishservicev2_fuzzer"
+  module_out_path = "distributed_notification_service/distributed_notification_service"
   include_dirs = [
     "${component_path}/test/fuzztest/fuzz_common_base",
     "${component_path}/test/fuzztest/fuzz_common_base/mock",
@@ -30,6 +28,7 @@ ohos_fuzztest("Distributedpublishservicev2FuzzTest") {
     "${services_path}/distributed/include/soft_bus",
     "${services_path}/distributed/include/tlv_box",
     "${services_path}/ans/include",
+    "//third_party/musl/include/sys",
   ]
   cflags = [
     "-g",

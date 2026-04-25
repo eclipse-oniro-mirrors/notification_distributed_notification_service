@@ -28,6 +28,7 @@ group("fuzztest") {
     "cancelasbundle_fuzzer:CancelAsBundleFuzzTest",
     "cancelgroup_fuzzer:CancelGroupFuzzTest",
     "cancelnotification_fuzzer:CancelNotificationFuzzTest",
+    "distributedbundleservice_fuzzer:DistributedbundleserviceFuzzTest",
     "distributedpublishservicev2_fuzzer:Distributedpublishservicev2FuzzTest",
     "distributeddeviceservice_fuzzer:DistributeddeviceserviceFuzzTest",
     "enabledistributed_fuzzer:EnableDistributedFuzzTest",
@@ -106,6 +107,7 @@ group("fuzztest") {
     "setprogressbar_fuzzer:SetProgressBarFuzzTest",
     "setringtoneinfobybundle_fuzzer:SetRingtoneInfoByBundleFuzzTest",
     "settemplate_fuzzer:SetTemplateFuzzTest",
+    "tlvbox_fuzzer:TlvboxFuzzTest",
   ]
 
   if (distributed_notification_service_feature_all_scenario_collaboration) {
