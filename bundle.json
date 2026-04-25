@@ -225,7 +225,9 @@
         "//base/notification/distributed_notification_service/tools:unittest",
         "//base/notification/distributed_notification_service/test/bechmarktest:benchmarktest",
         "//base/notification/distributed_notification_service/test/fuzztest:fuzztest",
-        "//base/notification/distributed_notification_service/test/fuzztest/service_notificationquery_fuzzer:fuzztest"
+        "//base/notification/distributed_notification_service/test/fuzztest/service_notificationquery_fuzzer:fuzztest",
+        "//base/notification/distributed_notification_service/test/fuzztest/service_slotlifecycle_fuzzer:fuzztest",
+        "//base/notification/distributed_notification_service/test/fuzztest/service_distributedops_fuzzer:fuzztest"
       ]
     }
   }
