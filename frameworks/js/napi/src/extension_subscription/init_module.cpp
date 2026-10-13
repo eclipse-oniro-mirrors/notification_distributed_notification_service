@@ -31,8 +31,12 @@ napi_value NotificationSubscribeInit(napi_env env, napi_value exports)
         DECLARE_NAPI_FUNCTION("subscribe", NapiNotificationExtensionSubscribe),
 #ifdef NOTIFICATION_EXTENSION_SUBSCRIPTION_SUPPORTED
         DECLARE_NAPI_FUNCTION("subscribeNotification", NapiNotificationExtensionSubscribeNotification),
+        DECLARE_NAPI_FUNCTION("getUserGrantedBundleIcon", NapiGetUserGrantedBundleIcon),
+        DECLARE_NAPI_FUNCTION("disableUserGrantedByBundle", NapiDisableUserGrantedByBundle),
 #else
         DECLARE_NAPI_FUNCTION("subscribeNotification", Common::NapiReturnCapErr),
+        DECLARE_NAPI_FUNCTION("getUserGrantedBundleIcon", Common::NapiReturnCapErr),
+        DECLARE_NAPI_FUNCTION("disableUserGrantedByBundle", Common::NapiReturnCapErr),
 #endif
         DECLARE_NAPI_FUNCTION("unsubscribe", NapiNotificationExtensionUnsubscribe),
         DECLARE_NAPI_FUNCTION("getSubscribeInfo", NapiGetSubscribeInfo),
@@ -41,8 +45,6 @@ napi_value NotificationSubscribeInit(napi_env env, napi_value exports)
         DECLARE_NAPI_FUNCTION("setUserGrantedState", NapiSetUserGrantedState),
         DECLARE_NAPI_FUNCTION("getUserGrantedEnabledBundles", NapiGetUserGrantedEnabledBundles),
         DECLARE_NAPI_FUNCTION("setUserGrantedBundleState", NapiSetUserGrantedBundleState),
-        DECLARE_NAPI_FUNCTION("getUserGrantedBundleIcon", NapiGetUserGrantedBundleIcon),
-        DECLARE_NAPI_FUNCTION("disableUserGrantedByBundle", NapiDisableUserGrantedByBundle),
         DECLARE_NAPI_FUNCTION("openSubscriptionSettings", NapiNotificationExtensionOpenSubscriptionSettings),
         DECLARE_NAPI_FUNCTION("openSubscriptionSettingsWithResult",
             NapiNotificationExtensionOpenSubscriptionSettingsWithResult),

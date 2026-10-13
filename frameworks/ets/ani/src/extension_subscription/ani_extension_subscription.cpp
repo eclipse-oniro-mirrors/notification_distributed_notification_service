@@ -41,9 +41,17 @@ static auto BuildExtensionSubscriptionMethods()
 #ifdef NOTIFICATION_EXTENSION_SUBSCRIPTION_SUPPORTED
         ani_native_function {
             "nativeSubscribeNotification", nullptr, reinterpret_cast<void*>(AniSubscribeNotification) },
+        ani_native_function {
+            "nativeGetUserGrantedBundleIcon", nullptr, reinterpret_cast<void*>(AniGetUserGrantedBundleIcon) },
+        ani_native_function {
+            "nativeDisableUserGrantedByBundle", nullptr, reinterpret_cast<void*>(AniDisableUserGrantedByBundle) },
 #else
         ani_native_function {
             "nativeSubscribeNotification", nullptr, reinterpret_cast<void*>(ThrowSystemCapErr) },
+        ani_native_function {
+            "nativeGetUserGrantedBundleIcon", nullptr, reinterpret_cast<void*>(ThrowSystemCapErr) },
+        ani_native_function {
+            "nativeDisableUserGrantedByBundle", nullptr, reinterpret_cast<void*>(ThrowSystemCapErr) },
 #endif
         ani_native_function { "nativeUnsubscribe", nullptr, reinterpret_cast<void*>(AniUnsubscribe) },
         ani_native_function { "nativeGetSubscribeInfo", nullptr, reinterpret_cast<void*>(AniGetSubscribeInfo) },
@@ -58,10 +66,6 @@ static auto BuildExtensionSubscriptionMethods()
             reinterpret_cast<void*>(AniGetUserGrantedEnabledBundlesForSelf) },
         ani_native_function {
             "nativeSetUserGrantedBundleState", nullptr, reinterpret_cast<void*>(AniSetUserGrantedBundleState) },
-        ani_native_function {
-            "nativeGetUserGrantedBundleIcon", nullptr, reinterpret_cast<void*>(AniGetUserGrantedBundleIcon) },
-        ani_native_function {
-            "nativeDisableUserGrantedByBundle", nullptr, reinterpret_cast<void*>(AniDisableUserGrantedByBundle) },
     };
 }
 
