@@ -767,8 +767,7 @@ void ParseParametersForAniDisableUserGrantedByBundle(ani_env *env, ani_object bu
         targetBundle.SetBundleName(bundleName);
     }
     ani_int appIndex = 0;
-    if (NotificationSts::GetPropertyInt(env, bundle, "appIndex", isUndefined, appIndex) == ANI_OK &&
-        isUndefined == ANI_FALSE) {
+    if (env->Object_GetPropertyByName_Int(bundle, "appIndex", &appIndex) == ANI_OK) {
         targetBundle.SetAppIndex(static_cast<int32_t>(appIndex));
     }
 }

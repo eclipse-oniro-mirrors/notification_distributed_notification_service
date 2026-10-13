@@ -339,7 +339,6 @@ const std::string TEST_OVERSIZED_JPEG_DATA_URI = "data:image/png;base64,"
     "gAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigD/2Q==";
 }  // namespace
 
-
 /**
  * @tc.number    : GetBundleIcon_OversizeNonPngIcon_00005
  * @tc.name      : ANS_GetBundleIcon_0700
