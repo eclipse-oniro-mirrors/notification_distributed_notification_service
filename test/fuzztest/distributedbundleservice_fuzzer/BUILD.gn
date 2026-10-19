@@ -66,6 +66,7 @@ ohos_fuzztest("DistributedbundleserviceFuzzTest") {
     "${services_path}/distributed/include/soft_bus",
     "${services_path}/distributed/include/tlv_box",
     "${services_path}/infrastructure/external_adapter/ffrt/include",
+    "${services_path}/infrastructure/interfaces",
   ]
   cflags = [
     "-g",

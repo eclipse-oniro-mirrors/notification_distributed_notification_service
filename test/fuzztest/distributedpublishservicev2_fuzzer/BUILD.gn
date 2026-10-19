@@ -60,6 +60,7 @@ ohos_fuzztest("Distributedpublishservicev2FuzzTest") {
   include_dirs = [
     "${component_path}/test/fuzztest/fuzz_common_base/mock",
     "${services_path}/infrastructure/external_adapter/ffrt/include",
+    "${services_path}/infrastructure/interfaces",
     "${services_path}/distributed/include",
     "${services_path}/distributed/include/base",
     "${services_path}/distributed/include/helper",
