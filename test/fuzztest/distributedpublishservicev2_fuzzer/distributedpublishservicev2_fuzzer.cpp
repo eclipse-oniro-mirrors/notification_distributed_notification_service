@@ -124,7 +124,8 @@ std::shared_ptr<AAFwk::WantParams> BuildWantParams(FuzzedDataProvider &fdp, bool
 std::shared_ptr<Notification::NotificationUserInput> BuildUserInput(FuzzedDataProvider &fdp)
 {
     std::vector<std::string> options;
-    for (size_t i = 0; i < fdp.ConsumeIntegralInRange<size_t>(0, MAX_USER_INPUT_OPTIONS); ++i) {
+    size_t optionCount = fdp.ConsumeIntegralInRange<size_t>(0, MAX_USER_INPUT_OPTIONS);
+    for (size_t i = 0; i < optionCount; ++i) {
         options.emplace_back(ConsumeString(fdp, TITLE_LENGTH));
     }
     std::set<std::string> mimeTypes;
@@ -169,7 +170,8 @@ std::shared_ptr<Notification::NotificationContent> BuildMultiLineContent(FuzzedD
     content->SetAdditionalText(ConsumeString(fdp, CONTENT_TEXT_LENGTH));
     content->SetExpandedTitle(ConsumeString(fdp, TITLE_LENGTH));
     content->SetBriefText(ConsumeString(fdp, TITLE_LENGTH));
-    for (size_t i = 0; i < fdp.ConsumeIntegralInRange<size_t>(0, MAX_LINES); ++i) {
+    size_t lineCount = fdp.ConsumeIntegralInRange<size_t>(0, MAX_LINES);
+    for (size_t i = 0; i < lineCount; ++i) {
         content->AddSingleLine(ConsumeString(fdp, CONTENT_TEXT_LENGTH));
     }
     return std::make_shared<Notification::NotificationContent>(content);
@@ -669,7 +671,8 @@ void FuzzRemoveInterfaces(FuzzedDataProvider &fdp)
     (void)parsedRemoveBox.GetNotificationSlotType(parsedSlotType);
 
     std::vector<std::string> hashCodes;
-    for (size_t i = 0; i < fdp.ConsumeIntegralInRange<size_t>(1, MAX_HASH_COUNT); ++i) {
+    size_t hashCodeCount = fdp.ConsumeIntegralInRange<size_t>(1, MAX_HASH_COUNT);
+    for (size_t i = 0; i < hashCodeCount; ++i) {
         hashCodes.emplace_back(ConsumeString(fdp, DEVICE_TEXT_LENGTH));
     }
     std::string slotTypes = std::to_string(static_cast<int32_t>(ConsumeSlotType(fdp))) + " " +
