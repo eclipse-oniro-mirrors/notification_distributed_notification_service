@@ -233,8 +233,8 @@ sptr<Notification::NotificationRequest> BuildRequest(FuzzedDataProvider &fdp,
     Notification::NotificationContent::Type contentType, Notification::NotificationConstant::SlotType slotType,
     bool withExtendInfo, bool withIcons)
 {
-    sptr<Notification::NotificationRequest> request =
-        new Notification::NotificationRequest(fdp.ConsumeIntegral<int32_t>());
+    sptr<Notification::NotificationRequest> request(
+        new Notification::NotificationRequest(fdp.ConsumeIntegral<int32_t>()));
     request->SetSlotType(slotType);
     request->SetContent(BuildContent(fdp, contentType));
     request->SetAppMessageId(ConsumeString(fdp, CONTENT_TEXT_LENGTH));
@@ -709,7 +709,7 @@ void FuzzSetNotificationContent(FuzzedDataProvider &fdp)
 void FuzzSetNotificationButtons(FuzzedDataProvider &fdp)
 {
     {
-        sptr<Notification::NotificationRequest> emptyRequest = new Notification::NotificationRequest();
+        sptr<Notification::NotificationRequest> emptyRequest(new Notification::NotificationRequest());
         auto requestBox = std::make_shared<Notification::NotificationRequestBox>();
         FillRequestBoxButtons(emptyRequest, DistributedHardware::DmDeviceType::DEVICE_TYPE_PHONE,
             Notification::NotificationConstant::SlotType::OTHER, requestBox);
@@ -882,7 +882,7 @@ std::shared_ptr<Notification::TlvBox> BuildDecodeBox(FuzzedDataProvider &fdp, bo
 void FuzzDecodePath(FuzzedDataProvider &fdp)
 {
     Notification::NotificationRequestBox basicBox(BuildDecodeBox(fdp, false));
-    sptr<Notification::NotificationRequest> request = new Notification::NotificationRequest();
+    sptr<Notification::NotificationRequest> request(new Notification::NotificationRequest());
     FillRequestFromReminderFields(basicBox, request);
     FillRequestFromContent(basicBox, request, false,
         static_cast<int32_t>(Notification::NotificationContent::Type::LONG_TEXT));
