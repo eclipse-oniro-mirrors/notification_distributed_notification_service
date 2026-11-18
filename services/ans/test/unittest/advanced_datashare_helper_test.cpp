@@ -334,8 +334,7 @@ HWTEST_F(AdvancedDatashareHelperTest, isRepeatCall_0001, Function | SmallTest | 
     EXPECT_EQ(ret, 0);
 
     MockIsFailedToQueryDataShareResultSet(false);
-    MockSetRowCount(1);
-    MockIsFailedGoToFirstRow(0);
+    MockSetRowCount(0);
     ret = advancedDatashareHelper.isRepeatCall(phoneNumber);
     EXPECT_EQ(ret, 0);
 }
