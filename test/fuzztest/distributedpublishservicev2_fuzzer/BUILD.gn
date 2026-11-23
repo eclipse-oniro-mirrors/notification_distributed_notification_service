@@ -28,8 +28,6 @@ distributed_sources = [
   "${services_path}/distributed/src/helper/bundle_resource_helper.cpp",
   "${services_path}/distributed/src/helper/distributed_operation_connection.cpp",
   "${services_path}/distributed/src/helper/distributed_operation_helper.cpp",
-  "${services_path}/distributed/src/helper/distributed_preference.cpp",
-  "${services_path}/distributed/src/helper/distributed_rdb_helper.cpp",
   "${services_path}/distributed/src/soft_bus/distributed_bundle_service.cpp",
   "${services_path}/distributed/src/soft_bus/distributed_device_service.cpp",
   "${services_path}/distributed/src/soft_bus/distributed_extern_intferface.cpp",
