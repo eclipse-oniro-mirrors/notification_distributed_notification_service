@@ -1017,6 +1017,10 @@ int32_t ReminderStore::Update(
 
 bool ReminderStore::IsReminderExist(const sptr<ReminderRequest>& reminder)
 {
+    if (rdbStore_ == nullptr) {
+        ANSR_LOGE("Rdb store is not initialized.");
+        return false;
+    }
     NativeRdb::AbsRdbPredicates absRdbPredicates(ReminderBaseTable::TABLE_NAME);
     absRdbPredicates.EqualTo(ReminderBaseTable::REMINDER_ID, std::to_string(reminder->GetReminderId()));
     auto queryResultSet = rdbStore_->Query(absRdbPredicates, std::vector<std::string>());
@@ -1038,6 +1042,10 @@ bool ReminderStore::IsReminderExist(const int32_t reminderId, const int32_t uid)
     NativeRdb::AbsRdbPredicates absRdbPredicates(ReminderBaseTable::TABLE_NAME);
     absRdbPredicates.EqualTo(ReminderBaseTable::REMINDER_ID, std::to_string(reminderId));
     absRdbPredicates.EqualTo(ReminderBaseTable::CREATOR_UID, std::to_string(uid));
+    if (rdbStore_ == nullptr) {
+        ANSR_LOGE("Rdb store is not initialized.");
+        return false;
+    }
     auto queryResultSet = rdbStore_->Query(absRdbPredicates, std::vector<std::string>());
     if (queryResultSet == nullptr) {
         ANSR_LOGE("QueryResultSet is null.");

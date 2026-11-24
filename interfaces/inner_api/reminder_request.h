@@ -17,6 +17,7 @@
 #define BASE_NOTIFICATION_DISTRIBUTED_NOTIFICATION_SERVICE_INTERFACES_INNER_API_REMINDER_REQUEST_H
 
 #include <map>
+#include <mutex>
 #include <string>
 
 #include "notification_constant.h"
@@ -1316,6 +1317,11 @@ private:
     std::shared_ptr<MaxScreenAgentInfo> maxScreenWantAgentInfo_ {nullptr};
     std::vector<std::shared_ptr<NotificationActionButton>> actionButtons_;
     std::map<ActionButtonType, ActionButtonInfo> actionButtonMap_;
+
+    // Serializes reminder id assignment (InitReminderId) within this instance.
+    // Cross-instance access to the static GLOBAL_ID is serialized by the
+    // caller (ReminderDataManager::MUTEX).
+    std::mutex globalIdMutex_;
 };
 }  // namespace Notification
 }  // namespace OHOS

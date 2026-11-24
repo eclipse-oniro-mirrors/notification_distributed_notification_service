@@ -16,6 +16,8 @@
 #include "reminder_request.h"
 #include "reminder_request_factory.h"
 
+#include <mutex>
+
 #include "ans_const_define.h"
 #include "ans_log_wrapper.h"
 #include "bundle_mgr_interface.h"
@@ -261,7 +263,7 @@ void ReminderRequest::InitCreatorUid(const int32_t creatorUid)
 
 void ReminderRequest::InitReminderId()
 {
-    std::lock_guard<std::mutex> lock(std::mutex);
+    std::lock_guard<std::mutex> lock(globalIdMutex_);
     if (GLOBAL_ID < 0) {
         ANSR_LOGW("GLOBAL_ID overdule");
         GLOBAL_ID = 0;
