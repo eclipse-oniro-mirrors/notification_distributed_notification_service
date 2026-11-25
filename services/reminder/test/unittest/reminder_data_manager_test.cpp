@@ -1618,7 +1618,7 @@ HWTEST_F(ReminderDataManagerTest, RefreshFormsByReminder_0001, Level1)
     valid->InitBundleName("com.test.refresh");
     valid->InitUserId(REFRESH_TEST_USER_ID);
     valid->SetReminderId(REFRESH_TEST_REMINDER_ID);
-    manager->RefreshFormsByReminder(valid, ReminderRequest::ActionButtonType::CLOSE);
+    manager->RefreshFormsByReminder(valid);
     ASSERT_TRUE(AppExecFwk::MockFormMgr::WaitForSystemAbilityManagerRequestCount(1, REFRESH_TEST_WAIT_MS));
     EXPECT_EQ(AppExecFwk::MockFormMgr::GetSystemAbilityManagerRequestCount(), 1);
 
@@ -1626,7 +1626,7 @@ HWTEST_F(ReminderDataManagerTest, RefreshFormsByReminder_0001, Level1)
     // runs synchronously, so the lookup count of zero needs no waiting.
     AppExecFwk::MockFormMgr::Reset();
     sptr<ReminderRequest> reminder = nullptr;
-    manager->RefreshFormsByReminder(reminder, ReminderRequest::ActionButtonType::CLOSE);
+    manager->RefreshFormsByReminder(reminder);
     EXPECT_EQ(AppExecFwk::MockFormMgr::GetSystemAbilityManagerRequestCount(), 0);
     AppExecFwk::MockFormMgr::Reset();
 }
@@ -1654,7 +1654,7 @@ HWTEST_F(ReminderDataManagerTest, RefreshFormsByReminder_0002, Level1)
     valid->InitBundleName("com.test.refresh");
     valid->InitUserId(REFRESH_TEST_USER_ID);
     valid->SetReminderId(REFRESH_TEST_REMINDER_ID);
-    manager->RefreshFormsByReminder(valid, ReminderRequest::ActionButtonType::CLOSE);
+    manager->RefreshFormsByReminder(valid);
     ASSERT_TRUE(AppExecFwk::MockFormMgr::WaitForSystemAbilityManagerRequestCount(1, REFRESH_TEST_WAIT_MS));
     EXPECT_EQ(AppExecFwk::MockFormMgr::GetSystemAbilityManagerRequestCount(), 1);
 
@@ -1665,7 +1665,7 @@ HWTEST_F(ReminderDataManagerTest, RefreshFormsByReminder_0002, Level1)
     reminder->InitBundleName("");
     reminder->InitUserId(REFRESH_TEST_USER_ID);
     reminder->SetReminderId(REFRESH_TEST_REMINDER_ID);
-    manager->RefreshFormsByReminder(reminder, ReminderRequest::ActionButtonType::CLOSE);
+    manager->RefreshFormsByReminder(reminder);
     EXPECT_EQ(AppExecFwk::MockFormMgr::GetSystemAbilityManagerRequestCount(), 0);
     AppExecFwk::MockFormMgr::Reset();
 }
@@ -1690,7 +1690,7 @@ HWTEST_F(ReminderDataManagerTest, RefreshFormsByReminder_0003, Level1)
     reminder->InitBundleName("com.test.refresh");
     reminder->InitUserId(REFRESH_TEST_USER_ID);
     reminder->SetReminderId(REFRESH_TEST_REMINDER_ID);
-    manager->RefreshFormsByReminder(reminder, ReminderRequest::ActionButtonType::CLOSE);
+    manager->RefreshFormsByReminder(reminder);
     ASSERT_TRUE(AppExecFwk::MockFormMgr::WaitForSystemAbilityManagerRequestCount(1, REFRESH_TEST_WAIT_MS));
     EXPECT_EQ(AppExecFwk::MockFormMgr::GetSystemAbilityManagerRequestCount(), 1);
     EXPECT_EQ(AppExecFwk::MockFormMgr::GetFailingRemoteSendRequestCount(), 0);
@@ -1720,7 +1720,7 @@ HWTEST_F(ReminderDataManagerTest, RefreshFormsByReminder_0004, Level1)
     reminder->InitBundleName("com.test.refresh");
     reminder->InitUserId(REFRESH_TEST_USER_ID);
     reminder->SetReminderId(REFRESH_TEST_REMINDER_ID);
-    manager->RefreshFormsByReminder(reminder, ReminderRequest::ActionButtonType::SNOOZE);
+    manager->RefreshFormsByReminder(reminder);
     ASSERT_TRUE(AppExecFwk::MockFormMgr::WaitForSystemAbilityManagerRequestCount(1, REFRESH_TEST_WAIT_MS));
     EXPECT_EQ(AppExecFwk::MockFormMgr::GetSystemAbilityManagerRequestCount(), 1);
     EXPECT_EQ(AppExecFwk::MockFormMgr::GetFailingRemoteSendRequestCount(), 0);
@@ -1749,7 +1749,7 @@ HWTEST_F(ReminderDataManagerTest, RefreshFormsByReminder_0005, Level1)
     reminder->InitBundleName("com.test.refresh");
     reminder->InitUserId(REFRESH_TEST_USER_ID);
     reminder->SetReminderId(REFRESH_TEST_REMINDER_ID);
-    manager->RefreshFormsByReminder(reminder, ReminderRequest::ActionButtonType::CLOSE);
+    manager->RefreshFormsByReminder(reminder);
     ASSERT_TRUE(AppExecFwk::MockFormMgr::WaitForSystemAbilityManagerRequestCount(1, REFRESH_TEST_WAIT_MS));
     // The failing remote object's IPC happens after the samgr lookup, so it must
     // be awaited separately: reaching it proves GetSystemAbility was really
