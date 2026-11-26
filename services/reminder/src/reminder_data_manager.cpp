@@ -404,7 +404,7 @@ void ReminderDataManager::OnUserRemove(const int32_t& userId)
 
 void ReminderDataManager::OnUserSwitch(const int32_t& userId)
 {
-    currentUserId_ = userId;
+    currentUserId_.store(userId, std::memory_order_release);
     std::lock_guard<std::mutex> lock(ReminderDataManager::MUTEX);
     if ((alertingReminderId_ != -1) && IsReminderAgentReady()) {
         TerminateAlerting(alertingReminder_, "OnUserSwitch");
@@ -622,7 +622,7 @@ void ReminderDataManager::StartLoadTimer()
 void ReminderDataManager::InitShareReminders(const bool registerObserver)
 {
     ANSR_LOGI("Init.");
-    ReminderDataShareHelper::GetInstance().SetUserId(currentUserId_);
+    ReminderDataShareHelper::GetInstance().SetUserId(currentUserId_.load(std::memory_order_acquire));
     ReminderDataShareHelper::GetInstance().UpdateCalendarUid();
     if (registerObserver) {
         ReminderDataShareHelper::GetInstance().RegisterObserver();
@@ -909,9 +909,10 @@ bool ReminderDataManager::ShouldAlert(const sptr<ReminderRequest> &reminder) con
     int32_t reminderId = reminder->GetReminderId();
     int32_t userId = -1;
     AccountSA::OsAccountManager::GetOsAccountLocalIdFromUid(reminder->GetUid(), userId);
-    if (currentUserId_ != userId) {
+    int32_t currentUserId = currentUserId_.load(std::memory_order_acquire);
+    if (currentUserId != userId) {
         ANSR_LOGD("The reminder (reminderId=%{public}d) is silent for not in active user, " \
-            "current user id: %{private}d, reminder user id: %{private}d", reminderId, currentUserId_, userId);
+            "current user id: %{private}d, reminder user id: %{private}d", reminderId, currentUserId, userId);
         return false;
     }
 
@@ -1393,8 +1394,9 @@ void ReminderDataManager::CheckReminderTime(std::vector<sptr<ReminderRequest>>& 
 
 void ReminderDataManager::InitUserId()
 {
-    currentUserId_ = MAIN_USER_ID;
-    AccountSA::OsAccountManager::GetForegroundOsAccountLocalId(currentUserId_);
+    int32_t userId = MAIN_USER_ID;
+    AccountSA::OsAccountManager::GetForegroundOsAccountLocalId(userId);
+    currentUserId_.store(userId, std::memory_order_release);
 }
 
 bool ReminderDataManager::RegisterConfigurationObserver()
@@ -1704,7 +1706,7 @@ void ReminderDataManager::StartTimer(const sptr<ReminderRequest> &reminderReques
     uint64_t triggerTime = 0;
     switch (type) {
         case TimerType::TRIGGER_TIMER: {
-            if (timerId_ != 0) {
+            if (timerId_.load() != 0) {
                 ANSR_LOGE("Trigger timer has already started.");
                 break;
             }
@@ -1736,10 +1738,10 @@ uint64_t ReminderDataManager::HandleTriggerTimeInner(const sptr<ReminderRequest>
 {
     uint64_t triggerTime = 0;
     SetActiveReminder(reminderRequest);
-    timerId_ = timer->CreateTimer(REMINDER_DATA_MANAGER->CreateTimerInfo(type, reminderRequest));
+    timerId_.store(timer->CreateTimer(REMINDER_DATA_MANAGER->CreateTimerInfo(type, reminderRequest)));
     triggerTime = reminderRequest->GetTriggerTimeInMilli();
-    timer->StartTimer(timerId_, triggerTime);
-    ANSR_LOGD("Start timing (next triggerTime), timerId=%{public}" PRIu64 "", timerId_);
+    timer->StartTimer(timerId_.load(), triggerTime);
+    ANSR_LOGD("Start timing (next triggerTime), timerId=%{public}" PRIu64 "", timerId_.load());
     return triggerTime;
 }
 
@@ -1771,7 +1773,7 @@ void ReminderDataManager::StopTimer(TimerType type)
     uint64_t timerId = 0;
     switch (type) {
         case TimerType::TRIGGER_TIMER: {
-            timerId = timerId_;
+            timerId = timerId_.load();
             ANSR_LOGD("Stop timing (next triggerTime)");
             break;
         }
@@ -1799,8 +1801,8 @@ void ReminderDataManager::ResetStates(TimerType type)
     switch (type) {
         case TimerType::TRIGGER_TIMER: {
             ANSR_LOGD("ResetStates(activeReminderId, timerId(next triggerTime))");
-            timerId = timerId_;
-            timerId_ = 0;
+            timerId = timerId_.load();
+            timerId_.store(0);
             activeReminderId_ = -1;
             break;
         }

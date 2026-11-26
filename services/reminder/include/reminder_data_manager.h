@@ -823,7 +823,7 @@ private:
     /**
      * This timer is used to control the triggerTime of next reminder.
      */
-    uint64_t timerId_ {0};
+    std::atomic<uint64_t> timerId_ {0};
 
     /**
      * This timer is used to control the ringDuration of the alerting reminder.
@@ -857,7 +857,7 @@ private:
      * Indicates the total count of reminders in system.
      */
     int16_t totalCount_ {0};
-    int currentUserId_ {0};
+    std::atomic<int32_t> currentUserId_ {0};
     std::shared_ptr<ReminderStore> store_ = nullptr;
 
     /**
