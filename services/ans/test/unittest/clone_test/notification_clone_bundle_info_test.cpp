@@ -40,6 +40,7 @@ constexpr const char *BUNDLE_INFO_RINGTONE_INFO = "ringtone";
 constexpr const char *BUNDLE_INFO_SILENT_REMINDER = "enabledSilentReminder";
 constexpr const char *BUNDLE_INFO_SUBSCRIPTION_INFO = "extensionSubscriptionInfo";
 constexpr const char *BUNDLE_INFO_SUBSCRIPTION_ENABLED = "enableExtensionSubscription";
+constexpr const char *BUNDLE_INFO_SUBSCRIPTION_BUNDLES = "extensionSubscriptionBundles";
 class NotificationCloneBundleInfoTest : public testing::Test {
 public:
     static void SetUpTestCase() {};
@@ -899,6 +900,41 @@ HWTEST_F(NotificationCloneBundleInfoTest, CloneInfoJson_00005, Function | SmallT
     EXPECT_FALSE(bundleInfo.ishasPoppedSupportClone_);
     EXPECT_EQ(bundleInfo.isEnabledNotification_, NotificationConstant::SWITCH_STATE::SYSTEM_DEFAULT_OFF);
     EXPECT_EQ(bundleInfo.silentReminderEnabled_, NotificationConstant::SWITCH_STATE::SYSTEM_DEFAULT_OFF);
+}
+
+/**
+ * @tc.name: CloneInfoJson_00006
+ * @tc.desc: Test ToJson keeps the subscription infos and the granted bundle list: they are part of
+ *           the clone payload (backup, restore and persistence) and must not be dropped from it.
+ * @tc.type: FUNC
+ * @tc.require: issue
+ */
+HWTEST_F(NotificationCloneBundleInfoTest, CloneInfoJson_00006, Function | SmallTest | Level1) {
+    const std::string bluetoothAddress = "AA:BB:CC:DD:EE:FF";
+    const std::string grantedBundle = "com.test.granted";
+    NotificationCloneBundleInfo bundleInfo;
+    bundleInfo.SetBundleName("com.test.clone");
+    sptr<NotificationExtensionSubscriptionInfo> subscriptionInfo =
+        new (std::nothrow) NotificationExtensionSubscriptionInfo(bluetoothAddress,
+            NotificationConstant::SubscribeType::BLUETOOTH);
+    ASSERT_NE(subscriptionInfo, nullptr);
+    bundleInfo.SetExtensionSubscriptionInfos({ subscriptionInfo });
+    sptr<NotificationBundleOption> grantedBundleOption =
+        new (std::nothrow) NotificationBundleOption(grantedBundle, 100);
+    ASSERT_NE(grantedBundleOption, nullptr);
+    bundleInfo.SetExtensionSubscriptionBundles({ grantedBundleOption });
+
+    nlohmann::json jsonObject;
+    bundleInfo.ToJson(jsonObject);
+
+    ASSERT_TRUE(jsonObject.contains(BUNDLE_INFO_SUBSCRIPTION_INFO));
+    ASSERT_TRUE(jsonObject[BUNDLE_INFO_SUBSCRIPTION_INFO].is_array());
+    ASSERT_EQ(jsonObject[BUNDLE_INFO_SUBSCRIPTION_INFO].size(), 1);
+    EXPECT_EQ(jsonObject[BUNDLE_INFO_SUBSCRIPTION_INFO][0]["addr"].get<std::string>(), bluetoothAddress);
+    ASSERT_TRUE(jsonObject.contains(BUNDLE_INFO_SUBSCRIPTION_BUNDLES));
+    ASSERT_TRUE(jsonObject[BUNDLE_INFO_SUBSCRIPTION_BUNDLES].is_array());
+    ASSERT_EQ(jsonObject[BUNDLE_INFO_SUBSCRIPTION_BUNDLES].size(), 1);
+    EXPECT_EQ(jsonObject[BUNDLE_INFO_SUBSCRIPTION_BUNDLES][0]["bundleName"].get<std::string>(), grantedBundle);
 }
 
 /**

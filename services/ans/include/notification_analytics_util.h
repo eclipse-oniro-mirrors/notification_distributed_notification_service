@@ -297,6 +297,8 @@ private:
     static std::string BuildExtraInfoWithReq(const HaMetaMessage& message,
         const sptr<NotificationRequest>& request);
 
+    static nlohmann::json BuildCloneReportData(const NotificationCloneBundleInfo& cloneBundleInfo);
+
     static void SetCommonWant(EventFwk::Want& want, const HaMetaMessage& message, std::string& extraInfo);
     
     static void AddListCache(EventFwk::Want& want, int32_t eventCode);
