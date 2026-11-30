@@ -117,7 +117,7 @@ void DistributedSubscribeService::UnSubscribeAllNotification()
     std::lock_guard<ffrt::mutex> lock(mapLock_);
     for (auto& subscriberInfo : subscriberMap_) {
         int32_t result = NotificationHelper::UnSubscribeNotification(subscriberInfo.second);
-        ANS_LOGI("UnSubscribe %{public}s %{public}d.", subscriberInfo.first.c_str(), result);
+        ANS_LOGI("UnSubscribe %{public}s %{public}d.", StringAnonymous(subscriberInfo.first).c_str(), result);
     }
 }
 

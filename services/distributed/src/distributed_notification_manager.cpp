@@ -138,7 +138,6 @@ bool DistributedNotificationManager::CheckDeviceId(const std::string &deviceId, 
 {
     ResolveKey resolveKey;
     if (!ResolveDistributedKey(key, resolveKey)) {
-        ANS_LOGE("key <%{public}s> is invalid.", key.c_str());
         return false;
     }
 
@@ -161,14 +160,12 @@ void DistributedNotificationManager::OnDatabaseInsert(
 
         ResolveKey resolveKey;
         if (!ResolveDistributedKey(key, resolveKey)) {
-            ANS_LOGE("key <%{public}s> is invalidity.", key.c_str());
             return;
         }
 
         sptr<NotificationRequest> request =
             NotificationJsonConverter::ConvertFromJsonString<NotificationRequest>(value);
         if (request == nullptr) {
-            ANS_LOGE("convert json to request failed. key:%{public}s", key.c_str());
             return;
         }
 
@@ -192,14 +189,12 @@ void DistributedNotificationManager::OnDatabaseUpdate(
 
         ResolveKey resolveKey;
         if (!ResolveDistributedKey(key, resolveKey)) {
-            ANS_LOGE("key <%{public}s> is invalid.", key.c_str());
             return;
         }
 
         sptr<NotificationRequest> request =
             NotificationJsonConverter::ConvertFromJsonString<NotificationRequest>(value);
         if (request == nullptr) {
-            ANS_LOGE("convert json to request failed. key:%{public}s", key.c_str());
             return;
         }
 
@@ -223,7 +218,6 @@ void DistributedNotificationManager::OnDatabaseDelete(
 
         ResolveKey resolveKey;
         if (!ResolveDistributedKey(key, resolveKey)) {
-            ANS_LOGE("key <%{public}s> is invalid.", key.c_str());
             return;
         }
 
@@ -271,7 +265,6 @@ void DistributedNotificationManager::OnDeviceDisconnected(const std::string &dev
         for (auto index : entries) {
             ResolveKey resolveKey;
             if (!ResolveDistributedKey(index.key.ToString(), resolveKey)) {
-                ANS_LOGE("key <%{public}s> is invalid.", index.key.ToString().c_str());
                 continue;
             }
 
