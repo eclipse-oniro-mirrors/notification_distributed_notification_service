@@ -999,19 +999,22 @@ void NotificationPreferences::UpdateCloneBundleInfo(int32_t userId,
     bundleInfo.SetEnableNotification(cloneBundleInfo.GetEnableNotification());
     /* update property to db */
     if (!preferncesDB_->UpdateBundlePropertyToDisturbeDB(userId, bundleInfo)) {
-        ANS_LOGW("Clone bundle info failed %{public}s.", cloneBundleInfo.Dump().c_str());
+        ANS_LOGW("Clone bundle info failed %{public}s %{public}d %{public}d.", cloneBundleInfo.GetBundleName().c_str(),
+            cloneBundleInfo.GetUid(), cloneBundleInfo.GetAppIndex());
         return;
     }
 
     if (SaveBundleProperty(bundleInfo, bundleOption,
         BundleType::BUNDLE_SLOTFLGS_TYPE, cloneBundleInfo.GetSlotFlags()) != ERR_OK) {
-        ANS_LOGW("Clone bundle slot info %{public}s.", cloneBundleInfo.Dump().c_str());
+        ANS_LOGW("Clone bundle slot info %{public}s %{public}d %{public}d.", cloneBundleInfo.GetBundleName().c_str(),
+            cloneBundleInfo.GetUid(), cloneBundleInfo.GetAppIndex());
         return;
     }
 #ifdef ANS_FEATURE_PRIORITY_NOTIFICATION
     if (SaveBundleProperty(bundleInfo, bundleOption,
         BundleType::BUNDLE_PRIORITY_SLOTFLGS_TYPE, cloneBundleInfo.GetPrioritySlotFlags()) != ERR_OK) {
-        ANS_LOGW("Clone bundle priority slot info %{public}s.", cloneBundleInfo.Dump().c_str());
+        ANS_LOGW("Clone bundle priority slot info %{public}s %{public}d %{public}d.",
+            cloneBundleInfo.GetBundleName().c_str(), cloneBundleInfo.GetUid(), cloneBundleInfo.GetAppIndex());
         return;
     }
 #endif
@@ -1025,7 +1028,8 @@ void NotificationPreferences::UpdateCloneBundleInfo(int32_t userId,
 
     if (!preferncesDB_->UpdateBundleSlotToDisturbeDB(userId, cloneBundleInfo.GetBundleName(),
         cloneBundleInfo.GetUid(), slots)) {
-        ANS_LOGW("Clone bundle slot failed %{public}s.", cloneBundleInfo.Dump().c_str());
+        ANS_LOGW("Clone bundle slot failed %{public}s %{public}d %{public}d.", cloneBundleInfo.GetBundleName().c_str(),
+            cloneBundleInfo.GetUid(), cloneBundleInfo.GetAppIndex());
         preferencesInfo_ = preferencesInfo;
         StartCacheCleanupTimer();
         return;
@@ -2168,7 +2172,7 @@ ErrCode NotificationPreferences::SetRingtoneInfoByBundle(const sptr<Notification
     preferencesInfo_.SetBundleInfo(bundleInfo);
     StartCacheCleanupTimer();
     ANS_LOGI("Set ringtone %{public}s %{public}d %{public}s", bundleOption->GetBundleName().c_str(),
-        ringtoneInfo->GetRingtoneType(), ringtoneInfo->GetRingtoneUri().c_str());
+        ringtoneInfo->GetRingtoneType(), StringAnonymous(ringtoneInfo->GetRingtoneUri()).c_str());
     return ERR_OK;
 }
 
@@ -2317,7 +2321,7 @@ void NotificationPreferences::GetCloneRingtoneInfo(const int32_t& userId,
 
     cloneRingtoneInfos.FromJson(originData);
     ANS_LOGI("Get ringtone %{public}d %{public}s.", cloneRingtoneInfos.GetRingtoneType(),
-        cloneRingtoneInfos.GetRingtoneUri().c_str());
+        StringAnonymous(cloneRingtoneInfos.GetRingtoneUri()).c_str());
 }
 
 bool NotificationPreferences::CheckApplicationRingtone(const NotificationCloneBundleInfo& bundleInfo)
@@ -2341,7 +2345,7 @@ bool NotificationPreferences::CheckApplicationRingtone(const NotificationCloneBu
     if (result == ERR_OK && cloneRingtone != nullptr) {
         if (oldRingtoneInfo->GetRingtoneUri() == cloneRingtone->GetRingtoneUri()) {
             ANS_LOGI("Double clone : %{public}s %{public}s.", bundle->GetBundleName().c_str(),
-                oldRingtoneInfo->GetRingtoneUri().c_str());
+                StringAnonymous(oldRingtoneInfo->GetRingtoneUri()).c_str());
             return true;
         }
     }
@@ -2375,7 +2379,8 @@ void NotificationPreferences::UpdateCloneRingtoneInfo(const int32_t& userId,
     }
     if (CheckApplicationRingtone(bundleInfo)) {
         ANS_LOGW("Exist bundle info %{public}d %{public}s %{public}d %{public}s", userId,
-            bundleInfo.GetBundleName().c_str(), bundleInfo.GetAppIndex(), cloneRingtone->GetRingtoneUri().c_str());
+            bundleInfo.GetBundleName().c_str(), bundleInfo.GetAppIndex(),
+            StringAnonymous(cloneRingtone->GetRingtoneUri()).c_str());
         return;
     }
     std::string ringtoneNode = cloneRingtone->ToJson();

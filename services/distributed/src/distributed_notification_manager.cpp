@@ -155,7 +155,7 @@ void DistributedNotificationManager::OnDatabaseInsert(
     distributedQueue_->submit(std::bind([=]() {
         if (!CheckDeviceId(deviceId, key)) {
             ANS_LOGD("device id is distinct. deviceId:%{public}s key:%{public}s",
-                StringAnonymous(deviceId).c_str(), key.c_str());
+                StringAnonymous(deviceId).c_str(), StringAnonymous(key).c_str());
         }
 
         ResolveKey resolveKey;
@@ -184,7 +184,7 @@ void DistributedNotificationManager::OnDatabaseUpdate(
     ffrt::task_handle handler = distributedQueue_->submit_h(std::bind([=]() {
         if (!CheckDeviceId(deviceId, key)) {
             ANS_LOGD("device id are not the same. deviceId:%{public}s key:%{public}s",
-                StringAnonymous(deviceId).c_str(), key.c_str());
+                StringAnonymous(deviceId).c_str(), StringAnonymous(key).c_str());
         }
 
         ResolveKey resolveKey;
@@ -213,7 +213,7 @@ void DistributedNotificationManager::OnDatabaseDelete(
     distributedQueue_->submit(std::bind([=]() {
         if (!CheckDeviceId(deviceId, key)) {
             ANS_LOGD("device id are not the same. deviceId:%{public}s key:%{public}s",
-                StringAnonymous(deviceId).c_str(), key.c_str());
+                StringAnonymous(deviceId).c_str(), StringAnonymous(key).c_str());
         }
 
         ResolveKey resolveKey;
