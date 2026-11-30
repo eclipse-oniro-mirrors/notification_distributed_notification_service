@@ -1548,16 +1548,6 @@ public:
     ErrCode RemoveSystemLiveViewNotificationsOfSa(int32_t uid);
 
     /**
-     * @brief Drop system live views recovered from the db on user switch / full boot. System live
-     *        views are recovered from the db on every service start; a full boot also emits
-     *        USER_SWITCHED, which cleans the recovered ones up so they do not survive a reboot.
-     *        A live view published or re-published by an app is owned by that app and is kept.
-     *        A subfoundation crash/restart emits no USER_SWITCHED, so recovered system live views
-     *        stay for the app to manage.
-     */
-    void CleanSystemLiveViewOnUserSwitch(int32_t userId);
-
-    /**
      * @brief Set the notification flags by soltType.
      */
     void SetRequestBySlotType(const sptr<NotificationRequest> &request,
@@ -1764,6 +1754,16 @@ public:
     * @brief Recover LiveView from DB.
     */
     void RecoverLiveViewFromDb(int32_t userId = -1);
+
+    /**
+     * @brief Recover the live views of userId on USER_SWITCHED. A full boot delivers USER_SWITCHED,
+     *        so the system live views recovered here were persisted before the boot: their db rows
+     *        are dropped once they are recovered, while the in-memory records are kept, so a later
+     *        service start does not recover them again. Nothing is dropped when the recovery of
+     *        userId was already done in this process, or on a subfoundation crash/restart (no
+     *        USER_SWITCHED), where RecoverLiveViewFromDb keeps the rows.
+     */
+    void RecoverLiveViewFromDbOnUserSwitch(int32_t userId);
 
     /**
     * @brief Recover anco application userid.
@@ -2268,8 +2268,6 @@ private:
     ErrCode UpdateInNotificationList(const std::shared_ptr<NotificationRecord> &record);
     void UpdateInDelayNotificationList(const std::shared_ptr<NotificationRecord> &record);
     ErrCode AssignToNotificationList(const std::shared_ptr<NotificationRecord> &record, bool isRecover = false);
-    void TrackRecoveredSystemLiveView(const sptr<NotificationRequest> &request);
-    void UntrackRecoveredSystemLiveView(const std::string &key, int32_t userId);
     ErrCode RemoveFromNotificationList(const sptr<NotificationBundleOption> &bundleOption,
         NotificationKey notificationKey, sptr<Notification> &notification, int32_t removeReason,
         bool isCancel = false);
@@ -2319,11 +2317,14 @@ private:
         std::shared_ptr<NotificationRecord> &outRecord);
     void FindNotificationRecordByKey(const std::string &key, std::shared_ptr<NotificationRecord> &outRecord);
     ErrCode RecoverGeofenceLiveViewFromDb(int32_t userId);
+    // dropPersistedSystemLiveView: the recovery was triggered by USER_SWITCHED, so the db row of a
+    // recovered system live view is dropped right after the record is restored to memory.
     void ProcessRecoveryEntry(const std::vector<NotificationRequestDb> &requestsdb, size_t index,
-        std::vector<std::string> &keys);
+        std::vector<std::string> &keys, bool dropPersistedSystemLiveView = false);
     void StartRecoveryTimers(const NotificationRequestDb &requestObj,
         const std::shared_ptr<NotificationRecord> &record);
-    bool RecoverLiveViewForUser(int32_t userId);
+    bool RecoverLiveViewForUser(int32_t userId, bool dropPersistedSystemLiveView = false);
+    void RecoverLiveViewFromDbInner(int32_t userId, bool dropPersistedSystemLiveView);
     ErrCode SetGeofenceTriggerTimer(const std::shared_ptr<NotificationRecord> &record);
     void CancelGeofenceTriggerTimer(const std::shared_ptr<NotificationRecord> &record);
     ErrCode StartGeofenceTriggerTimer(const std::shared_ptr<NotificationRecord> &record,
@@ -2889,9 +2890,6 @@ private:
     std::atomic<bool> orphanSweepInFlight_ {false};
     std::set<int32_t> recoverReplayUserIds_;
     std::set<int32_t> recoveredLiveViewUserIds_;
-    // Persisted keys of system live views recovered in this service lifetime. Used to delete only
-    // those rows on USER_SWITCHED, leaving live views published/re-published by apps untouched.
-    std::map<int32_t, std::vector<std::pair<std::string, std::string>>> recoveredSystemLiveViewKeys_;
     // Coalesce high-frequency system live view persists: last successful write time per base key.
     static std::mutex systemLiveViewPersistMutex_;
     static std::map<std::string, int64_t> systemLiveViewPersistTime_;

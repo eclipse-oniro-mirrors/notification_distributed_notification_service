@@ -155,6 +155,13 @@ inline bool LiveViewKvExists(const std::string &key, int32_t userId)
     return NotificationPreferences::GetInstance()->GetKvFromDb(key, value, userId) == ERR_OK;
 }
 
+// Runs after every task already submitted to the service queue: a condition wait instead of sleep.
+inline void WaitForSvrQueue()
+{
+    AnsLiveViewServiceTest::advancedNotificationService_->notificationSvrQueue_.SyncSubmit(
+        std::function<void()>([] {}));
+}
+
 constexpr int32_t TEST_CREATOR_UID = 100;
 constexpr int32_t TEST_NOTIFICATION_ID = 1;
 constexpr int64_t TEST_FUTURE_OFFSET_MS = 3600 * 1000;
@@ -1727,109 +1734,157 @@ HWTEST_F(AnsLiveViewServiceTest, RecoverSystemLiveViewFromDb_Expired_00002, Func
 }
 
 /**
- * @tc.name: CleanSystemLiveViewOnUserSwitch_00003
- * @tc.desc: A system live view is recovered on a service restart, but USER_SWITCHED (full boot /
- *           user switch) drops it from both memory and the db so it does not survive a reboot.
+ * @tc.name: RecoverLiveViewFromDbOnUserSwitch_DropsPersistedSystemLiveView_00001
+ * @tc.desc: A system live view recovered by the recovery that USER_SWITCHED triggers stays in
+ *           memory, while its db row is dropped so a later service start does not recover it again.
  * @tc.type: FUNC
+ * @tc.require: issue#4470
  */
-HWTEST_F(AnsLiveViewServiceTest, CleanSystemLiveViewOnUserSwitch_00003, Function | SmallTest | Level1)
+HWTEST_F(AnsLiveViewServiceTest, RecoverLiveViewFromDbOnUserSwitch_DropsPersistedSystemLiveView_00001,
+    Function | SmallTest | Level1)
 {
     constexpr int32_t userId = 4244;
-    sptr<NotificationRequest> request = new (std::nothrow) NotificationRequest();
+    sptr<NotificationRequest> request = BuildAppSystemLiveViewRequest(userId, 3, "user_switch");
     ASSERT_NE(request, nullptr);
-    request->SetNotificationId(3);
-    request->SetLabel("user_switch");
-    request->SetSlotType(NotificationConstant::SlotType::LIVE_VIEW);
-    request->SetReceiverUserId(userId);
-    request->SetCreatorUid(TEST_CREATOR_UID);
-    request->SetCreatorBundleName("test_user_switch");
-    request->SetOwnerBundleName("test_user_switch");
-    auto localContent = std::make_shared<NotificationLocalLiveViewContent>();
-    localContent->SetType(1);
-    request->SetContent(std::make_shared<NotificationContent>(localContent));
     ASSERT_TRUE(request->IsSystemLiveView());
-    sptr<NotificationBundleOption> bundle = new NotificationBundleOption("test_user_switch", TEST_CREATOR_UID);
+    sptr<NotificationBundleOption> bundle =
+        new (std::nothrow) NotificationBundleOption("test_app_system_live_view", TEST_CREATOR_UID);
     AdvancedNotificationService::NotificationRequestDb requestDb = { .request = request, .bundleOption = bundle };
     ASSERT_EQ(advancedNotificationService_->SetNotificationRequestToDbCommon(requestDb), ERR_OK);
 
-    // A service restart recovers the system live view (no boot-session gating).
     advancedNotificationService_->notificationList_.clear();
-    advancedNotificationService_->RecoverLiveViewFromDb(userId);
-    SleepForFC();
-    ASSERT_EQ(advancedNotificationService_->notificationList_.size(), 1);
-
-    // USER_SWITCHED (full boot / user switch) drops it from memory and the db.
-    advancedNotificationService_->CleanSystemLiveViewOnUserSwitch(userId);
-    SleepForFC();
-    EXPECT_EQ(advancedNotificationService_->notificationList_.size(), 0);
+    advancedNotificationService_->RecoverLiveViewFromDbOnUserSwitch(userId);
+    WaitForSvrQueue();
+    ASSERT_EQ(advancedNotificationService_->notificationList_.size(), 1U);
+    EXPECT_TRUE(advancedNotificationService_->notificationList_.front()->request->IsSystemLiveView());
     EXPECT_FALSE(LiveViewKvExists(request->GetSecureKey(), userId));
+
+    advancedNotificationService_->notificationList_.clear();
 }
 
 /**
- * @tc.name: CleanSystemLiveViewOnUserSwitch_AppPublishedKept_00004
- * @tc.desc: A system live view published by an app (not recovered from the db) must survive
- *           USER_SWITCHED.
+ * @tc.name: RecoverLiveViewFromDbOnUserSwitch_KeepsStartRecoveryRows_00002
+ * @tc.desc: System live views recovered by the service-start recovery keep their db rows (a
+ *           subfoundation crash/restart emits no USER_SWITCHED), and a later USER_SWITCHED for the
+ *           same user touches neither the rows nor the records because it triggers no recovery.
  * @tc.type: FUNC
+ * @tc.require: issue#4470
  */
-HWTEST_F(AnsLiveViewServiceTest, CleanSystemLiveViewOnUserSwitch_AppPublishedKept_00004,
+HWTEST_F(AnsLiveViewServiceTest, RecoverLiveViewFromDbOnUserSwitch_KeepsStartRecoveryRows_00002,
     Function | SmallTest | Level1)
 {
     constexpr int32_t userId = 4245;
-    sptr<NotificationRequest> request = BuildAppSystemLiveViewRequest(userId, 4, "app_published");
-    ASSERT_NE(request, nullptr);
-    ASSERT_TRUE(request->IsSystemLiveView());
-    sptr<NotificationBundleOption> bundle =
-        new NotificationBundleOption("test_app_system_live_view", TEST_CREATOR_UID);
-    auto record = advancedNotificationService_->MakeNotificationRecord(request, bundle);
-    ASSERT_NE(record, nullptr);
-
-    advancedNotificationService_->notificationList_.clear();
-    advancedNotificationService_->recoveredSystemLiveViewKeys_.clear();
-    ASSERT_EQ(advancedNotificationService_->AssignToNotificationList(record, false), ERR_OK);
-    ASSERT_EQ(advancedNotificationService_->notificationList_.size(), 1);
-    EXPECT_FALSE(advancedNotificationService_->notificationList_.front()->isRecovered);
-
-    advancedNotificationService_->CleanSystemLiveViewOnUserSwitch(userId);
-    SleepForFC();
-    EXPECT_EQ(advancedNotificationService_->notificationList_.size(), 1);
-}
-
-/**
- * @tc.name: CleanSystemLiveViewOnUserSwitch_RepublishedAfterRecover_00005
- * @tc.desc: Once an app re-publishes a recovered system live view, it is owned by the app again
- *           and must survive USER_SWITCHED in both memory and the db.
- * @tc.type: FUNC
- */
-HWTEST_F(AnsLiveViewServiceTest, CleanSystemLiveViewOnUserSwitch_RepublishedAfterRecover_00005,
-    Function | SmallTest | Level1)
-{
-    constexpr int32_t userId = 4246;
-    sptr<NotificationRequest> request = BuildAppSystemLiveViewRequest(userId, 5, "recover_then_publish");
+    sptr<NotificationRequest> request = BuildAppSystemLiveViewRequest(userId, 4, "start_recovery");
     ASSERT_NE(request, nullptr);
     sptr<NotificationBundleOption> bundle =
-        new NotificationBundleOption("test_app_system_live_view", TEST_CREATOR_UID);
+        new (std::nothrow) NotificationBundleOption("test_app_system_live_view", TEST_CREATOR_UID);
     AdvancedNotificationService::NotificationRequestDb requestDb = { .request = request, .bundleOption = bundle };
     ASSERT_EQ(advancedNotificationService_->SetNotificationRequestToDbCommon(requestDb), ERR_OK);
 
     advancedNotificationService_->notificationList_.clear();
-    advancedNotificationService_->recoveredSystemLiveViewKeys_.clear();
     advancedNotificationService_->RecoverLiveViewFromDb(userId);
-    SleepForFC();
-    ASSERT_EQ(advancedNotificationService_->notificationList_.size(), 1);
-    ASSERT_TRUE(advancedNotificationService_->notificationList_.front()->isRecovered);
+    WaitForSvrQueue();
+    ASSERT_EQ(advancedNotificationService_->notificationList_.size(), 1U);
+    EXPECT_TRUE(LiveViewKvExists(request->GetSecureKey(), userId));
 
-    sptr<NotificationRequest> republished = BuildAppSystemLiveViewRequest(userId, 5, "recover_then_publish");
+    advancedNotificationService_->RecoverLiveViewFromDbOnUserSwitch(userId);
+    WaitForSvrQueue();
+    EXPECT_EQ(advancedNotificationService_->notificationList_.size(), 1U);
+    EXPECT_TRUE(LiveViewKvExists(request->GetSecureKey(), userId));
+
+    advancedNotificationService_->notificationList_.clear();
+    advancedNotificationService_->DoubleDeleteNotificationFromDb(
+        request->GetKey(), request->GetSecureKey(), userId);
+}
+
+/**
+ * @tc.name: RecoverLiveViewFromDbOnUserSwitch_RepeatedSwitchKeepsAppRows_00003
+ * @tc.desc: Frequent USER_SWITCHED events are harmless: once the user has recovered, a later event
+ *           triggers no recovery and keeps the db rows written by apps since.
+ * @tc.type: FUNC
+ * @tc.require: issue#4470
+ */
+HWTEST_F(AnsLiveViewServiceTest, RecoverLiveViewFromDbOnUserSwitch_RepeatedSwitchKeepsAppRows_00003,
+    Function | SmallTest | Level1)
+{
+    constexpr int32_t userId = 4246;
+    sptr<NotificationRequest> first = BuildAppSystemLiveViewRequest(userId, 5, "switch_first");
+    sptr<NotificationBundleOption> bundle =
+        new (std::nothrow) NotificationBundleOption("test_app_system_live_view", TEST_CREATOR_UID);
+    ASSERT_NE(first, nullptr);
+    AdvancedNotificationService::NotificationRequestDb firstDb = { .request = first, .bundleOption = bundle };
+    ASSERT_EQ(advancedNotificationService_->SetNotificationRequestToDbCommon(firstDb), ERR_OK);
+
+    advancedNotificationService_->notificationList_.clear();
+    advancedNotificationService_->RecoverLiveViewFromDbOnUserSwitch(userId);
+    WaitForSvrQueue();
+    ASSERT_EQ(advancedNotificationService_->notificationList_.size(), 1U);
+    EXPECT_FALSE(LiveViewKvExists(first->GetSecureKey(), userId));
+
+    // The app publishes again after the switch: its db row must survive the next USER_SWITCHED.
+    sptr<NotificationRequest> republished = BuildAppSystemLiveViewRequest(userId, 6, "switch_republished");
     ASSERT_NE(republished, nullptr);
-    auto republishedRecord = advancedNotificationService_->MakeNotificationRecord(republished, bundle);
-    ASSERT_NE(republishedRecord, nullptr);
-    ASSERT_EQ(advancedNotificationService_->AssignToNotificationList(republishedRecord, false), ERR_OK);
-    ASSERT_EQ(advancedNotificationService_->notificationList_.size(), 1);
-    EXPECT_FALSE(advancedNotificationService_->notificationList_.front()->isRecovered);
+    auto record = advancedNotificationService_->MakeNotificationRecord(republished, bundle);
+    ASSERT_NE(record, nullptr);
+    ASSERT_EQ(advancedNotificationService_->AssignToNotificationList(record, false), ERR_OK);
+    AdvancedNotificationService::NotificationRequestDb republishedDb =
+        { .request = republished, .bundleOption = bundle };
+    ASSERT_EQ(advancedNotificationService_->SetNotificationRequestToDbCommon(republishedDb), ERR_OK);
 
-    advancedNotificationService_->CleanSystemLiveViewOnUserSwitch(userId);
-    SleepForFC();
-    EXPECT_EQ(advancedNotificationService_->notificationList_.size(), 1);
+    advancedNotificationService_->RecoverLiveViewFromDbOnUserSwitch(userId);
+    WaitForSvrQueue();
+    EXPECT_EQ(advancedNotificationService_->notificationList_.size(), 2U);
     EXPECT_TRUE(LiveViewKvExists(republished->GetSecureKey(), userId));
+
+    advancedNotificationService_->notificationList_.clear();
+    advancedNotificationService_->DoubleDeleteNotificationFromDb(
+        republished->GetKey(), republished->GetSecureKey(), userId);
+}
+
+/**
+ * @tc.name: RecoverLiveViewFromDbOnUserSwitch_OnlySystemLiveViewsOfTriggeredUser_00004
+ * @tc.desc: The recovery that USER_SWITCHED triggers for one user drops only the db rows of that
+ *           user's system live views: its common live views and the system live views of another
+ *           user are kept.
+ * @tc.type: FUNC
+ * @tc.require: issue#4470
+ */
+HWTEST_F(AnsLiveViewServiceTest, RecoverLiveViewFromDbOnUserSwitch_OnlySystemLiveViewsOfTriggeredUser_00004,
+    Function | SmallTest | Level1)
+{
+    constexpr int32_t userId = 4247;
+    constexpr int32_t otherUserId = 4248;
+    sptr<NotificationBundleOption> systemBundle =
+        new (std::nothrow) NotificationBundleOption("test_app_system_live_view", TEST_CREATOR_UID);
+    sptr<NotificationBundleOption> commonBundle = new NotificationBundleOption("recover_test", TEST_CREATOR_UID);
+    sptr<NotificationRequest> common = BuildRecoverableLiveViewRequest(userId, "switch_common");
+    sptr<NotificationRequest> system = BuildAppSystemLiveViewRequest(userId, 7, "switch_system");
+    sptr<NotificationRequest> otherSystem = BuildAppSystemLiveViewRequest(otherUserId, 8, "other_system");
+    ASSERT_NE(common, nullptr);
+    ASSERT_NE(system, nullptr);
+    ASSERT_NE(otherSystem, nullptr);
+    AdvancedNotificationService::NotificationRequestDb commonDb = { .request = common, .bundleOption = commonBundle };
+    AdvancedNotificationService::NotificationRequestDb systemDb =
+        { .request = system, .bundleOption = systemBundle };
+    AdvancedNotificationService::NotificationRequestDb otherSystemDb =
+        { .request = otherSystem, .bundleOption = systemBundle };
+    ASSERT_EQ(advancedNotificationService_->SetNotificationRequestToDb(commonDb), ERR_OK);
+    ASSERT_EQ(advancedNotificationService_->SetNotificationRequestToDbCommon(systemDb), ERR_OK);
+    ASSERT_EQ(advancedNotificationService_->SetNotificationRequestToDbCommon(otherSystemDb), ERR_OK);
+
+    advancedNotificationService_->notificationList_.clear();
+    advancedNotificationService_->RecoverLiveViewFromDbOnUserSwitch(userId);
+    WaitForSvrQueue();
+    ASSERT_EQ(advancedNotificationService_->notificationList_.size(), 2U);
+    EXPECT_FALSE(LiveViewKvExists(system->GetSecureKey(), userId));
+    EXPECT_TRUE(LiveViewKvExists(common->GetSecureKey(), userId));
+    EXPECT_TRUE(LiveViewKvExists(otherSystem->GetSecureKey(), otherUserId));
+
+    advancedNotificationService_->notificationList_.clear();
+    advancedNotificationService_->DoubleDeleteNotificationFromDb(
+        common->GetKey(), common->GetSecureKey(), userId);
+    advancedNotificationService_->DoubleDeleteNotificationFromDb(
+        otherSystem->GetKey(), otherSystem->GetSecureKey(), otherUserId);
 }
 
 /**

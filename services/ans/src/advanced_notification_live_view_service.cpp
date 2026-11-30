@@ -350,25 +350,35 @@ void PrepareUsersForRecovery(int32_t userId, const std::set<int32_t> &recoveredU
 
 void AdvancedNotificationService::RecoverLiveViewFromDb(int32_t userId)
 {
-    notificationSvrQueue_.Submit(std::bind([=]() {
-        ANS_LOGI("Start recover live view. userId:%{public}d", userId);
-
-        std::vector<int32_t> usersToRecover;
-        PrepareUsersForRecovery(userId, recoveredLiveViewUserIds_, usersToRecover);
-        if (usersToRecover.empty()) {
-            ANS_LOGI("No users to recover, all skipped.");
-            return;
-        }
-        for (const auto &uid : usersToRecover) {
-            if (RecoverLiveViewForUser(uid)) {
-                recoveredLiveViewUserIds_.insert(uid);
-            }
-        }
-        ANS_LOGI("End recover live view from db.");
-    }));
+    notificationSvrQueue_.Submit(std::bind([this, userId]() { RecoverLiveViewFromDbInner(userId, false); }));
 }
 
-bool AdvancedNotificationService::RecoverLiveViewForUser(int32_t userId)
+void AdvancedNotificationService::RecoverLiveViewFromDbOnUserSwitch(int32_t userId)
+{
+    notificationSvrQueue_.Submit(std::bind([this, userId]() { RecoverLiveViewFromDbInner(userId, true); }));
+}
+
+void AdvancedNotificationService::RecoverLiveViewFromDbInner(int32_t userId, bool dropPersistedSystemLiveView)
+{
+    ANS_LOGI("Start recover live view. userId:%{public}d", userId);
+
+    std::vector<int32_t> usersToRecover;
+    PrepareUsersForRecovery(userId, recoveredLiveViewUserIds_, usersToRecover);
+    if (usersToRecover.empty()) {
+        ANS_LOGI("No users to recover, all skipped.");
+        return;
+    }
+    for (const auto &uid : usersToRecover) {
+        // Only a recovery that this call triggers drops persisted system live views: a user that was
+        // already recovered in this process is not in usersToRecover.
+        if (RecoverLiveViewForUser(uid, dropPersistedSystemLiveView)) {
+            recoveredLiveViewUserIds_.insert(uid);
+        }
+    }
+    ANS_LOGI("End recover live view from db.");
+}
+
+bool AdvancedNotificationService::RecoverLiveViewForUser(int32_t userId, bool dropPersistedSystemLiveView)
 {
     if (RecoverGeofenceLiveViewFromDb(userId) != ERR_OK) {
         ANS_LOGE("Recover geofence live view from db failed for user %{public}d.", userId);
@@ -387,7 +397,7 @@ bool AdvancedNotificationService::RecoverLiveViewForUser(int32_t userId)
     ANS_LOGI("User %{public}d: recover %{public}zu live views.", userId, requestsdb.size());
     std::vector<std::string> keys;
     for (size_t i = 0; i < requestsdb.size(); i++) {
-        ProcessRecoveryEntry(requestsdb, i, keys);
+        ProcessRecoveryEntry(requestsdb, i, keys, dropPersistedSystemLiveView);
     }
     keys.insert(keys.end(), removedBaseKeys.begin(), removedBaseKeys.end());
     if (!keys.empty()) {
@@ -447,7 +457,7 @@ void AdvancedNotificationService::StartRecoveryTimers(const NotificationRequestD
 }
 
 void AdvancedNotificationService::ProcessRecoveryEntry(const std::vector<NotificationRequestDb> &requestsdb,
-    size_t index, std::vector<std::string> &keys)
+    size_t index, std::vector<std::string> &keys, bool dropPersistedSystemLiveView)
 {
     const auto &requestObj = requestsdb[index];
     if (requestObj.request == nullptr) {
@@ -489,9 +499,13 @@ void AdvancedNotificationService::ProcessRecoveryEntry(const std::vector<Notific
             requestObj.request->GetSecureKey(), requestObj.request->GetReceiverUserId());
         return;
     }
-    if (record->request->IsSystemLiveView()) {
-        record->isRecovered = true;
-        TrackRecoveredSystemLiveView(record->request);
+    if (dropPersistedSystemLiveView && record->request->IsSystemLiveView()) {
+        // The row was persisted before the boot that delivered USER_SWITCHED: drop it so a later
+        // service start does not recover the live view again. The in-memory record is kept.
+        DoubleDeleteNotificationFromDb(record->request->GetKey(),
+            record->request->GetSecureKey(), record->request->GetReceiverUserId());
+        ANS_LOGI("Drop persisted system live view recovered on USER_SWITCHED, user %{public}d, id %{public}d.",
+            record->request->GetReceiverUserId(), record->request->GetNotificationId());
     }
     UpdateRecentNotification(record->notification, false, 0);
     StartRecoveryTimers(requestObj, record);
@@ -1349,9 +1363,6 @@ AnsStatus AdvancedNotificationService::UpdateRecordByOwner(
         ANS_LOGE("request is nullptr.");
         return AnsStatus();
     }
-    // The owner is updating a live view it owns; stop treating it as a db-recovered record.
-    record->isRecovered = false;
-    UntrackRecoveredSystemLiveView(record->request->GetKey(), record->request->GetReceiverUserId());
     if (wantAgent != nullptr) {
         record->request->SetWantAgent(wantAgent);
     }
