@@ -119,6 +119,7 @@ ohos_source_set("ans_service_sources") {
     "src/advanced_notification_publish/common_notification_publish_process.cpp",
     "src/advanced_notification_publish/live_publish_process.cpp",
     "src/advanced_notification_publish_service.cpp",
+    "src/advanced_notification_reminder_flags_service.cpp",
     "src/advanced_notification_reminder_service.cpp",
     "src/advanced_notification_ringtone_service.cpp",
     "src/advanced_notification_service.cpp",

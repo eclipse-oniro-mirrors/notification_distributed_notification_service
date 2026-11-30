@@ -14,6 +14,7 @@
  */
 
 #include "advanced_notification_service.h"
+#include "advanced_notification_reminder_flags_service.h"
 #include "singleton.h"
 
 #include <functional>
@@ -545,7 +546,7 @@ ErrCode AdvancedNotificationService::AssignToNotificationList(
         }
     } else {
         if (record->request->IsAlertOneTime()) {
-            CloseAlert(record);
+            AdvancedNotificationReminderFlagsService::GetInstance()->CloseAlert(record);
         }
         result = UpdateInNotificationList(record);
     }
@@ -634,7 +635,8 @@ AnsStatus AdvancedNotificationService::PrepareNotificationInfo(
         bundleOption->GetBundleName().c_str(), bundleOption->GetUid(),
         request->GetClassification().c_str());
 
-    SetRequestBySlotType(request, bundleOption);
+    sptr<NotificationSlot> slot = PrepareNotificationSlot(request, bundleOption);
+    AdvancedNotificationReminderFlagsService::GetInstance()->SetRequestBySlotType(request, bundleOption, slot);
     SetVersionCodeToExtendInfo(request);
     return AnsStatus();
 }
@@ -917,7 +919,8 @@ AnsStatus __attribute__((weak)) AdvancedNotificationService::PublishPreparedNoti
         return AnsStatus(ctrlResult, "LocalControl failed", EventSceneId::SCENE_5, EventBranchId::BRANCH_1);
     }
     if (request->GetSlotType() != oldType) {
-        SetRequestBySlotType(request, bundleOption);
+        sptr<NotificationSlot> slot = PrepareNotificationSlot(request, bundleOption);
+        AdvancedNotificationReminderFlagsService::GetInstance()->SetRequestBySlotType(request, bundleOption, slot);
     }
 #endif
     bool isSystemApp = parameter.isSystemApp;
@@ -1348,13 +1351,13 @@ void AdvancedNotificationService::CheckDoNotDisturbProfile(const std::shared_ptr
         ANS_LOGE("profile failed. pid: %{public}s, userid: %{public}d", profileId.c_str(), userId);
         message.Message("profileid:" + profileId + ",userid:" + std::to_string(userId));
         NotificationAnalyticsUtil::ReportModifyEvent(message.BranchId(BRANCH_8));
-        DoNotDisturbUpdataReminderFlags(record);
+        AdvancedNotificationReminderFlagsService::GetInstance()->DoNotDisturbUpdataReminderFlags(record);
         return;
     }
     if (profile == nullptr) {
         ANS_LOGE("The do not disturb profile is nullptr.");
         NotificationAnalyticsUtil::ReportModifyEvent(message.BranchId(BRANCH_9));
-        DoNotDisturbUpdataReminderFlags(record);
+        AdvancedNotificationReminderFlagsService::GetInstance()->DoNotDisturbUpdataReminderFlags(record);
         return;
     }
     auto uid = record->bundleOption->GetUid();
@@ -1367,35 +1370,7 @@ void AdvancedNotificationService::CheckDoNotDisturbProfile(const std::shared_ptr
             return;
         }
     }
-    DoNotDisturbUpdataReminderFlags(record);
-}
-
-void AdvancedNotificationService::DoNotDisturbUpdataReminderFlags(const std::shared_ptr<NotificationRecord> &record)
-{
-    ANS_LOGD("Called.");
-    HaMetaMessage message = HaMetaMessage(EventSceneId::SCENE_14, EventBranchId::BRANCH_10);
-    if (record == nullptr || record->request == nullptr || record->notification == nullptr) {
-        ANS_LOGE("Make notification record failed.");
-        NotificationAnalyticsUtil::ReportModifyEvent(message);
-        return;
-    }
-    auto flags = record->request->GetFlags();
-    if (flags == nullptr) {
-        ANS_LOGE("The flags is nullptr.");
-        NotificationAnalyticsUtil::ReportPublishFailedEvent(record->request, message.BranchId(BRANCH_11));
-        return;
-    }
-    SetBothDistributedFlagBit(record->request, NotificationConstant::ReminderFlag::SOUND_FLAG, false);
-    record->notification->SetEnableSound(false);
-    record->request->SetVisibleness(NotificationConstant::VisiblenessType::SECRET);
-    SetBothDistributedFlagBit(record->request, NotificationConstant::ReminderFlag::BANNER_FLAG, false);
-    SetBothDistributedFlagBit(record->request, NotificationConstant::ReminderFlag::LIGHTSCREEN_FLAG, false);
-    SetBothDistributedFlagBit(record->request, NotificationConstant::ReminderFlag::VIBRATION_FLAG, false);
-    record->notification->SetEnableVibration(false);
-    ANS_LOGI("SetFlags-DoNotDisturb, Key = %{public}s flags=%{public}d priorityFlags=%{public}d",
-        record->request->GetBaseKey("").c_str(),
-        record->request->GetFlags()->GetReminderFlags(),
-        record->request->GetPriorityCurrentReminderFlags());
+    AdvancedNotificationReminderFlagsService::GetInstance()->DoNotDisturbUpdataReminderFlags(record);
 }
 
 ErrCode AdvancedNotificationService::UpdateSlotAuthInfo(const std::shared_ptr<NotificationRecord> &record)
@@ -1498,78 +1473,6 @@ AnsStatus AdvancedNotificationService::Filter(const std::shared_ptr<Notification
     }
 
     return AnsStatus();
-}
-
-void AdvancedNotificationService::DisableReminderFlagsByControl(const std::shared_ptr<NotificationRecord> &record,
-    const std::shared_ptr<NotificationFlags> &flags, uint32_t notificationControlFlags)
-{
-    if (flags->IsSoundEnabled() == NotificationConstant::FlagStatus::OPEN &&
-        (notificationControlFlags & NotificationConstant::ReminderFlag::SOUND_FLAG) != 0) {
-        SetBothDistributedFlagBit(record->request, NotificationConstant::ReminderFlag::SOUND_FLAG, false);
-        record->notification->SetEnableSound(false);
-    }
-
-    if (flags->IsLockScreenEnabled() == NotificationConstant::FlagStatus::OPEN &&
-        (notificationControlFlags & NotificationConstant::ReminderFlag::LOCKSCREEN_FLAG) != 0) {
-        SetBothDistributedFlagBit(record->request, NotificationConstant::ReminderFlag::LOCKSCREEN_FLAG, false);
-        record->request->SetVisibleness(NotificationConstant::VisiblenessType::SECRET);
-    }
-
-    if (flags->IsBannerEnabled() == NotificationConstant::FlagStatus::OPEN &&
-        (notificationControlFlags & NotificationConstant::ReminderFlag::BANNER_FLAG) != 0) {
-        SetBothDistributedFlagBit(record->request, NotificationConstant::ReminderFlag::BANNER_FLAG, false);
-    }
-
-    if (flags->IsLightScreenEnabled() &&
-        (notificationControlFlags & NotificationConstant::ReminderFlag::LIGHTSCREEN_FLAG) != 0) {
-        SetBothDistributedFlagBit(record->request, NotificationConstant::ReminderFlag::LIGHTSCREEN_FLAG, false);
-    }
-
-    if (flags->IsVibrationEnabled() == NotificationConstant::FlagStatus::OPEN &&
-        (notificationControlFlags & NotificationConstant::ReminderFlag::VIBRATION_FLAG) != 0) {
-        SetBothDistributedFlagBit(record->request, NotificationConstant::ReminderFlag::VIBRATION_FLAG, false);
-        record->notification->SetEnableVibration(false);
-    }
-
-    if (flags->IsStatusIconEnabled() &&
-        (notificationControlFlags & NotificationConstant::ReminderFlag::STATUSBAR_ICON_FLAG) != 0) {
-        SetBothDistributedFlagBit(record->request, NotificationConstant::ReminderFlag::STATUSBAR_ICON_FLAG, false);
-    }
-}
-
-void AdvancedNotificationService::ChangeNotificationByControlFlags(const std::shared_ptr<NotificationRecord> &record,
-    const bool isAgentController)
-{
-    ANS_LOGD("Called.");
-    HaMetaMessage message = HaMetaMessage(EventSceneId::SCENE_14, EventBranchId::BRANCH_14).
-    Message("iAC:" + std::to_string(isAgentController));
-    if (record == nullptr || record->request == nullptr || record->notification == nullptr) {
-        ANS_LOGE("Make notification record failed.");
-        NotificationAnalyticsUtil::ReportModifyEvent(message);
-        return;
-    }
-    uint32_t notificationControlFlags = record->request->GetNotificationControlFlags();
-    if (notificationControlFlags == 0) {
-        ANS_LOGD("The notificationControlFlags is undefined.");
-        return;
-    }
-
-    if (!isAgentController) {
-        record->request->SetNotificationControlFlags(notificationControlFlags & 0xFFFF);
-    }
-
-    auto flags = record->request->GetFlags();
-    if (flags == nullptr) {
-        ANS_LOGE("The flags is nullptr.");
-        NotificationAnalyticsUtil::ReportPublishFailedEvent(record->request, message.BranchId(BRANCH_15));
-        return;
-    }
-
-    DisableReminderFlagsByControl(record, flags, notificationControlFlags);
-    ANS_LOGI("SetFlags-control, Key = %{public}s flags=%{public}d priorityFlags=%{public}d",
-        record->request->GetBaseKey("").c_str(),
-        record->request->GetFlags()->GetReminderFlags(),
-        record->request->GetPriorityCurrentReminderFlags());
 }
 
 ErrCode AdvancedNotificationService::CheckPublishPreparedNotification(
@@ -2808,7 +2711,8 @@ AnsStatus AdvancedNotificationService::AddRecordToMemory(
         ANS_LOGE("Reject by filters: %{public}d", ansStatus.GetErrCode());
         return ansStatus;
     }
-    ChangeNotificationByControlFlags(record, isAgentController);
+    AdvancedNotificationReminderFlagsService::GetInstance()->ChangeNotificationByControlFlags(record,
+        isAgentController);
     CheckDoNotDisturbProfile(record);
 
     bool remove = false;

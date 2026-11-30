@@ -287,9 +287,16 @@ std::string BundleManagerHelper::GetBundleLabel(const std::string& bundleName)
     return std::string();
 }
 
+// Test knob for IsAtomicServiceByBundle, defaults keep legacy behavior.
+bool g_mockIsAtomicServiceByBundle = false;
+void MockBundleManager::MockIsAtomicServiceByBundle(bool isAtomicService)
+{
+    g_mockIsAtomicServiceByBundle = isAtomicService;
+}
+
 bool BundleManagerHelper::IsAtomicServiceByBundle(const std::string& bundleName, const int32_t userId)
 {
-    return false;
+    return g_mockIsAtomicServiceByBundle;
 }
 
 bool BundleManagerHelper::GetSandboxDataDir(

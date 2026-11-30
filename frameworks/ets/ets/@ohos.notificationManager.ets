@@ -192,7 +192,7 @@ export default namespace notificationManager {
         ENABLE = 2
     }
 
-    export enum SlotFlagsNotificationType {
+    export enum NotificationType {
         NOTIFICATION = 0,
         PRIORITY_NOTIFICATION = 1
     }
@@ -271,12 +271,12 @@ export default namespace notificationManager {
     export native function nativeGetSlotFlagsByBundle(bundle: BundleOption,
         callback?: AsyncCallback<long>): Promise<long>;
     export native function nativeGetSlotFlagsByBundleWithType(bundle: BundleOption,
-        notificationType: SlotFlagsNotificationType, callback?: AsyncCallback<long>): Promise<long>;
+        notificationType: NotificationType, callback?: AsyncCallback<long>): Promise<long>;
 
     export native function nativeSetSlotFlagsByBundle(bundle: BundleOption, slotFlags: long,
         callback?: AsyncCallback<void>): Promise<void>;
     export native function nativeSetSlotFlagsByBundleWithType(bundle: BundleOption, slotFlags: long,
-        notificationType: SlotFlagsNotificationType, callback?: AsyncCallback<void>): Promise<void>;
+        notificationType: NotificationType, callback?: AsyncCallback<void>): Promise<void>;
     export native function nativeGetSlotsByBundle(bundle: BundleOption,
         callback?: AsyncCallback<Array<NotificationSlot>>): Promise<Array<NotificationSlot>>;
     export native function nativeGetSlotByBundle(bundle: BundleOption, type: SlotType,
@@ -1297,7 +1297,7 @@ export default namespace notificationManager {
     }
 
     export function setSlotFlagsByBundle(bundle: BundleOption, slotFlags: long,
-        notificationType: SlotFlagsNotificationType): Promise<void> {
+        notificationType: NotificationType): Promise<void> {
         let error: BusinessError = isInvalidParameter(bundle);
         if (error.code !== ERROR_OK) {
             throw error;
@@ -1328,7 +1328,7 @@ export default namespace notificationManager {
     }
 
     export function getSlotFlagsByBundle(bundle: BundleOption,
-        notificationType: SlotFlagsNotificationType): Promise<long> {
+        notificationType: NotificationType): Promise<long> {
         let error: BusinessError = isInvalidParameter(bundle);
         if (error.code !== ERROR_OK) {
             throw error;

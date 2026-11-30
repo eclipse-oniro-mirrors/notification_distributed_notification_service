@@ -22,6 +22,7 @@
 #define private public
 
 #include "advanced_notification_service.h"
+#include "advanced_notification_reminder_flags_service.h"
 #include "ans_const_define.h"
 #include "ans_inner_errors.h"
 #include "ans_service_errors.h"
@@ -3284,7 +3285,7 @@ HWTEST_F(AnsBranchTest, AnsBranchTest_287072, Function | SmallTest | Level1)
  */
 HWTEST_F(AnsBranchTest, AnsBranchTest_CloseAlert_NullRecord, Function | SmallTest | Level1)
 {
-    advancedNotificationService_->CloseAlert(nullptr);
+    AdvancedNotificationReminderFlagsService::GetInstance()->CloseAlert(nullptr);
     EXPECT_TRUE(true);
 }
 
@@ -3298,7 +3299,7 @@ HWTEST_F(AnsBranchTest, AnsBranchTest_CloseAlert_NullNotification, Function | Sm
     auto record = std::make_shared<NotificationRecord>();
     record->notification = nullptr;
     record->request = new NotificationRequest();
-    advancedNotificationService_->CloseAlert(record);
+    AdvancedNotificationReminderFlagsService::GetInstance()->CloseAlert(record);
     EXPECT_EQ(record->notification, nullptr);
 }
 
@@ -3312,7 +3313,7 @@ HWTEST_F(AnsBranchTest, AnsBranchTest_CloseAlert_NullRequest, Function | SmallTe
     auto record = std::make_shared<NotificationRecord>();
     record->request = nullptr;
     record->notification = new Notification(new NotificationRequest());
-    advancedNotificationService_->CloseAlert(record);
+    AdvancedNotificationReminderFlagsService::GetInstance()->CloseAlert(record);
     EXPECT_EQ(record->request, nullptr);
 }
 
@@ -3328,7 +3329,7 @@ HWTEST_F(AnsBranchTest, AnsBranchTest_CloseAlert_GetActiveUserFailed, Function |
     record->notification = new Notification(record->request);
 
     MockQueryForgroundOsAccountId(false, 0);
-    advancedNotificationService_->CloseAlert(record);
+    AdvancedNotificationReminderFlagsService::GetInstance()->CloseAlert(record);
     // early return at line 2137: light/sound/vibration flags are not touched
     EXPECT_EQ(record->notification->EnableLight(), false);
     MockQueryForgroundOsAccountId(true, 0); // reset to default for subsequent tests
@@ -3346,7 +3347,7 @@ HWTEST_F(AnsBranchTest, AnsBranchTest_CloseAlert_InvalidActiveUserId, Function |
     record->notification = new Notification(record->request);
 
     MockQueryForgroundOsAccountId(true, 3); // mock invalid id (-1)
-    advancedNotificationService_->CloseAlert(record);
+    AdvancedNotificationReminderFlagsService::GetInstance()->CloseAlert(record);
     EXPECT_EQ(record->notification->EnableLight(), false);
     MockQueryForgroundOsAccountId(true, 0); // reset to default for subsequent tests
 }
@@ -3366,7 +3367,7 @@ HWTEST_F(AnsBranchTest, AnsBranchTest_CloseAlert_Valid, Function | SmallTest | L
     // to avoid a null shared_ptr dereference with a default-constructed NotificationRequest.
     record->request->SetFlags(std::make_shared<NotificationFlags>());
 
-    advancedNotificationService_->CloseAlert(record);
+    AdvancedNotificationReminderFlagsService::GetInstance()->CloseAlert(record);
     EXPECT_EQ(record->notification->EnableLight(), false);
     EXPECT_EQ(record->notification->EnableSound(), false);
     EXPECT_EQ(record->notification->enableVibration_, false);

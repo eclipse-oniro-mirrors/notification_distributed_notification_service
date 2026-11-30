@@ -17,6 +17,7 @@
 #define private public
 #define protected public
 #include "advanced_notification_service.h"
+#include "advanced_notification_reminder_flags_service.h"
 #include "notification_trigger.h"
 #include "notification_geofence.h"
 #include "notification_ringtone_info.h"
@@ -67,10 +68,11 @@ namespace Notification {
         record->slot = new NotificationSlot(NotificationConstant::SlotType::LIVE_VIEW);
         service->QueryDoNotDisturbProfile(randomInt32, randomString, randomString);
         service->CheckDoNotDisturbProfile(record);
-        service->DoNotDisturbUpdataReminderFlags(record);
+        AdvancedNotificationReminderFlagsService::GetInstance()->DoNotDisturbUpdataReminderFlags(record);
         service->UpdateSlotAuthInfo(record);
         service->Filter(record, fuzzData->ConsumeBool());
-        service->ChangeNotificationByControlFlags(record, fuzzData->ConsumeBool());
+        AdvancedNotificationReminderFlagsService::GetInstance()->ChangeNotificationByControlFlags(record,
+            fuzzData->ConsumeBool());
         service->CheckPublishPreparedNotification(record, fuzzData->ConsumeBool());
         service->UpdateInNotificationList(record);
         service->PublishInNotificationList(record);

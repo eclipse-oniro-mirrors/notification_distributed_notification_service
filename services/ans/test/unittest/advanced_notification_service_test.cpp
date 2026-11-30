@@ -29,6 +29,7 @@
 #define private public
 
 #include "advanced_notification_service.h"
+#include "advanced_notification_reminder_flags_service.h"
 #include "ans_const_define.h"
 #include "ans_inner_errors.h"
 #include "ans_service_errors.h"
@@ -5339,7 +5340,8 @@ HWTEST_F(AdvancedNotificationServiceTest, ChangeNotificationByControlFlags_00001
 
     bool isAgentController = true;
     auto record = advancedNotificationService_->MakeNotificationRecord(request, bundle);
-    advancedNotificationService_->ChangeNotificationByControlFlags(record, isAgentController);
+    AdvancedNotificationReminderFlagsService::GetInstance()->ChangeNotificationByControlFlags(record,
+        isAgentController);
 
     u_int32_t reminderFlags = flags->GetReminderFlags();
     ASSERT_EQ(reminderFlags, 0);
@@ -5845,7 +5847,7 @@ HWTEST_F(AdvancedNotificationServiceTest, DoNotDisturbUpdataReminderFlags_0100, 
     sptr<Notification> notification = new (std::nothrow) Notification(request);
     record->request = request;
     record->notification = notification;
-    advancedNotificationService_->DoNotDisturbUpdataReminderFlags(record);
+    AdvancedNotificationReminderFlagsService::GetInstance()->DoNotDisturbUpdataReminderFlags(record);
     auto flags = record->request->GetFlags();
     EXPECT_NE(flags, nullptr);
     auto res = flags->IsStatusIconEnabled();

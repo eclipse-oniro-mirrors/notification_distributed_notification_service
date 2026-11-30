@@ -1547,15 +1547,6 @@ public:
      */
     ErrCode RemoveSystemLiveViewNotificationsOfSa(int32_t uid);
 
-    /**
-     * @brief Set the notification flags by soltType.
-     */
-    void SetRequestBySlotType(const sptr<NotificationRequest> &request,
-        const sptr<NotificationBundleOption> &bundleOption);
-
-    void HandleFlagsWithRequest(const sptr<NotificationRequest> &request,
-        const sptr<NotificationBundleOption> &bundleOption);
-
     // Might fail if ces subscribe failed, if failed, dialogManager_ will be set nullptr
     bool CreateDialogManager();
 
@@ -2257,10 +2248,6 @@ private:
     void StartFilters();
     void StopFilters();
     AnsStatus Filter(const std::shared_ptr<NotificationRecord> &record, bool isRecover = false);
-    void ChangeNotificationByControlFlags(const std::shared_ptr<NotificationRecord> &record,
-        const bool isAgentController);
-    void DisableReminderFlagsByControl(const std::shared_ptr<NotificationRecord> &record,
-        const std::shared_ptr<NotificationFlags> &flags, uint32_t notificationControlFlags);
     ErrCode CheckPublishPreparedNotification(const std::shared_ptr<NotificationRecord> &record, bool isSystemApp);
     void AddToNotificationList(const std::shared_ptr<NotificationRecord> &record);
     void AddToDelayNotificationList(const std::shared_ptr<NotificationRecord> &record);
@@ -2513,7 +2500,6 @@ private:
     void QueryIntelligentExperienceEnable(const int32_t &userId, std::string &enable);
     void CheckDoNotDisturbProfile(const std::shared_ptr<NotificationRecord> &record);
     void ReportDoNotDisturbModeChanged(const int32_t &userId, std::string &enable);
-    void DoNotDisturbUpdataReminderFlags(const std::shared_ptr<NotificationRecord> &record);
     ErrCode CheckCommonParams();
     std::shared_ptr<NotificationRecord> GetRecordFromNotificationList(
         int32_t notificationId, int32_t uid, const std::string &label, const std::string &bundleName, int32_t userId);
@@ -2560,7 +2546,8 @@ private:
         sptr<NotificationBundleOption> &bundleOption);
     void GenerateSlotReminderMode(const sptr<NotificationSlot> &slot, const sptr<NotificationBundleOption> &bundle,
         bool isSpecifiedSlot = false, uint32_t defaultSlotFlags = DEFAULT_SLOT_FLAGS);
-    static void CloseAlert(const std::shared_ptr<NotificationRecord> &record);
+    sptr<NotificationSlot> PrepareNotificationSlot(const sptr<NotificationRequest> &request,
+        const sptr<NotificationBundleOption> &bundleOption);
     bool IsUpdateSystemLiveviewByOwner(const sptr<NotificationRequest> &request);
     bool IsSaCreateSystemLiveViewAsBundle(const std::shared_ptr<NotificationRecord> &record, int32_t ipcUid);
     ErrCode SaPublishSystemLiveViewAsBundle(const std::shared_ptr<NotificationRecord> &record);
@@ -2607,7 +2594,6 @@ private:
     ErrCode CollaborateFilter(const sptr<NotificationRequest> &request);
     ErrCode CollaboratePublish(const sptr<NotificationRequest> &request);
     ErrCode SetCollaborateRequest(const sptr<NotificationRequest> &request);
-    void SetCollaborateReminderFlag(const sptr<NotificationRequest> &request);
     ErrCode SetEnabledForBundleSlotInner(const sptr<NotificationBundleOption> &bundleOption,
         const sptr<NotificationBundleOption> &bundle,
         const NotificationConstant::SlotType &slotType, NotificationSlot slotInfo);

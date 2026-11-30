@@ -23,6 +23,7 @@
 
 #define private public
 #include "advanced_notification_service.h"
+#include "advanced_notification_reminder_flags_service.h"
 #include "ans_const_define.h"
 #include "ans_inner_errors.h"
 #include "ans_service_errors.h"
@@ -1852,7 +1853,7 @@ HWTEST_F(AnsUtilsTest, CloseAlert_00001, Function | SmallTest | Level1)
     flags->SetBannerEnabled(NotificationConstant::FlagStatus::OPEN);
     request->SetFlags(flags);
     auto record = advancedNotificationService_->MakeNotificationRecord(request, bundle);
-    advancedNotificationService_->CloseAlert(record);
+    AdvancedNotificationReminderFlagsService::GetInstance()->CloseAlert(record);
     advancedNotificationService_->AssignToNotificationList(record);
     EXPECT_EQ(advancedNotificationService_->notificationList_.size(), 1);
     EXPECT_EQ(advancedNotificationService_->notificationList_.front()->request->GetFlags()->GetReminderFlags(), 0);

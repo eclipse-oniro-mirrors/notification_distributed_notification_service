@@ -14,6 +14,7 @@
  */
 
 #include "advanced_notification_service.h"
+#include "advanced_notification_reminder_flags_service.h"
 #include "singleton.h"
 
 #include <functional>
@@ -113,15 +114,6 @@ ErrCode AdvancedNotificationService::SetDefaultNotificationEnabled(
     return result;
 }
 
-void AdvancedNotificationService::SetCollaborateReminderFlag(const sptr<NotificationRequest> &request)
-{
-    auto flags = std::make_shared<NotificationFlags>();
-    flags->SetReminderFlags(request->GetCollaboratedReminderFlag());
-    request->SetFlags(flags);
-    ANS_LOGI("CollaborateReminder %{public}s SetFlags %{public}d %{public}d", request->GetKey().c_str(),
-        flags->GetReminderFlags(), request->GetCollaboratedReminderFlag());
-}
-
 void AdvancedNotificationService::UpdateCollaborateTimerInfo(const std::shared_ptr<NotificationRecord> &record)
 {
     if (!record->request->IsCommonLiveView()) {
@@ -197,7 +189,7 @@ ErrCode AdvancedNotificationService::SetCollaborateRequest(const sptr<Notificati
     if (request->GetDeliveryTime() <= 0) {
         request->SetDeliveryTime(GetCurrentTime());
     }
-    SetCollaborateReminderFlag(request);
+    AdvancedNotificationReminderFlagsService::GetInstance()->SetCollaborateReminderFlag(request);
     return ERR_OK;
 }
 
@@ -717,7 +709,7 @@ void AdvancedNotificationService::UpdateUnifiedGroupInfo(const std::string &key,
                 ANS_LOGD("update group info matched key %s", key.c_str());
                 item->notification->GetNotificationRequestPoint()->SetUnifiedGroupInfo(groupInfo);
 
-                CloseAlert(item);
+                AdvancedNotificationReminderFlagsService::GetInstance()->CloseAlert(item);
 
                 UpdateRecentNotification(item->notification, false, 0);
                 sptr<NotificationSortingMap> sortingMap = GenerateSortingMap();
@@ -856,7 +848,8 @@ AnsStatus AdvancedNotificationService::PublishNotificationBySa(const sptr<Notifi
         return AnsStatus(ERR_ANS_INNER_NO_MEMORY, "Failed to create notification");
     }
 
-    SetRequestBySlotType(record->request, bundleOption);
+    sptr<NotificationSlot> slot = PrepareNotificationSlot(record->request, bundleOption);
+    AdvancedNotificationReminderFlagsService::GetInstance()->SetRequestBySlotType(record->request, bundleOption, slot);
     SetVersionCodeToExtendInfo(request);
     auto submitResult = notificationSvrQueue_.SyncSubmit([&]() {
 #ifdef NOTIFICATION_MULTI_FOREGROUND_USER
@@ -903,7 +896,8 @@ AnsStatus AdvancedNotificationService::PublishNotificationBySa(const sptr<Notifi
         if (!request->IsDoNotDisturbByPassed()) {
             CheckDoNotDisturbProfile(record);
         }
-        ChangeNotificationByControlFlags(record, isAgentController);
+        AdvancedNotificationReminderFlagsService::GetInstance()->ChangeNotificationByControlFlags(record,
+            isAgentController);
         if (IsSaCreateSystemLiveViewAsBundle(record, ipcUid) &&
         (std::static_pointer_cast<OHOS::Notification::NotificationLocalLiveViewContent>(
             record->request->GetContent()->GetNotificationContent())->GetType() == TYPE_CODE_DOWNLOAD)) {

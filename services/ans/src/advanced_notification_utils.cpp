@@ -13,6 +13,7 @@
  * limitations under the License.
  */
 #include "advanced_notification_service.h"
+#include "advanced_notification_reminder_flags_service.h"
 
 #include <functional>
 #include <iomanip>
@@ -986,7 +987,7 @@ void AdvancedNotificationService::OnDistributedUpdate(
         }
         if (IsNotificationExists(record->notification->GetKey())) {
             if (record->request->IsAlertOneTime()) {
-                CloseAlert(record);
+                AdvancedNotificationReminderFlagsService::GetInstance()->CloseAlert(record);
             }
             UpdateInNotificationList(record);
         }
@@ -2351,30 +2352,6 @@ std::vector<AppExecFwk::BundleInfo> AdvancedNotificationService::GetBundlesOfAct
     }
 
     return bundleInfos;
-}
-
-void AdvancedNotificationService::CloseAlert(const std::shared_ptr<NotificationRecord> &record)
-{
-    if (record == nullptr || record->notification == nullptr || record->request == nullptr) {
-        ANS_LOGE("Invalid record.");
-        return;
-    }
-    int32_t userId = SUBSCRIBE_USER_INIT;
-    if (OsAccountManagerHelper::GetInstance().GetCurrentActiveUserId(userId) != ERR_OK || userId < 0) {
-        ANS_LOGE("Failed to get active user id, function: %{public}s", __FUNCTION__);
-        return;
-    }
-    record->notification->SetEnableLight(false);
-    record->notification->SetEnableSound(false);
-    record->notification->SetEnableVibration(false);
-    SetBothDistributedFlagBit(record->request, NotificationConstant::ReminderFlag::SOUND_FLAG, false);
-    SetBothDistributedFlagBit(record->request, NotificationConstant::ReminderFlag::LIGHTSCREEN_FLAG, false);
-    SetBothDistributedFlagBit(record->request, NotificationConstant::ReminderFlag::VIBRATION_FLAG, false);
-    SetBothDistributedFlagBit(record->request, NotificationConstant::ReminderFlag::BANNER_FLAG, false);
-    ANS_LOGI("closeAlert key=%{public}s flags=%{public}d priorityFlags=%{public}d",
-        record->request->GetBaseKey("").c_str(),
-        record->request->GetFlags()->GetReminderFlags(),
-        record->request->GetPriorityCurrentReminderFlags());
 }
 
 bool AdvancedNotificationService::AllowUseReminder(const std::string& bundleName)

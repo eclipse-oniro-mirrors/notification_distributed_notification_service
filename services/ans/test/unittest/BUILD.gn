@@ -2184,6 +2184,7 @@ ohos_unittest("notification_slot_service_test") {
 
   sources = [
     "${test_path}/mock/mock_tokenid_kit.cpp",
+    "advanced_notification_reminder_flags_service_test.cpp",
     "advanced_notification_slot_service_test.cpp",
     "mock/mock_bundle_manager_helper.cpp",
     "mock/blob.cpp",
@@ -2252,6 +2253,10 @@ ohos_unittest("notification_slot_service_test") {
   if (device_usage) {
     external_deps += [ "device_usage_statistics:usagestatsinner" ]
     defines += [ "DEVICE_USAGE_STATISTICS_ENABLE" ]
+  }
+
+  if (distributed_notification_service_feature_priority_notification) {
+    defines += [ "ANS_FEATURE_PRIORITY_NOTIFICATION" ]
   }
 
   cflags = []
@@ -4420,6 +4425,7 @@ ohos_unittest("notification_extension_test") {
     "${services_path}/ans/src/advanced_notification_publish/common_notification_publish_process.cpp",
     "${services_path}/ans/src/advanced_notification_publish/live_publish_process.cpp",
     "${services_path}/ans/src/advanced_notification_publish_service.cpp",
+    "${services_path}/ans/src/advanced_notification_reminder_flags_service.cpp",
     "${services_path}/ans/src/advanced_notification_reminder_service.cpp",
     "${services_path}/ans/src/advanced_notification_ringtone_service.cpp",
     "${services_path}/ans/src/advanced_notification_service.cpp",

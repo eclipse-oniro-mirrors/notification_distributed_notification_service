@@ -14,6 +14,7 @@
  */
 
 #include "advanced_notification_service.h"
+#include "advanced_notification_reminder_flags_service.h"
 
 #include <cinttypes>
 
@@ -148,27 +149,6 @@ bool AdvancedNotificationService::SetSnoozeDelayTimeToDB(const int64_t delayTime
     return true;
 }
 
-static void PrepareSnoozeDeviceFlag(const sptr<NotificationRequest> &request,
-    const std::shared_ptr<NotificationFlags> &currentFlags, bool isPriority)
-{
-    auto deviceFlags = std::make_shared<std::map<std::string, std::shared_ptr<NotificationFlags>>>();
-    auto src = isPriority ? request->GetPriorityDeviceFlags() : request->GetDeviceFlags();
-    if (src != nullptr) {
-        for (auto it = src->begin(); it != src->end(); ++it) {
-            if (it->second != nullptr) {
-                deviceFlags->emplace(it->first,
-                    std::make_shared<NotificationFlags>(it->second->GetReminderFlags()));
-            }
-        }
-    }
-    if (isPriority) {
-        request->SetPriorityDeviceFlags(deviceFlags);
-    } else {
-        (*deviceFlags)[NotificationConstant::CURRENT_DEVICE_TYPE] = currentFlags;
-        request->SetDeviceFlags(deviceFlags);
-    }
-}
-
 void AdvancedNotificationService::SnoozeNotificationConsumed(const std::shared_ptr<NotificationRecord> &record)
 {
     if (record == nullptr || record->request == nullptr) {
@@ -181,13 +161,7 @@ void AdvancedNotificationService::SnoozeNotificationConsumed(const std::shared_p
     recordNew->isNeedFlowCtrl = false;
     recordNew->request = new (std::nothrow) NotificationRequest(*(record->request));
     ANS_COND_DO_ERR(recordNew->request == nullptr, return, "NotificationRequest malloc error.");
-    std::shared_ptr<NotificationFlags> flags = record->request->GetFlags() == nullptr ?
-        nullptr : std::make_shared<NotificationFlags>(record->request->GetFlags()->GetReminderFlags());
-    recordNew->request->SetFlags(flags);
-    PrepareSnoozeDeviceFlag(recordNew->request, flags, false);
-#ifdef ANS_FEATURE_PRIORITY_NOTIFICATION
-    PrepareSnoozeDeviceFlag(recordNew->request, flags, true);
-#endif
+    AdvancedNotificationReminderFlagsService::GetInstance()->PrepareSnoozeReminderFlags(record, recordNew);
     recordNew->request->SetBadgeNumber(0);
     recordNew->notification = new (std::nothrow) Notification(recordNew->request);
     ANS_COND_DO_ERR(recordNew->notification == nullptr, return, "Notification malloc error.");
@@ -195,20 +169,9 @@ void AdvancedNotificationService::SnoozeNotificationConsumed(const std::shared_p
     if (!recordNew->request->IsDoNotDisturbByPassed()) {
         CheckDoNotDisturbProfile(recordNew);
     }
-    ChangeNotificationByControlFlags(recordNew, false);
-    NotificationConstant::SWITCH_STATE enableStatus = NotificationConstant::SWITCH_STATE::SYSTEM_DEFAULT_OFF;
-    NotificationPreferences::GetInstance()->IsSilentReminderEnabled(record->bundleOption, enableStatus);
-    if (enableStatus == NotificationConstant::SWITCH_STATE::USER_MODIFIED_ON ||
-        enableStatus == NotificationConstant::SWITCH_STATE::SYSTEM_DEFAULT_ON) {
-        recordNew->notification->SetEnableLight(false);
-        recordNew->notification->SetEnableSound(false);
-        recordNew->notification->SetEnableVibration(false);
-        recordNew->request->SetDistributedFlagBit(NotificationConstant::ReminderFlag::SOUND_FLAG, false);
-        recordNew->request->SetDistributedFlagBit(NotificationConstant::ReminderFlag::LOCKSCREEN_FLAG, false);
-        recordNew->request->SetDistributedFlagBit(NotificationConstant::ReminderFlag::BANNER_FLAG, false);
-        recordNew->request->SetDistributedFlagBit(NotificationConstant::ReminderFlag::LIGHTSCREEN_FLAG, false);
-        recordNew->request->SetDistributedFlagBit(NotificationConstant::ReminderFlag::VIBRATION_FLAG, false);
-    }
+    AdvancedNotificationReminderFlagsService::GetInstance()->ChangeNotificationByControlFlags(recordNew, false);
+    AdvancedNotificationReminderFlagsService::GetInstance()->DisableReminderFlagsBySilentReminder(recordNew,
+        record->bundleOption);
     if (AssignToNotificationList(record) != ERR_OK) {
         return;
     }

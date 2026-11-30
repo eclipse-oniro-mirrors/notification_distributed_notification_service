@@ -20,6 +20,7 @@
 #define private public
 
 #include "advanced_notification_service.h"
+#include "advanced_notification_reminder_flags_service.h"
 #include "ans_service_errors.h"
 #include "advanced_datashare_helper.h"
 #include "notification_check_request.h"
@@ -1071,7 +1072,7 @@ HWTEST_F(AdvancedNotificationServiceUnitTest, DoNotDisturbUpdataReminderFlags_10
     auto bundle = new NotificationBundleOption(TEST_DEFUALT_BUNDLE, SYSTEM_APP_UID);
     auto record = advancedNotificationService_->MakeNotificationRecord(request, bundle);
 
-    advancedNotificationService_->DoNotDisturbUpdataReminderFlags(record);
+    AdvancedNotificationReminderFlagsService::GetInstance()->DoNotDisturbUpdataReminderFlags(record);
 
     ASSERT_EQ(record->request->GetFlags(), nullptr);
 }
@@ -1087,7 +1088,7 @@ HWTEST_F(AdvancedNotificationServiceUnitTest, ChangeNotificationByControlFlags_1
     auto bundle = new NotificationBundleOption(TEST_DEFUALT_BUNDLE, SYSTEM_APP_UID);
     auto record = advancedNotificationService_->MakeNotificationRecord(request, bundle);
 
-    advancedNotificationService_->ChangeNotificationByControlFlags(record, false);
+    AdvancedNotificationReminderFlagsService::GetInstance()->ChangeNotificationByControlFlags(record, false);
 
     ASSERT_EQ(record->request->GetFlags(), nullptr);
 }

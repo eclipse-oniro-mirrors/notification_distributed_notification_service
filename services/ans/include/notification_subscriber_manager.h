@@ -348,6 +348,8 @@ private:
         const std::shared_ptr<SubscriberRecord> &record, const sptr<Notification> &notification);
     void ClearConsumedRecords(const std::vector<sptr<Notification>> &notifications);
     static std::string GetSubscriberKey(const std::shared_ptr<SubscriberRecord> &record);
+    static bool AdjustSubscribedFlags(const std::shared_ptr<SubscriberRecord> &record,
+        const sptr<Notification> &notificationStub);
     void DispatchOnConsumed(const std::shared_ptr<SubscriberRecord> &record,
         const sptr<Notification> &notificationStub, const sptr<NotificationSortingMap> &notificationMap);
     void DispatchOnCanceled(const std::shared_ptr<SubscriberRecord> &record,
