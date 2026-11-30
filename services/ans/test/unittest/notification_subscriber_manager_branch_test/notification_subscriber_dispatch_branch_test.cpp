@@ -318,6 +318,9 @@ sptr<NotificationRequest> BuildRecoverInProgressRequest(bool withRecoverMark)
 {
     sptr<NotificationRequest> req = new NotificationRequest();
     req->SetInProgress(false);
+    req->SetSlotType(NotificationConstant::SlotType::SOCIAL_COMMUNICATION);
+    auto normalContent = std::make_shared<NotificationNormalContent>();
+    req->SetContent(std::make_shared<NotificationContent>(normalContent));
     if (withRecoverMark) {
         AAFwk::WantParams extendInfo;
         extendInfo.SetParam(EXTENDINFO_RECOVER_INPROGRESS, AAFwk::Boolean::Box(true));
