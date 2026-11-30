@@ -58,6 +58,12 @@ napi_value Common::SetNotificationRequestByString(
     napi_create_string_utf8(env, request->GetGroupName().c_str(), NAPI_AUTO_LENGTH, &value);
     napi_set_named_property(env, result, "groupName", value);
 
+    if (!request->GetAppMessageId().empty()) {
+        // appMessageId?: string
+        napi_create_string_utf8(env, request->GetAppMessageId().c_str(), NAPI_AUTO_LENGTH, &value);
+        napi_set_named_property(env, result, "appMessageId", value);
+    }
+
     // readonly creatorBundleName?: string
     napi_create_string_utf8(env, request->GetCreatorBundleName().c_str(), NAPI_AUTO_LENGTH, &value);
     napi_set_named_property(env, result, "creatorBundleName", value);
