@@ -31,6 +31,9 @@ group("fuzztest") {
     "cancelgroup_fuzzer:CancelGroupFuzzTest",
     "distributednotificationmanager_fuzzer:DistributedNotificationManagerFuzzTest",
     "cancelnotification_fuzzer:CancelNotificationFuzzTest",
+    "distributedbundleservice_fuzzer:DistributedbundleserviceFuzzTest",
+    "distributedpublishservicev2_fuzzer:Distributedpublishservicev2FuzzTest",
+    "distributeddeviceservice_fuzzer:DistributeddeviceserviceFuzzTest",
     "enabledistributed_fuzzer:EnableDistributedFuzzTest",
     "enablednotificationcallbackdata_fuzzer:EnabledNotificationCallbackDataFuzzTest",
     "getactivenotificationnums_fuzzer:GetActiveNotificationNumsFuzzTest",
@@ -83,6 +86,7 @@ group("fuzztest") {
     "notificationsortingannex_fuzzer:NotificationSortingAnnexFuzzTest",
     "notificationsortingmap_fuzzer:NotificationSortingMapFuzzTest",
     "notificationsortingmapannex_fuzzer:NotificationSortingMapAnnexFuzzTest",
+    "notificationshellcommand_fuzzer:NotificationshellcommandFuzzTest",
     "notificationsubscribeInfo_fuzzer:NotificationSubscribeInfoFuzzTest",
     "notificationswitchchangedcallbackdata_fuzzer:NotificationSwitchChangedCallbackDataFuzzTest",
     "notificationtemplate_fuzzer:NotificationTemplateFuzzTest",
@@ -121,6 +125,7 @@ group("fuzztest") {
     "setprogressbar_fuzzer:SetProgressBarFuzzTest",
     "setringtoneinfobybundle_fuzzer:SetRingtoneInfoByBundleFuzzTest",
     "settemplate_fuzzer:SetTemplateFuzzTest",
+    "tlvbox_fuzzer:TlvboxFuzzTest",
   ]
 
   if (distributed_notification_service_feature_all_scenario_collaboration) {
