@@ -78,8 +78,9 @@ ErrCode AdvancedNotificationService::SetRingtoneInfoByBundle(const sptr<Notifica
         bundleOption, ringtoneInfo, NotificationConstant::RingtoneReportType::RINGTONE_UPDATE);
 
     ErrCode result = NotificationPreferences::GetInstance()->SetRingtoneInfoByBundle(bundleOption, ringtoneInfo);
-    ANS_LOGI("SetRingtoneInfoByBundle end. ringtoneInfo: %{public}s, result: %{public}d",
-        ringtoneInfo->Dump().c_str(), result);
+    ANS_LOGI("SetRingtoneInfoByBundle end. ringtoneType: %{public}d, uri: %{public}s, result: %{public}d",
+        static_cast<int32_t>(ringtoneInfo->GetRingtoneType()),
+        StringAnonymous(ringtoneInfo->GetRingtoneUri()).c_str(), result);
     return result;
 }
 
@@ -135,7 +136,7 @@ void AdvancedNotificationService::ClearRingtoneByApplication(int32_t userId,
             if (savedInfo->GetRingtoneType() == NotificationConstant::RingtoneType::RINGTONE_TYPE_LOCAL ||
                 savedInfo->GetRingtoneType() == NotificationConstant::RingtoneType::RINGTONE_TYPE_ONLINE) {
                 ANS_LOGI("Get application %{public}s %{public}s.", item.second.c_str(),
-                    savedInfo->GetRingtoneUri().c_str());
+                    StringAnonymous(savedInfo->GetRingtoneUri()).c_str());
                 uris.insert(savedInfo->GetRingtoneUri());
             }
         }

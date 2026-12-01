@@ -2550,14 +2550,14 @@ sptr<NotificationRingtoneInfo> GetRingtoneInfoForClone(NotificationRingtoneInfo 
 void AdvancedNotificationService::UpdateCloneBundleInfoForRingtone(NotificationRingtoneInfo ringtoneInfo,
     int32_t userId, const sptr<NotificationBundleOption> bundle, const NotificationCloneBundleInfo cloneBundleInfo)
 {
-    ANS_LOGI("Update ring %{public}s, %{public}d", ringtoneInfo.GetRingtoneUri().c_str(), userId);
+    ANS_LOGI("Update ring %{public}s, %{public}d", StringAnonymous(ringtoneInfo.GetRingtoneUri()).c_str(), userId);
     if (ringtoneInfo.GetRingtoneType() == NotificationConstant::RingtoneType::RINGTONE_TYPE_BUTT) {
         sptr<NotificationRingtoneInfo> oldRingtoneInfo = new (std::nothrow) NotificationRingtoneInfo();
         auto result = NotificationPreferences::GetInstance()->GetRingtoneInfoByBundle(bundle, oldRingtoneInfo);
         if (result == ERR_OK) {
             NotificationPreferences::GetInstance()->RemoveRingtoneInfoByBundle(bundle);
             ANSR_LOGI("Remove current ringtone %{public}s %{public}s.", bundle->GetBundleName().c_str(),
-                oldRingtoneInfo->GetRingtoneUri().c_str());
+                StringAnonymous(oldRingtoneInfo->GetRingtoneUri()).c_str());
         }
         return;
     }
@@ -2589,13 +2589,13 @@ void AdvancedNotificationService::UpdateCloneBundleInfoForRingtone(NotificationR
                 oldRingtoneInfo->GetRingtoneUri() == ringtoneInfo.GetRingtoneUri() &&
                 oldRingtoneInfo->GetRingtoneTitle() == ringtoneInfo.GetRingtoneTitle()) {
                 ANS_LOGI("Same Clone : %{public}s %{public}s.", bundle->GetBundleName().c_str(),
-                    oldRingtoneInfo->GetRingtoneUri().c_str());
+                    StringAnonymous(oldRingtoneInfo->GetRingtoneUri()).c_str());
                 return;
             }
             SystemSoundHelper::GetInstance()->RemoveCustomizedTone(oldRingtoneInfo);
         }
 
-        ANS_LOGW("Clone : %{public}d %{public}s", result, oldRingtoneInfo->GetRingtoneUri().c_str());
+        ANS_LOGW("Clone : %{public}d %{public}s", result, StringAnonymous(oldRingtoneInfo->GetRingtoneUri()).c_str());
         NotificationPreferences::GetInstance()->SetRingtoneInfoByBundle(bundle, ringtoneInfoPtr);
     }
 }
@@ -2603,7 +2603,8 @@ void AdvancedNotificationService::UpdateCloneBundleInfoForRingtone(NotificationR
 void AdvancedNotificationService::UpdateCloneBundleInfo(const NotificationCloneBundleInfo cloneBundleInfo,
     int32_t userId)
 {
-    ANS_LOGI("Event bundle update %{public}s.", cloneBundleInfo.Dump().c_str());
+    ANS_LOGI("Event bundle update %{public}s %{public}d %{public}d.", cloneBundleInfo.GetBundleName().c_str(),
+        cloneBundleInfo.GetUid(), cloneBundleInfo.GetAppIndex());
     NotificationRingtoneInfo ringtoneInfo;
     if (cloneBundleInfo.GetRingtoneInfo() != nullptr) {
         ringtoneInfo = (*cloneBundleInfo.GetRingtoneInfo());

@@ -64,7 +64,6 @@ namespace Notification {
                 return false;
             }
             devices.emplace_back(str);
-            LOGI("supportDisplayDevices = %{public}s", str);
         }
         request.SetDevicesSupportDisplay(devices);
         return true;

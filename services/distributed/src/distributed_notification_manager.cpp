@@ -138,7 +138,6 @@ bool DistributedNotificationManager::CheckDeviceId(const std::string &deviceId, 
 {
     ResolveKey resolveKey;
     if (!ResolveDistributedKey(key, resolveKey)) {
-        ANS_LOGE("key <%{public}s> is invalid.", key.c_str());
         return false;
     }
 
@@ -156,19 +155,17 @@ void DistributedNotificationManager::OnDatabaseInsert(
     distributedQueue_->submit(std::bind([=]() {
         if (!CheckDeviceId(deviceId, key)) {
             ANS_LOGD("device id is distinct. deviceId:%{public}s key:%{public}s",
-                StringAnonymous(deviceId).c_str(), key.c_str());
+                StringAnonymous(deviceId).c_str(), StringAnonymous(key).c_str());
         }
 
         ResolveKey resolveKey;
         if (!ResolveDistributedKey(key, resolveKey)) {
-            ANS_LOGE("key <%{public}s> is invalidity.", key.c_str());
             return;
         }
 
         sptr<NotificationRequest> request =
             NotificationJsonConverter::ConvertFromJsonString<NotificationRequest>(value);
         if (request == nullptr) {
-            ANS_LOGE("convert json to request failed. key:%{public}s", key.c_str());
             return;
         }
 
@@ -187,19 +184,17 @@ void DistributedNotificationManager::OnDatabaseUpdate(
     ffrt::task_handle handler = distributedQueue_->submit_h(std::bind([=]() {
         if (!CheckDeviceId(deviceId, key)) {
             ANS_LOGD("device id are not the same. deviceId:%{public}s key:%{public}s",
-                StringAnonymous(deviceId).c_str(), key.c_str());
+                StringAnonymous(deviceId).c_str(), StringAnonymous(key).c_str());
         }
 
         ResolveKey resolveKey;
         if (!ResolveDistributedKey(key, resolveKey)) {
-            ANS_LOGE("key <%{public}s> is invalid.", key.c_str());
             return;
         }
 
         sptr<NotificationRequest> request =
             NotificationJsonConverter::ConvertFromJsonString<NotificationRequest>(value);
         if (request == nullptr) {
-            ANS_LOGE("convert json to request failed. key:%{public}s", key.c_str());
             return;
         }
 
@@ -218,12 +213,11 @@ void DistributedNotificationManager::OnDatabaseDelete(
     distributedQueue_->submit(std::bind([=]() {
         if (!CheckDeviceId(deviceId, key)) {
             ANS_LOGD("device id are not the same. deviceId:%{public}s key:%{public}s",
-                StringAnonymous(deviceId).c_str(), key.c_str());
+                StringAnonymous(deviceId).c_str(), StringAnonymous(key).c_str());
         }
 
         ResolveKey resolveKey;
         if (!ResolveDistributedKey(key, resolveKey)) {
-            ANS_LOGE("key <%{public}s> is invalid.", key.c_str());
             return;
         }
 
@@ -271,7 +265,6 @@ void DistributedNotificationManager::OnDeviceDisconnected(const std::string &dev
         for (auto index : entries) {
             ResolveKey resolveKey;
             if (!ResolveDistributedKey(index.key.ToString(), resolveKey)) {
-                ANS_LOGE("key <%{public}s> is invalid.", index.key.ToString().c_str());
                 continue;
             }
 
