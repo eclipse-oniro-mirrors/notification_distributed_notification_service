@@ -300,6 +300,27 @@ HWTEST_F(AnsSlotServiceTest, SetAdditionConfig_00001, Function | SmallTest | Lev
 }
 
 /**
+ * @tc.name: SetAdditionConfig_00007
+ * @tc.desc: Test SetAdditionConfig kiosk trust list payloads
+ * @tc.type: FUNC
+ */
+HWTEST_F(AnsSlotServiceTest, SetAdditionConfig_00007, Function | SmallTest | Level1)
+{
+    MockGetTokenTypeFlag(Security::AccessToken::ATokenTypeEnum::TOKEN_HAP);
+    MockIsSystemApp(true);
+    MockIsVerfyPermisson(true);
+    std::string key = KIOSK_APP_TRUST_LIST_KEY;
+    auto ret = advancedNotificationService_->SetAdditionConfig(key, "[\"com.test.example\"]");
+    ASSERT_EQ(ret, (int)ERR_OK);
+
+    ret = advancedNotificationService_->SetAdditionConfig(key, "not-json");
+    ASSERT_EQ(ret, (int)ERR_ANS_INNER_INVALID_PARAM);
+
+    ret = advancedNotificationService_->SetAdditionConfig(key, "");
+    ASSERT_EQ(ret, (int)ERR_ANS_INNER_INVALID_PARAM);
+}
+
+/**
  * @tc.name: SetAdditionConfig_00002
  * @tc.desc: Test SetAdditionConfig_00002
  * @tc.type: FUNC

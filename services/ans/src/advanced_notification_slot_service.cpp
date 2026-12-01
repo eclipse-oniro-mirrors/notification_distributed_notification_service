@@ -43,6 +43,7 @@
 #include "notification_config_parse.h"
 #include "notification_extension_wrapper.h"
 #include "notification_ai_extension_wrapper.h"
+#include "notification_mode_mgr.h"
 #include "voice_extension_wrapper.h"
 #include "notification_analytics_util.h"
 #include "all_scenarios_extension_wrapper.h"
@@ -1576,8 +1577,13 @@ ErrCode AdvancedNotificationService::SetAdditionConfig(const std::string &key, c
     }
     auto submitResult = notificationSvrQueue_.SyncSubmit(std::bind([&]() {
         ANS_LOGD("ffrt enter!");
+        if (key == KIOSK_APP_TRUST_LIST_KEY &&
+            !NotificationModeMgr::GetInstance()->SetKioskAppTrustListFromJson(value)) {
+            result = ERR_ANS_INNER_INVALID_PARAM;
+            return;
+        }
         if (key == RESTRICTED_MODE_TRUST_LIST_KEY &&
-            !NotificationPreferences::GetInstance()->SetRestrictedModeTrustList(value)) {
+            !NotificationModeMgr::GetInstance()->SetRestrictedModeTrustListFromJson(value)) {
             result = ERR_ANS_INNER_INVALID_PARAM;
             return;
         }

@@ -49,6 +49,7 @@
 #include "nlohmann/json.hpp"
 #include "notification_dialog_manager.h"
 #include "notification_filter.h"
+#include "notification_mode_mgr.h"
 #include "notification_preferences.h"
 #include "notification_request.h"
 #include "notification_slot.h"
@@ -966,10 +967,13 @@ AnsStatus __attribute__((weak)) AdvancedNotificationService::PublishPreparedNoti
             return;
         }
 #endif
-        if (IsDisableNotificationByRestrictedMode(ownerBundleName, record->notification->GetRecvUserId(),
-            bundleOption != nullptr ? bundleOption->GetUid() : DEFAULT_UID)) {
+        auto blockStatus = NotificationModeMgr::GetInstance()->CheckPublishBlocked(ownerBundleName,
+            record->notification->GetRecvUserId(),
+            bundleOption != nullptr ? bundleOption->GetUid() : DEFAULT_UID);
+        if (!blockStatus.Ok()) {
             ANS_LOGE("bundle(%{public}s) not in trust list.", (request->GetOwnerBundleName()).c_str());
-            ansStatus = AnsStatus(ERR_ANS_INNER_REJECTED_WITH_DISABLE_NOTIFICATION, "bundle not in trust list");
+            ansStatus = AnsStatus(blockStatus.GetErrCode(), blockStatus.GetMsg(),
+                EventSceneId::SCENE_5, EventBranchId::BRANCH_1);
             return;
         }
         if (record->request->GetSlotType() == NotificationConstant::SlotType::LIVE_VIEW &&

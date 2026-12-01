@@ -28,6 +28,7 @@
 #include "ans_status.h"
 
 #include "notification_analytics_util.h"
+#include "notification_mode_mgr.h"
 #include "notification_preferences.h"
 #include "os_account_manager.h"
 #include "os_account_manager_helper.h"
@@ -563,9 +564,12 @@ ErrCode AdvancedNotificationService::PublishNotificationForIndirectProxy(const s
             return;
         }
 #endif
-        if (IsDisableNotificationByRestrictedMode(bundle, record->notification->GetRecvUserId(), uid)) {
+        auto blockStatus = NotificationModeMgr::GetInstance()->CheckPublishBlocked(bundle,
+            record->notification->GetRecvUserId(), uid);
+        if (!blockStatus.Ok()) {
             ANS_LOGE("bundle(%{public}s) not in trust list.", bundle.c_str());
-            result = ERR_ANS_INNER_REJECTED_WITH_DISABLE_NOTIFICATION;
+            result = blockStatus.GetErrCode();
+            message.ErrorCode(blockStatus.GetErrCode()).Message(blockStatus.GetMsg());
             return;
         }
         AnsStatus status = AssignValidNotificationSlot(record, bundleOption);

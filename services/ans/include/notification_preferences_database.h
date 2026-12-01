@@ -523,6 +523,7 @@ public:
 #ifdef ENABLE_ANS_PRIVILEGED_MESSAGE_EXT_WRAPPER
     int32_t GetKvFromDb(const std::string &key, std::string &value, const int32_t &userId, int32_t &retCode);
 #endif
+    int32_t QueryKvFromDb(const std::string &key, std::string &value, const int32_t &userId);
     int32_t GetByteFromDb(const std::string &key, std::vector<uint8_t> &value, const int32_t &userId);
     int32_t GetBatchKvsFromDb(
         const std::string &key, std::unordered_map<std::string, std::string> &values, const int32_t &userId);
@@ -653,7 +654,6 @@ public:
     bool SetBundlePriorityConfig(
         const sptr<NotificationBundleOption> &bundleOption, const std::string &configValue);
     bool GetBundlePriorityConfig(const sptr<NotificationBundleOption> &bundleOption, std::string &configValue);
-    bool GetRestrictedModeTrustList(NotificationPreferencesInfo &info);
     bool SetNotificationSwitch(const std::string &switchName,
         const NotificationConstant::SWITCH_STATE &state, const int32_t userId);
     bool GetNotificationSwitch(const std::string &switchName,

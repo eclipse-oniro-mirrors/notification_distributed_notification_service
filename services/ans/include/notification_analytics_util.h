@@ -64,6 +64,7 @@ enum EventSceneId {
     SCENE_35 = 35,
     SCENE_36 = 36,
     SCENE_37 = 37,
+    SCENE_38 = 38,
 };
 
 enum EventBranchId {

@@ -20,6 +20,7 @@
 #include "notification_trigger.h"
 #include "notification_geofence.h"
 #include "notification_ringtone_info.h"
+#include "notification_mode_mgr.h"
 #undef private
 #undef protected
 #include "service_private_utils_b.h"
@@ -143,11 +144,12 @@ namespace Notification {
         isDisabledByUser = service->IsDisableNotification(str, 0);
         isDisabledByUser = service->IsDisableNotification(str, -1);
 
-        // test IsExistRestrictedModeTrustList
-        bool isInTrustList = service->IsExistRestrictedModeTrustList(str, userId);
-        isInTrustList = service->IsExistRestrictedModeTrustList("com.trust.bundle", userId);
-        isInTrustList = service->IsExistRestrictedModeTrustList(str, 0);
-        isInTrustList = service->IsExistRestrictedModeTrustList(str, -1);
+        // test IsBundleInRestrictedTrustList
+        auto modeMgr = NotificationModeMgr::GetInstance();
+        bool isInTrustList = modeMgr->IsBundleInRestrictedTrustList(str, userId);
+        isInTrustList = modeMgr->IsBundleInRestrictedTrustList("com.trust.bundle", userId);
+        isInTrustList = modeMgr->IsBundleInRestrictedTrustList(str, 0);
+        isInTrustList = modeMgr->IsBundleInRestrictedTrustList(str, -1);
 
         // test ClearSlotTypeData with various source types
         sptr<NotificationRequest> clearRequest = new NotificationRequest();
