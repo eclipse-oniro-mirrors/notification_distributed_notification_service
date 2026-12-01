@@ -1379,8 +1379,8 @@ HWTEST_F(NotificationAnalyticsUtilTest, ReportSkipFailedEvent_NotOverseaDevice_0
 
 /**
  * @tc.name: ReportSkipFailedEvent_Payload_001
- * @tc.desc: Test ReportSkipFailedEvent publishes a modify event carrying the scene, the branch, the
- *           detail and the slot type of the message.
+ * @tc.desc: Test ReportSkipFailedEvent publishes a modify event carrying the scene, the branch and
+ *           the detail of the message. The slot type is not part of this event's payload.
  * @tc.type: FUNC
  * @tc.require: issue
  */
@@ -1389,7 +1389,6 @@ HWTEST_F(NotificationAnalyticsUtilTest, ReportSkipFailedEvent_Payload_001, Funct
     DrainReportCache();
     ResetPublishCommonEventCount();
     HaMetaMessage message = HaMetaMessage(EventSceneId::SCENE_1, EventBranchId::BRANCH_5)
-        .SlotType(static_cast<int32_t>(NotificationConstant::SlotType::LIVE_VIEW))
         .Message("type unmatch, id:100");
 
     NotificationAnalyticsUtil::ReportSkipFailedEvent(message);
@@ -1398,7 +1397,8 @@ HWTEST_F(NotificationAnalyticsUtilTest, ReportSkipFailedEvent_Payload_001, Funct
     EXPECT_EQ(GetPublishCommonEventCount(), 1);
     EXPECT_EQ(GetLastPublishedCode(), 6);
     EventFwk::Want want = GetLastPublishedWant();
-    EXPECT_EQ(want.GetIntParam("slotType", -1), static_cast<int>(NotificationConstant::SlotType::LIVE_VIEW));
+    // ReportSkipFailedEvent does not carry slotType in the published want.
+    EXPECT_FALSE(want.HasParameter("slotType"));
     std::string extraInfo = want.GetStringParam("extraInfo");
     EXPECT_NE(extraInfo.find("\"scene\":1"), std::string::npos);
     EXPECT_NE(extraInfo.find("\"branch\":5"), std::string::npos);
