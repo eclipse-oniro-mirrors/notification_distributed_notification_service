@@ -14,6 +14,7 @@
  */
 
 #include "advanced_notification_service.h"
+#include "advanced_notification_reminder_flags_service.h"
 
 #include "cpp/task.h"
 #include "errors.h"
@@ -650,17 +651,9 @@ ErrCode AdvancedNotificationService::OnSubscriberAdd(
                 continue;
             }
             sptr<NotificationRequest> request =
-                new (std::nothrow) NotificationRequest(notificationRecord->notification->GetNotificationRequest());
+                AdvancedNotificationReminderFlagsService::GetInstance()->BuildConsumeRequest(
+                    notificationRecord->notification->GetNotificationRequest());
             ANS_COND_DO_ERR(request == nullptr, return ERR_ANS_INNER_NO_MEMORY, "NotificationRequest malloc error.");
-            std::shared_ptr<NotificationFlags> flags = request->GetFlags() == nullptr ?
-                nullptr : std::make_shared<NotificationFlags>(request->GetFlags()->GetReminderFlags());
-            auto notificationFlagsOfDevices =
-                std::make_shared<std::map<std::string, std::shared_ptr<NotificationFlags>>>();
-            request->SetFlags(flags);
-            (*notificationFlagsOfDevices)[NotificationConstant::CURRENT_DEVICE_TYPE] = flags;
-            request->SetDeviceFlags(notificationFlagsOfDevices);
-            request->SetDistributedFlagBit(NotificationConstant::ReminderFlag::SOUND_FLAG, false);
-            request->SetDistributedFlagBit(NotificationConstant::ReminderFlag::VIBRATION_FLAG, false);
             sptr<Notification> notification = new (std::nothrow) Notification(request);
             ANS_COND_DO_ERR(notification == nullptr, return ERR_ANS_INNER_NO_MEMORY, "Notification malloc error.");
             notifications.emplace_back(notification);
@@ -702,16 +695,8 @@ ErrCode AdvancedNotificationService::OnSubscriberAddWithSilentReplay(
                 continue;
             }
             auto request = notification->GetNotificationRequestPoint();
-            if (request == nullptr) {
-                ANS_LOGE("SilentReplay request is nullptr.");
+            if (!AdvancedNotificationReminderFlagsService::GetInstance()->DisableSilentReplayReminderFlags(request)) {
                 continue;
-            }
-            request->SetDistributedFlagBit(NotificationConstant::ReminderFlag::SOUND_FLAG, false);
-            request->SetDistributedFlagBit(NotificationConstant::ReminderFlag::VIBRATION_FLAG, false);
-            if (!request->IsCommonLiveView()) {
-                request->SetDistributedFlagBit(NotificationConstant::ReminderFlag::LOCKSCREEN_FLAG, false);
-                request->SetDistributedFlagBit(NotificationConstant::ReminderFlag::BANNER_FLAG, false);
-                request->SetDistributedFlagBit(NotificationConstant::ReminderFlag::LIGHTSCREEN_FLAG, false);
             }
             notifications.emplace_back(notification);
         }
@@ -1356,8 +1341,6 @@ AnsStatus AdvancedNotificationService::UpdateRecordByOwner(
     auto downloadTemplate = record->notification->GetNotificationRequest().GetTemplate();
     auto content = record->notification->GetNotificationRequest().GetContent();
     auto wantAgent = record->notification->GetNotificationRequest().GetWantAgent();
-    auto flags = record->request->GetFlags();
-    auto deviceFlags = record->request->GetDeviceFlags();
     record->request = new (std::nothrow) NotificationRequest(*(oldRecord->request));
     if (record->request == nullptr) {
         ANS_LOGE("request is nullptr.");
@@ -1366,12 +1349,7 @@ AnsStatus AdvancedNotificationService::UpdateRecordByOwner(
     if (wantAgent != nullptr) {
         record->request->SetWantAgent(wantAgent);
     }
-    if (flags != nullptr) {
-        record->request->SetFlags(flags);
-    }
-    if (deviceFlags != nullptr) {
-        record->request->SetDeviceFlags(deviceFlags);
-    }
+    AdvancedNotificationReminderFlagsService::GetInstance()->RestoreRequestFlags(record);
     uint64_t timerId = 0;
     uint64_t process = NotificationConstant::DEFAULT_FINISH_STATUS;
     CancelTimer(oldRecord->notification->GetFinishTimer());

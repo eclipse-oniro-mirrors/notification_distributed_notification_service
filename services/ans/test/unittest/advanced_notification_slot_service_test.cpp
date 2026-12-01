@@ -24,6 +24,7 @@
 
 #define private public
 #include "advanced_notification_service.h"
+#include "advanced_notification_reminder_flags_service.h"
 #include "ans_inner_errors.h"
 #include "ans_service_errors.h"
 #include "ans_log_wrapper.h"
@@ -677,6 +678,7 @@ HWTEST_F(AnsSlotServiceTest, GetSlotFlagsAsBundle_00006, Function | SmallTest | 
     ASSERT_EQ(flag, DEFAULT_SLOT_FLAGS);
 }
 
+#ifdef ANS_FEATURE_PRIORITY_NOTIFICATION
 /**
  * @tc.name: GetSlotFlagsAsBundle_00007
  * @tc.desc: Test Set/GetSlotFlagsAsBundle with priority notification type
@@ -750,6 +752,7 @@ HWTEST_F(AnsSlotServiceTest, GetSlotFlagsAsBundle_00009, Function | SmallTest | 
     ASSERT_EQ(normalFlag, 41);
     ASSERT_EQ(priorityFlag, 40);
 }
+#endif
 
 /**
  * @tc.name: SetRequestBySlotType_00001
@@ -762,7 +765,8 @@ HWTEST_F(AnsSlotServiceTest, SetRequestBySlotType_00001, Function | SmallTest | 
     sptr<NotificationRequest> request = new NotificationRequest();
     request->SetSlotType(NotificationConstant::SlotType::CUSTOMER_SERVICE);
     sptr<NotificationBundleOption> bundle = nullptr;
-    advancedNotificationService_->SetRequestBySlotType(request, bundle);
+    sptr<NotificationSlot> slot = advancedNotificationService_->PrepareNotificationSlot(request, bundle);
+    AdvancedNotificationReminderFlagsService::GetInstance()->SetRequestBySlotType(request, bundle, slot);
     EXPECT_NE(request->GetFlags(), nullptr);
 }
 
@@ -779,7 +783,8 @@ HWTEST_F(AnsSlotServiceTest, SetRequestBySlotType_00004, Function | SmallTest | 
     sptr<NotificationBundleOption> bundle = new NotificationBundleOption("testBundle", 100);
 
     MockGetOsAccountLocalIdFromUid(false, 0);
-    advancedNotificationService_->SetRequestBySlotType(request, bundle);
+    sptr<NotificationSlot> slot = advancedNotificationService_->PrepareNotificationSlot(request, bundle);
+    AdvancedNotificationReminderFlagsService::GetInstance()->SetRequestBySlotType(request, bundle, slot);
     // early return at line 768: sound flag keeps the default NONE (never opened)
     EXPECT_EQ(request->GetFlags()->IsSoundEnabled(), NotificationConstant::FlagStatus::NONE);
     MockGetOsAccountLocalIdFromUid(true, 0); // reset to default for subsequent tests
@@ -798,7 +803,8 @@ HWTEST_F(AnsSlotServiceTest, SetRequestBySlotType_00005, Function | SmallTest | 
     sptr<NotificationBundleOption> bundle = new NotificationBundleOption("testBundle", 100);
 
     MockGetOsAccountLocalIdFromUid(true, 1); // mock invalid userId (-2)
-    advancedNotificationService_->SetRequestBySlotType(request, bundle);
+    sptr<NotificationSlot> slot = advancedNotificationService_->PrepareNotificationSlot(request, bundle);
+    AdvancedNotificationReminderFlagsService::GetInstance()->SetRequestBySlotType(request, bundle, slot);
     EXPECT_EQ(request->GetFlags()->IsSoundEnabled(), NotificationConstant::FlagStatus::NONE);
     MockGetOsAccountLocalIdFromUid(true, 0); // reset to default for subsequent tests
 }
@@ -822,7 +828,8 @@ HWTEST_F(AnsSlotServiceTest, SetRequestBySlotType_00002, Function | SmallTest | 
 
     sptr<NotificationRequest> request = new NotificationRequest();
     request->SetSlotType(NotificationConstant::SlotType::SERVICE_REMINDER);
-    advancedNotificationService_->SetRequestBySlotType(request, bundle);
+    sptr<NotificationSlot> preparedSlot = advancedNotificationService_->PrepareNotificationSlot(request, bundle);
+    AdvancedNotificationReminderFlagsService::GetInstance()->SetRequestBySlotType(request, bundle, preparedSlot);
 
     auto flagSptr = request->GetFlags();
     ASSERT_NE(flagSptr, nullptr);

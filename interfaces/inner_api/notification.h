@@ -417,6 +417,7 @@ private:
     sptr<NotificationClassification> notificationClassification_ {nullptr};
 
     friend class AdvancedNotificationService;
+    friend class AdvancedNotificationReminderFlagsService;
     friend class NotificationSlotFilter;
     friend class DisturbFilter;
 };

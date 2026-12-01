@@ -43,6 +43,7 @@
 #include "os_account_manager_helper.h"
 #include "remote_death_recipient.h"
 #include "advanced_notification_service.h"
+#include "advanced_notification_reminder_flags_service.h"
 #include "notification_analytics_util.h"
 
 #include "bool_wrapper.h"
@@ -1176,7 +1177,7 @@ bool NotificationSubscriberManager::IsSubscribedBysubscriber(
     return false;
 }
 
-static bool AdjustSubscribedFlags(const std::shared_ptr<NotificationSubscriberManager::SubscriberRecord> &record,
+bool NotificationSubscriberManager::AdjustSubscribedFlags(const std::shared_ptr<SubscriberRecord> &record,
     const sptr<Notification> &notificationStub)
 {
 #ifdef NOTIFICATION_SMART_REMINDER_SUPPORTED

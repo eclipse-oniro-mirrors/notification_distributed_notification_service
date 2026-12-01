@@ -14,6 +14,7 @@
  */
 
 #include "advanced_notification_service.h"
+#include "advanced_notification_reminder_flags_service.h"
 
 #include <filesystem>
 
@@ -582,7 +583,8 @@ ErrCode AdvancedNotificationService::PublishNotificationForIndirectProxy(const s
         return ERR_ANS_INNER_NO_MEMORY;
     }
 
-    SetRequestBySlotType(record->request, bundleOption);
+    sptr<NotificationSlot> slot = PrepareNotificationSlot(record->request, bundleOption);
+    AdvancedNotificationReminderFlagsService::GetInstance()->SetRequestBySlotType(record->request, bundleOption, slot);
     SetVersionCodeToExtendInfo(request);
     auto ipcUid = IPCSkeleton::GetCallingAppUid();
     auto submitResult = notificationSvrQueue_.SyncSubmit([&]() {
@@ -617,7 +619,8 @@ ErrCode AdvancedNotificationService::PublishNotificationForIndirectProxy(const s
         if (!request->IsDoNotDisturbByPassed()) {
             CheckDoNotDisturbProfile(record);
         }
-        ChangeNotificationByControlFlags(record, isAgentController);
+        AdvancedNotificationReminderFlagsService::GetInstance()->ChangeNotificationByControlFlags(record,
+            isAgentController);
         if (IsSaCreateSystemLiveViewAsBundle(record, ipcUid) &&
         (std::static_pointer_cast<OHOS::Notification::NotificationLocalLiveViewContent>(
             record->request->GetContent()->GetNotificationContent())->GetType() == TYPE_CODE_DOWNLOAD)) {
@@ -735,7 +738,7 @@ ErrCode AdvancedNotificationService::PublishContinuousTaskNotification(const spt
             AddToNotificationList(record);
         } else {
             if (record->request->IsAlertOneTime()) {
-                CloseAlert(record);
+                AdvancedNotificationReminderFlagsService::GetInstance()->CloseAlert(record);
             }
             UpdateInNotificationList(record);
         }

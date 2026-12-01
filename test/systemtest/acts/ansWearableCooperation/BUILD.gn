@@ -43,6 +43,12 @@ ohos_systemtest("AnsWearableCooperationTest") {
     "ipc:ipc_core",
     "samgr:samgr_proxy",
   ]
+
+  defines = []
+
+  if (defined(is_emulator) && is_emulator) {
+    defines += [ "IS_EMULATOR" ]
+  }
 }
 
 group("ansWearableCooperationTest") {

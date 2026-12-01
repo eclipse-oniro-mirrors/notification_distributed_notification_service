@@ -1234,7 +1234,12 @@ napi_value NapiSetSlotFlagsByBundle(napi_env env, napi_callback_info info)
         Common::NapiThrow(env, ERR_ANS_INNER_INVALID_PARAM);
         return Common::NapiGetUndefined(env);
     }
-
+#ifndef ANS_FEATURE_PRIORITY_NOTIFICATION
+    if (params.hasNotificationType) {
+        Common::NapiThrow(env, ERR_ANS_INNER_DEVICE_NOT_SUPPORT);
+        return Common::NapiGetUndefined(env);
+    }
+#endif
     AsyncCallbackInfoSetSlotFlagsByBundle *asynccallbackinfo =
         new (std::nothrow) AsyncCallbackInfoSetSlotFlagsByBundle {.env = env, .asyncWork = nullptr, .params = params};
     if (!asynccallbackinfo) {
@@ -1312,7 +1317,12 @@ napi_value NapiGetSlotFlagsByBundle(napi_env env, napi_callback_info info)
         Common::NapiThrow(env, ERR_ANS_INNER_INVALID_PARAM);
         return Common::NapiGetUndefined(env);
     }
-
+#ifndef ANS_FEATURE_PRIORITY_NOTIFICATION
+    if (params.hasNotificationType) {
+        Common::NapiThrow(env, ERR_ANS_INNER_DEVICE_NOT_SUPPORT);
+        return Common::NapiGetUndefined(env);
+    }
+#endif
     AsyncCallbackInfoGetSlotFlagsByBundle *asynccallbackinfo =
         new (std::nothrow) AsyncCallbackInfoGetSlotFlagsByBundle {.env = env, .asyncWork = nullptr, .params = params};
     if (!asynccallbackinfo) {

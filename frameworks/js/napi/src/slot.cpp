@@ -581,8 +581,6 @@ napi_value ParseParametersSetSlotFlagsByBundle(
                 return result;
             }
         }
-        ANS_LOGD("ParseParametersSetSlotByBundle enter3");
-
         ANS_LOGD("ParseParametersSetSlotByBundle out!");
         return Common::NapiGetNull(env);
     }

@@ -142,6 +142,12 @@ ohos_shared_library("notification_napi_common") {
     "relational_store:native_rdb",
   ]
 
+  defines = []
+
+  if (distributed_notification_service_feature_priority_notification) {
+    defines += [ "ANS_FEATURE_PRIORITY_NOTIFICATION" ]
+  }
+
   subsystem_name = "${subsystem_name}"
   part_name = "${component_name}"
 }

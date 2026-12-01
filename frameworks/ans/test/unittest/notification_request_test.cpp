@@ -3347,6 +3347,7 @@ HWTEST_F(NotificationRequestTest, SetDistributedFlagBit_0200, Level1)
     EXPECT_EQ((*result)[NotificationConstant::CURRENT_DEVICE_TYPE]->GetReminderFlags(), 0);
 }
 
+#ifdef ANS_FEATURE_PRIORITY_NOTIFICATION
 /**
  * @tc.name: SetPriorityDistributedFlagBit_0100
  * @tc.desc: Test SetPriorityDistributedFlagBit seeds current entry from normal flags
@@ -3424,11 +3425,12 @@ HWTEST_F(NotificationRequestTest, SetPriorityDistributedFlagBit_0200, Level1)
     EXPECT_EQ((*result)[NotificationConstant::HEADSET_DEVICE_TYPE]->GetReminderFlags(), lightScreenFlag);
     EXPECT_EQ((*result)[NotificationConstant::GLASSES_DEVICE_TYPE]->GetReminderFlags(), vibrationFlag);
 }
+#endif
 
 /**
  * @tc.name: NotificationMarshalling_PriorityFields_0100
- * @tc.desc: Test parcel roundtrip no longer serializes the service-only priority device
- *           flags and isAllPriorityByBundle.
+ * @tc.desc: Test parcel roundtrip serializes the priority device flags and
+ *           isAllPriorityByBundle appended at tail (since b748ccf7d).
  * @tc.type: FUNC
  * @tc.require: issue
  */
@@ -3451,8 +3453,10 @@ HWTEST_F(NotificationRequestTest, NotificationMarshalling_PriorityFields_0100, L
     EXPECT_TRUE(notificationRequest.Marshalling(parcel));
     auto *unmarshalledRequest = NotificationRequest::Unmarshalling(parcel);
     ASSERT_NE(unmarshalledRequest, nullptr);
-    EXPECT_EQ(unmarshalledRequest->GetPriorityDeviceFlags(), nullptr);
-    EXPECT_FALSE(unmarshalledRequest->IsAllPriorityByBundle());
+    EXPECT_NE(unmarshalledRequest->GetPriorityDeviceFlags(), nullptr);
+    EXPECT_EQ((*unmarshalledRequest->GetPriorityDeviceFlags())["wearable"]->GetReminderFlags(),
+        soundFlag | bannerFlag);
+    EXPECT_TRUE(unmarshalledRequest->IsAllPriorityByBundle());
     delete unmarshalledRequest;
 }
 

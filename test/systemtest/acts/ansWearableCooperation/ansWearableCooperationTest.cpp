@@ -60,6 +60,7 @@ public:
     void TearDown() {}
 };
 
+#ifndef IS_EMULATOR
 /**
  * @tc.number: AnsWearableCooperation_GetServiceObject_0000
  * @tc.name: Get ANS service object
@@ -75,6 +76,7 @@ HWTEST_F(AnsWearableCooperationTest, AnsWearableCooperation_GetServiceObject_000
         systemAbilityManager->GetSystemAbility(ADVANCED_NOTIFICATION_SERVICE_ABILITY_ID);
     EXPECT_NE(remoteObject, nullptr);
 }
+#endif
 
 /**
  * @tc.number: DisableGrantedBundle_E2E_00001

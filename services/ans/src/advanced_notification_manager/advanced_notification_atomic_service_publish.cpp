@@ -14,6 +14,7 @@
  */
 
 #include "advanced_notification_service.h"
+#include "advanced_notification_reminder_flags_service.h"
 
 #include "accesstoken_kit.h"
 #include "access_token_helper.h"
@@ -138,7 +139,8 @@ AnsStatus AdvancedNotificationService::CheckAndPrepareNotificationInfoWithAtomic
     }
     SetClassificationWithVoip(request);
     request->SetNotDistributed(true);
-    SetRequestBySlotType(request, bundleOption);
+    sptr<NotificationSlot> slot = PrepareNotificationSlot(request, bundleOption);
+    AdvancedNotificationReminderFlagsService::GetInstance()->SetRequestBySlotType(request, bundleOption, slot);
 
     result = CheckSoundPermission(request, bundleOption);
     if (result != ERR_OK) {

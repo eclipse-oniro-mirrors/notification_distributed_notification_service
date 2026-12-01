@@ -72,10 +72,6 @@ namespace {
     constexpr uint64_t INTERVAL_CHECK_LIVEVIEW = 1000 * 1000;
     constexpr uint64_t BADGENUMBER_SHOW_FLAG = 0x40;
     constexpr uint64_t NOTIFICATION_ENABLED_FLAG = 0x80;
-    const std::set<std::string> unAffectDevices = {
-        NotificationConstant::LITEWEARABLE_DEVICE_TYPE,
-        NotificationConstant::WEARABLE_DEVICE_TYPE
-    };
     constexpr int32_t YEAR_MULTIPLIER = 10000;
     constexpr int32_t MONTH_MULTIPLIER = 100;
     constexpr int32_t YEAR_BASE = 1900;
@@ -481,11 +477,6 @@ static bool IsNotificationTypeValid(int32_t notificationType)
         ANS_LOGE("Invalid notificationType.");
         return false;
     }
-#ifndef ANS_FEATURE_PRIORITY_NOTIFICATION
-    if (notificationType == maxType) {
-        return false;
-    }
-#endif
     return true;
 }
 
@@ -770,114 +761,22 @@ uint32_t AdvancedNotificationService::GetDefaultSlotFlags(const sptr<Notificatio
     return flags;
 }
 
-void UpdateScreenReminderFlag(uint32_t& slotReminderMode, NotificationConstant::SlotType type)
+sptr<NotificationSlot> AdvancedNotificationService::PrepareNotificationSlot(
+    const sptr<NotificationRequest> &request, const sptr<NotificationBundleOption> &bundleOption)
 {
-    uint32_t before = slotReminderMode;
-    uint32_t config = DelayedSingleton<NotificationConfigParse>::GetInstance()->GetConfigSlotReminderModeByType(type);
-    uint32_t lightBit = (config & NotificationConstant::ReminderFlag::LIGHTSCREEN_FLAG);
-    slotReminderMode |=  lightBit;
-    ANS_LOGI("UpdateScreen:%{public}d,%{public}d,%{public}d,%{public}d,%{public}d.",
-        type, config, before, lightBit, slotReminderMode);
-}
-
-static void SetReminderFlagBit(const sptr<NotificationRequest> &request, uint32_t reminderMode,
-    const NotificationConstant::ReminderFlag &bit, bool isPriority, const std::set<std::string> &unaffected)
-{
-    bool status = (reminderMode & bit) != 0;
-    if (isPriority) {
-        request->SetPriorityDistributedFlagBit(bit, status, unaffected);
-    } else {
-        request->SetDistributedFlagBit(bit, status, unaffected);
-    }
-}
-
-static void ApplyReminderFlagsToRequest(const sptr<NotificationRequest> &request, uint32_t reminderMode,
-    int32_t userId, bool isPriority)
-{
-    uint32_t notificationControlFlags = request->GetNotificationControlFlags();
-    if (((notificationControlFlags & NotificationConstant::ReminderFlag::SA_SELF_BANNER_FLAG) != 0) &&
-        !request->GetCreatorBundleName().empty() && request->IsAgentNotification() &&
-        BundleManagerHelper::GetInstance()->IsAtomicServiceByBundle(request->GetOwnerBundleName(), userId)) {
-        reminderMode |= NotificationConstant::ReminderFlag::BANNER_FLAG;
-    }
-    UpdateScreenReminderFlag(reminderMode, request->GetSlotType());
-    SetReminderFlagBit(request, reminderMode, NotificationConstant::ReminderFlag::SOUND_FLAG, isPriority,
-        unAffectDevices);
-    SetReminderFlagBit(request, reminderMode, NotificationConstant::ReminderFlag::LOCKSCREEN_FLAG, isPriority, {});
-    SetReminderFlagBit(request, reminderMode, NotificationConstant::ReminderFlag::BANNER_FLAG, isPriority, {});
-    SetReminderFlagBit(request, reminderMode, NotificationConstant::ReminderFlag::LIGHTSCREEN_FLAG, isPriority, {});
-    SetReminderFlagBit(request, reminderMode, NotificationConstant::ReminderFlag::VIBRATION_FLAG, isPriority,
-        unAffectDevices);
-    SetReminderFlagBit(request, reminderMode, NotificationConstant::ReminderFlag::STATUSBAR_ICON_FLAG, isPriority, {});
-}
-
-void AdvancedNotificationService::SetRequestBySlotType(const sptr<NotificationRequest> &request,
-    const sptr<NotificationBundleOption> &bundleOption)
-{
-    ANS_LOGD("Called.");
-    auto flags = std::make_shared<NotificationFlags>();
-    request->SetFlags(flags);
-#ifdef NOTIFICATION_SMART_REMINDER_SUPPORTED
-    DelayedSingleton<SmartReminderCenter>::GetInstance()->ReminderDecisionProcess(request);
-#endif
-    NotificationConstant::SlotType type = request->GetSlotType();
-
     sptr<NotificationSlot> slot;
     NotificationConstant::SlotType slotType = request->GetSlotType();
-    ErrCode result = NotificationPreferences::GetInstance()->GetNotificationSlot(bundleOption, slotType, slot);
+    NotificationPreferences::GetInstance()->GetNotificationSlot(bundleOption, slotType, slot);
     if (slot == nullptr) {
         slot = new (std::nothrow) NotificationSlot(slotType);
         if (slot == nullptr) {
             ANS_LOGE("Failed to create NotificationSlot instance");
-            return;
+            return nullptr;
         }
         uint32_t slotFlags = GetDefaultSlotFlags(request);
         GenerateSlotReminderMode(slot, bundleOption, false, slotFlags);
     }
-
-    auto slotReminderMode = slot->GetReminderMode();
-    int32_t userId = -1;
-    if (OsAccountManagerHelper::GetInstance().GetOsAccountLocalIdFromUid(request->GetOwnerUid(), userId) != ERR_OK ||
-        userId < 0) {
-        ANS_LOGE("Failed to get valid userId from uid, function: %{public}s, uid: %{public}d",
-            __FUNCTION__, request->GetOwnerUid());
-        return;
-    }
-    ApplyReminderFlagsToRequest(request, slotReminderMode, userId, false);
-#ifdef ANS_FEATURE_PRIORITY_NOTIFICATION
-    // Refresh the isAllPriorityByBundle flag on the original request
-    int64_t strategy = PRIORITY_STRATEGY_DEFAULT;
-    AdvancedNotificationPriorityHelper::GetInstance()->ShouldSkipPriorityTagging(request, strategy);
-    ApplyReminderFlagsToRequest(request, slot->GetPriorityReminderMode(), userId, true);
-#endif
-    HandleFlagsWithRequest(request, bundleOption);
-}
-
-void AdvancedNotificationService::HandleFlagsWithRequest(const sptr<NotificationRequest> &request,
-    const sptr<NotificationBundleOption> &bundleOption)
-{
-    NotificationConstant::SWITCH_STATE enableStatus = NotificationConstant::SWITCH_STATE::SYSTEM_DEFAULT_OFF;
-    if (request->IsCommonLiveView()) {
-        Infra::ALL_SCENARIOS_EXTENTION_WRAPPER.UpdateLiveviewReminderFlags(request);
-        Infra::ALL_SCENARIOS_EXTENTION_WRAPPER.UpdateLiveviewVoiceContent(request);
-    } else if (!request->IsSystemLiveView()) {
-        NotificationPreferences::GetInstance()->IsSilentReminderEnabled(bundleOption, enableStatus);
-        if (enableStatus == NotificationConstant::SWITCH_STATE::USER_MODIFIED_ON) {
-            request->SetDistributedFlagBit(NotificationConstant::ReminderFlag::SOUND_FLAG, false, unAffectDevices);
-            request->SetDistributedFlagBit(NotificationConstant::ReminderFlag::LOCKSCREEN_FLAG, false);
-            request->SetDistributedFlagBit(NotificationConstant::ReminderFlag::BANNER_FLAG, false);
-            request->SetDistributedFlagBit(NotificationConstant::ReminderFlag::LIGHTSCREEN_FLAG, false);
-            request->SetDistributedFlagBit(NotificationConstant::ReminderFlag::VIBRATION_FLAG, false, unAffectDevices);
-        }
-    }
-    ANS_LOGI("SetFlags key=%{public}s flags=%{public}d priorityFlags=%{public}d cls=%{public}s silent=%{public}d",
-        request->GetBaseKey("").c_str(), request->GetFlags()->GetReminderFlags(),
-        request->GetPriorityCurrentReminderFlags(),
-        request->GetClassification().c_str(), enableStatus);
-    if (request->GetClassification() == NotificationConstant::ANS_VOIP &&
-        request->GetSlotType() == NotificationConstant::LIVE_VIEW) {
-        return;
-    }
+    return slot;
 }
 
 ErrCode AdvancedNotificationService::GetSlotByType(int32_t slotTypeInt, sptr<NotificationSlot> &slot)
