@@ -20,6 +20,11 @@
 #include "notification_bundle_option.h"
 #include "notification_request.h"
 #include "notification_content.h"
+#include "bool_wrapper.h"
+#include "mock_common_event_manager.h"
+#include "notification_analytics_util.h"
+#include "want.h"
+#include "ipc_skeleton.h"
 
 using namespace testing::ext;
 using namespace OHOS::Security::AccessToken;
@@ -46,6 +51,15 @@ public:
 static sptr<AdvancedNotificationService> GetService()
 {
     return new AdvancedNotificationService();
+}
+
+static void DrainReportCache()
+{
+    // ExecuteCacheList publishes only the front entry per call, so drain a bounded number of times.
+    constexpr int32_t MAX_DRAIN_TIMES = 64;
+    for (int32_t i = 0; i < MAX_DRAIN_TIMES; ++i) {
+        NotificationAnalyticsUtil::ExecuteCacheList();
+    }
 }
 
 /**
@@ -586,6 +600,150 @@ HWTEST_F(AdvancedNotificationPublishTest, CheckNotificationRequest_KeepIdentityF
     EXPECT_EQ(request->GetOwnerBundleName(), "com.proxied.bundle");
     EXPECT_EQ(request->GetCreatorBundleName(), "com.agent.bundle");
     MockGetTokenTypeFlag(ATokenTypeEnum::TOKEN_INVALID); // restore mock for subsequent tests
+}
+
+/**
+ * @tc.name: CheckNotificationRequest_DropForgedIsFromAccountForNonSystemApp_00001
+ * @tc.desc: Test the precondition of the Publish order (CheckNotificationRequest, then
+ *           SetIsFromSAToExtendInfo): for a non-system app the client extendInfo carrying
+ *           isFromAccount is dropped and the forged identity is reset first, so that
+ *           SetIsFromSAToExtendInfo no longer enters its isFromAccount permission branch and only
+ *           stamps the server-owned flag.
+ * @tc.type: FUNC
+ * @tc.require: I00001
+ */
+HWTEST_F(AdvancedNotificationPublishTest,
+    CheckNotificationRequest_DropForgedIsFromAccountForNonSystemApp_00001, Function | SmallTest | Level1)
+{
+    MockIsSystemApp(false); // non-system app
+    MockGetTokenTypeFlag(ATokenTypeEnum::TOKEN_INVALID); // non-native token
+    auto service = GetService();
+    sptr<NotificationRequest> request = new NotificationRequest();
+    auto extendInfo = std::make_shared<AAFwk::WantParams>();
+    extendInfo->SetParam(EXTENDINFO_IS_FROM_ACCOUNT, AAFwk::Boolean::Box(true));
+    request->SetExtendInfo(extendInfo);
+    request->SetOwnerBundleName("com.victim.bundle");
+    request->SetCreatorBundleName("com.victim.bundle");
+
+    // Same sequence as Publish: sanitize first, then stamp the SA flag.
+    EXPECT_EQ(service->CheckNotificationRequest(request), ERR_OK);
+    EXPECT_EQ(request->GetExtendInfo(), nullptr); // client extendInfo dropped
+    service->SetIsFromSAToExtendInfo(request);
+
+    // isFromAccount is gone, so the permission branch and its analytics report are not entered.
+    EXPECT_FALSE(service->IsFromAccountNotification(request));
+    auto outExtendInfo = request->GetExtendInfo();
+    ASSERT_NE(outExtendInfo, nullptr);
+    EXPECT_FALSE(outExtendInfo->HasParam(EXTENDINFO_IS_FROM_ACCOUNT));
+    EXPECT_EQ(outExtendInfo->GetStringParam("notification_publish_by_sa"), "0");
+    // forged identity was reset before the SA flag was stamped
+    EXPECT_TRUE(request->GetOwnerBundleName().empty());
+    EXPECT_TRUE(request->GetCreatorBundleName().empty());
+    MockIsSystemApp(true); // restore mock for subsequent tests
+}
+
+/**
+ * @tc.name: IsLiveViewSlotWithNonLiveViewContent_00001
+ * @tc.desc: Test IsLiveViewSlotWithNonLiveViewContent: true only when the slot is LIVE_VIEW and the
+ *           content is neither a common live view nor a local live view.
+ * @tc.type: FUNC
+ * @tc.require: I00001
+ */
+HWTEST_F(AdvancedNotificationPublishTest, IsLiveViewSlotWithNonLiveViewContent_00001,
+    Function | SmallTest | Level1)
+{
+    auto service = GetService();
+    EXPECT_FALSE(service->IsLiveViewSlotWithNonLiveViewContent(nullptr));
+
+    sptr<NotificationRequest> liveView = new NotificationRequest();
+    liveView->SetSlotType(NotificationConstant::SlotType::LIVE_VIEW);
+    liveView->SetContent(std::make_shared<NotificationContent>(std::make_shared<NotificationLiveViewContent>()));
+    EXPECT_FALSE(service->IsLiveViewSlotWithNonLiveViewContent(liveView));
+
+    sptr<NotificationRequest> localLiveView = new NotificationRequest();
+    localLiveView->SetSlotType(NotificationConstant::SlotType::LIVE_VIEW);
+    localLiveView->SetContent(
+        std::make_shared<NotificationContent>(std::make_shared<NotificationLocalLiveViewContent>()));
+    EXPECT_FALSE(service->IsLiveViewSlotWithNonLiveViewContent(localLiveView));
+
+    sptr<NotificationRequest> normalInLiveViewSlot = new NotificationRequest();
+    normalInLiveViewSlot->SetSlotType(NotificationConstant::SlotType::LIVE_VIEW);
+    normalInLiveViewSlot->SetContent(
+        std::make_shared<NotificationContent>(std::make_shared<NotificationNormalContent>()));
+    EXPECT_TRUE(service->IsLiveViewSlotWithNonLiveViewContent(normalInLiveViewSlot));
+
+    sptr<NotificationRequest> normal = new NotificationRequest();
+    normal->SetSlotType(NotificationConstant::SlotType::SOCIAL_COMMUNICATION);
+    normal->SetContent(std::make_shared<NotificationContent>(std::make_shared<NotificationNormalContent>()));
+    EXPECT_FALSE(service->IsLiveViewSlotWithNonLiveViewContent(normal));
+
+    sptr<NotificationRequest> noContent = new NotificationRequest(); // content type NONE
+    noContent->SetSlotType(NotificationConstant::SlotType::LIVE_VIEW);
+    EXPECT_TRUE(service->IsLiveViewSlotWithNonLiveViewContent(noContent));
+}
+
+/**
+ * @tc.name: ReportLiveViewSlotWithNonLiveViewContent_Skip_00001
+ * @tc.desc: Test ReportLiveViewSlotWithNonLiveViewContent does not report when the publish failed or
+ *           when the slot and the content match.
+ * @tc.type: FUNC
+ * @tc.require: I00001
+ */
+HWTEST_F(AdvancedNotificationPublishTest, ReportLiveViewSlotWithNonLiveViewContent_Skip_00001,
+    Function | SmallTest | Level1)
+{
+    auto service = GetService();
+    sptr<NotificationRequest> normalInLiveViewSlot = new NotificationRequest();
+    normalInLiveViewSlot->SetSlotType(NotificationConstant::SlotType::LIVE_VIEW);
+    normalInLiveViewSlot->SetContent(
+        std::make_shared<NotificationContent>(std::make_shared<NotificationNormalContent>()));
+    // the publish flow failed: not reported
+    service->ReportLiveViewSlotWithNonLiveViewContent(normalInLiveViewSlot, ERR_ANS_INNER_INVALID_PARAM);
+
+    sptr<NotificationRequest> liveView = new NotificationRequest();
+    liveView->SetSlotType(NotificationConstant::SlotType::LIVE_VIEW);
+    liveView->SetContent(std::make_shared<NotificationContent>(std::make_shared<NotificationLiveViewContent>()));
+    // slot and content match: not reported
+    service->ReportLiveViewSlotWithNonLiveViewContent(liveView, ERR_OK);
+    // null request: not reported
+    service->ReportLiveViewSlotWithNonLiveViewContent(nullptr, ERR_OK);
+}
+
+/**
+ * @tc.name: ReportLiveViewSlotWithNonLiveViewContent_Report_00001
+ * @tc.desc: Test ReportLiveViewSlotWithNonLiveViewContent reports a modify event of scene 1 / branch 5
+ *           with the same fields as the SCENE_4 / BRANCH_16 point when the notification was published.
+ * @tc.type: FUNC
+ * @tc.require: I00001
+ */
+HWTEST_F(AdvancedNotificationPublishTest, ReportLiveViewSlotWithNonLiveViewContent_Report_00001,
+    Function | SmallTest | Level1)
+{
+    auto service = GetService();
+    sptr<NotificationRequest> request = new NotificationRequest();
+    request->SetSlotType(NotificationConstant::SlotType::LIVE_VIEW);
+    request->SetContent(std::make_shared<NotificationContent>(std::make_shared<NotificationNormalContent>()));
+    request->SetNotificationId(100);
+    request->SetCreatorUid(200);
+    request->SetCreatorBundleName("com.test.creator");
+    request->SetOwnerUid(300);
+    request->SetOwnerBundleName("com.test.owner");
+    std::string expectedDetail = "type unmatch, cuid:" + std::to_string(IPCSkeleton::GetCallingUid()) +
+        ", ct:" + std::to_string(static_cast<int32_t>(NotificationContent::Type::BASIC_TEXT)) +
+        ", id:100, crUid:200, crBn:com.test.creator, owUid:300, owBn:com.test.owner";
+    DrainReportCache();
+    ResetPublishCommonEventCount();
+
+    service->ReportLiveViewSlotWithNonLiveViewContent(request, ERR_OK);
+    NotificationAnalyticsUtil::ExecuteCacheList();
+
+    EXPECT_EQ(GetPublishCommonEventCount(), 1);
+    EventFwk::Want want = GetLastPublishedWant();
+    EXPECT_EQ(want.GetIntParam("slotType", -1), static_cast<int>(NotificationConstant::SlotType::LIVE_VIEW));
+    std::string extraInfo = want.GetStringParam("extraInfo");
+    EXPECT_NE(extraInfo.find("\"scene\":1"), std::string::npos);
+    EXPECT_NE(extraInfo.find("\"branch\":5"), std::string::npos);
+    EXPECT_NE(extraInfo.find(expectedDetail), std::string::npos);
 }
 
 }  // namespace Notification

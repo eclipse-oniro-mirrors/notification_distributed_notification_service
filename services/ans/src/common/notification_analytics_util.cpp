@@ -36,6 +36,7 @@
 #include "os_account_manager_helper.h"
 #include "notification_constant.h"
 #include "advanced_notification_inline.h"
+#include "parameters.h"
 #include "hitrace_util.h"
 #include "ffrt.h"
 #include <climits>
@@ -58,6 +59,9 @@ constexpr const int32_t ANS_CUSTOMIZE_CODE = 7;
 constexpr const int32_t BADGE_CHANGE_CODE = 201;
 static int32_t LIVEVIEW_TRIGGER_SUB_CODE = 103;
 constexpr const int32_t CLONE_SUB_CODE = 104;
+// Keys written by NotificationCloneBundleInfo::ToJson for the clone payload.
+constexpr const char *CLONE_INFO_KEY_SUBSCRIPTION_INFO = "extensionSubscriptionInfo";
+constexpr const char *CLONE_INFO_KEY_SUBSCRIPTION_BUNDLES = "extensionSubscriptionBundles";
 constexpr const int32_t VOICE_BROADCAST_SUB_CODE = 105;
 
 constexpr const int32_t DEFAULT_ERROR_EVENT_COUNT = 5;
@@ -88,6 +92,9 @@ constexpr const int32_t MAX_TIME = 43200000;
 constexpr const int32_t NOTIFICATION_MAX_DATA = 100;
 constexpr const int32_t ONE_DAY_HOURS = 24;
 const static std::string NOTIFICATION_EVENT_PUSH_AGENT = "notification.event.PUSH_AGENT";
+// Overseas devices do not report the analytics guarded by this flag. A const.* parameter never
+// changes at runtime, so it is read once.
+static const bool IS_OVERSEA_DEVICE = OHOS::system::GetBoolParameter("const.cust.is_oversea", false);
 static ffrt::mutex reportFlowControlMutex_;
 static std::map<int32_t, std::list<std::chrono::system_clock::time_point>> flowControlTimestampMap_ = {
     {MODIFY_ERROR_EVENT_CODE, {}},
@@ -960,7 +967,6 @@ std::string NotificationAnalyticsUtil::BuildAnsData(const sptr<NotificationReque
         ansData["reminderFlags"] = std::to_string(static_cast<int32_t>(request->GetFlags()->GetReminderFlags()));
         ansData["ControlFlags"] = SetControlFlags(tempFlags, controlFlags);
     }
-    ansData["class"] = request->GetClassification();
     ansData["deviceStatus"] = GetDeviceStatus(request);
     auto now = std::chrono::duration_cast<std::chrono::milliseconds>(
     std::chrono::system_clock::now().time_since_epoch()).count();
@@ -1117,7 +1123,6 @@ std::string NotificationAnalyticsUtil::BuildExtraInfoWithReq(const HaMetaMessage
             reason["status"] = static_cast<int32_t>(liveViewContent->GetLiveViewStatus());
             if (liveViewContent->GetExtraInfo() != nullptr) {
                 reason["et"] = liveViewContent->GetExtraInfo()->GetStringParam("event");
-                reason["lt"] = liveViewContent->GetExtraInfo()->GetIntParam("LayoutData.layoutType", -1);
             }
         }
     }
@@ -1549,6 +1554,10 @@ void NotificationAnalyticsUtil::ExecuteCacheList()
 
 void NotificationAnalyticsUtil::ReportTriggerLiveView(const std::vector<std::string>& bundles)
 {
+    if (IS_OVERSEA_DEVICE) {
+        ANS_LOGD("Oversea device, skip ReportTriggerLiveView");
+        return;
+    }
     nlohmann::json dataArray = nlohmann::json::array();
     for (auto bundle : bundles) {
         dataArray.push_back(bundle);
@@ -1559,6 +1568,10 @@ void NotificationAnalyticsUtil::ReportTriggerLiveView(const std::vector<std::str
 void NotificationAnalyticsUtil::ReportVoiceBroadcastInfo(int32_t errorCode,
     const std::string& hashCode, const std::string& externInfo)
 {
+    if (IS_OVERSEA_DEVICE) {
+        ANS_LOGD("Oversea device, skip ReportVoiceBroadcastInfo");
+        return;
+    }
     nlohmann::json data;
     data["errorCode"] = errorCode;
     data["hashCode"] = hashCode;
@@ -1570,10 +1583,21 @@ void NotificationAnalyticsUtil::ReportCloneInfo(const NotificationCloneBundleInf
 {
     if (DelayedSingleton<NotificationConfigParse>::GetInstance()->IsReportTrustBundles(
         cloneBundleInfo.GetBundleName())) {
-        nlohmann::json data;
-        cloneBundleInfo.ToJson(data);
-        ReportCustomizeInfo(data, CLONE_SUB_CODE);
+        ReportCustomizeInfo(BuildCloneReportData(cloneBundleInfo), CLONE_SUB_CODE);
     }
+}
+
+nlohmann::json NotificationAnalyticsUtil::BuildCloneReportData(
+    const NotificationCloneBundleInfo& cloneBundleInfo)
+{
+    nlohmann::json data;
+    cloneBundleInfo.ToJson(data);
+    // Subscription infos (Bluetooth addresses) and the granted bundle list are clone payloads only:
+    // they are still backed up, restored and persisted, but must not be reported. The extension
+    // subscription switch (enableExtensionSubscription) is kept.
+    data.erase(CLONE_INFO_KEY_SUBSCRIPTION_INFO);
+    data.erase(CLONE_INFO_KEY_SUBSCRIPTION_BUNDLES);
+    return data;
 }
 
 void NotificationAnalyticsUtil::ReportCustomizeInfo(const nlohmann::json& data, int32_t subCode)
@@ -1721,6 +1745,10 @@ void NotificationAnalyticsUtil::ReportPublishFailedEvent(const HaMetaMessage& me
 
 void NotificationAnalyticsUtil::ReportSkipFailedEvent(const HaMetaMessage& message)
 {
+    if (IS_OVERSEA_DEVICE) {
+        ANS_LOGD("Oversea device, skip ReportSkipFailedEvent");
+        return;
+    }
     if (!ReportFlowControl(MODIFY_ERROR_EVENT_CODE)) {
         ANS_LOGE("Publish event failed, reason:%{public}s", message.Build().c_str());
         return;

@@ -325,6 +325,100 @@ HWTEST_F(AnsPublishServiceTest, Publish_00009, Function | SmallTest | Level1)
 }
 
 /**
+ * @tc.name: Publish_SanitizeBeforeIsFromSACheck_00001
+ * @tc.desc: Test Publish runs CheckNotificationRequest before SetIsFromSAToExtendInfo. A non-system
+ *           app forges isFromAccount in extendInfo together with the bundle info: the client
+ *           extendInfo must be dropped first, so the branch of SetIsFromSAToExtendInfo that reports
+ *           a publish-failed event is not entered with forged data, and only the server-owned
+ *           notification_publish_by_sa flag remains.
+ * @tc.type: FUNC
+ * @tc.require: issue
+ */
+HWTEST_F(AnsPublishServiceTest, Publish_SanitizeBeforeIsFromSACheck_00001, Function | SmallTest | Level1)
+{
+    sptr<NotificationRequest> request = new (std::nothrow) NotificationRequest();
+    ASSERT_NE(request, nullptr);
+    std::string label = "";
+    request->SetSlotType(NotificationConstant::SlotType::LIVE_VIEW);
+    auto localLiveContent = std::make_shared<NotificationLocalLiveViewContent>();
+    auto content = std::make_shared<NotificationContent>(localLiveContent);
+    request->SetContent(content);
+    auto extendInfo = std::make_shared<AAFwk::WantParams>();
+    extendInfo->SetParam(EXTENDINFO_IS_FROM_ACCOUNT, AAFwk::Boolean::Box(true));
+    request->SetExtendInfo(extendInfo);
+    request->SetOwnerBundleName("com.victim.bundle");
+    request->SetCreatorBundleName("com.victim.bundle");
+    MockIsOsAccountExists(true);
+
+    MockGetTokenTypeFlag(Security::AccessToken::ATokenTypeEnum::TOKEN_HAP);
+    MockIsSystemApp(false);
+    auto ret = advancedNotificationService_->Publish(label, request);
+    ASSERT_EQ(ret, (int)ERR_ANS_INNER_NON_SYSTEM_APP);
+
+    // The forged isFromAccount is discarded before SetIsFromSAToExtendInfo reads it, so its
+    // publish-failed report, which would carry the still-forged bundle names, is never triggered.
+    EXPECT_FALSE(advancedNotificationService_->IsFromAccountNotification(request));
+    // The SA flag is stamped on a server-owned extendInfo after the client one has been dropped.
+    auto outExtendInfo = request->GetExtendInfo();
+    ASSERT_NE(outExtendInfo, nullptr);
+    EXPECT_FALSE(outExtendInfo->HasParam(EXTENDINFO_IS_FROM_ACCOUNT));
+    EXPECT_EQ(outExtendInfo->GetStringParam("notification_publish_by_sa"), "0");
+    // The forged owner info does not survive the sanitize step.
+    EXPECT_TRUE(request->GetOwnerBundleName().empty());
+    MockIsSystemApp(true);
+}
+
+/**
+ * @tc.name: Publish_TypeUnmatchLiveViewSlotBySa_00001
+ * @tc.desc: Test Publish by SA with a LIVE_VIEW slot but normal content: the notification is still
+ *           published, so the type unmatch report at the end of the SA path is reached.
+ * @tc.type: FUNC
+ * @tc.require: issue
+ */
+HWTEST_F(AnsPublishServiceTest, Publish_TypeUnmatchLiveViewSlotBySa_00001, Function | SmallTest | Level1)
+{
+    sptr<NotificationRequest> request = new (std::nothrow) NotificationRequest();
+    ASSERT_NE(request, nullptr);
+    std::string label = "";
+    request->SetSlotType(NotificationConstant::SlotType::LIVE_VIEW);
+    auto normalContent = std::make_shared<NotificationNormalContent>();
+    request->SetContent(std::make_shared<NotificationContent>(normalContent));
+    request->SetOwnerUid(1);
+    request->SetIsAgentNotification(true);
+    MockIsOsAccountExists(true);
+
+    MockGetTokenTypeFlag(Security::AccessToken::ATokenTypeEnum::TOKEN_NATIVE);
+    MockIsSystemApp(false);
+    auto ret = advancedNotificationService_->Publish(label, request);
+    ASSERT_EQ(ret, (int)ERR_OK);
+    // the mismatched slot and content are kept as published
+    EXPECT_EQ(request->GetSlotType(), NotificationConstant::SlotType::LIVE_VIEW);
+    EXPECT_EQ(request->GetNotificationType(), NotificationContent::Type::BASIC_TEXT);
+}
+
+/**
+ * @tc.name: Publish_InvalidRequestNotStamped_00001
+ * @tc.desc: Test Publish rejects an invalid request before SetIsFromSAToExtendInfo runs: no extendInfo
+ *           is created for a system app, whose extendInfo is not dropped by CheckNotificationRequest.
+ * @tc.type: FUNC
+ * @tc.require: issue
+ */
+HWTEST_F(AnsPublishServiceTest, Publish_InvalidRequestNotStamped_00001, Function | SmallTest | Level1)
+{
+    sptr<NotificationRequest> request = new (std::nothrow) NotificationRequest();
+    ASSERT_NE(request, nullptr);
+    std::string label = "";
+    request->SetPublishDelayTime(MAX_PUBLISH_DELAY_TIME + 1);
+
+    MockGetTokenTypeFlag(Security::AccessToken::ATokenTypeEnum::TOKEN_HAP);
+    MockIsSystemApp(true);
+    auto ret = advancedNotificationService_->Publish(label, request);
+    ASSERT_EQ(ret, (int)ERR_ANS_INNER_INVALID_PARAM);
+    // CheckNotificationRequest runs first, so the SA flag is never stamped on a rejected request.
+    EXPECT_EQ(request->GetExtendInfo(), nullptr);
+}
+
+/**
  * @tc.name: DeleteByBundle_00001
  * @tc.desc: Test DeleteByBundle
  * @tc.type: FUNC

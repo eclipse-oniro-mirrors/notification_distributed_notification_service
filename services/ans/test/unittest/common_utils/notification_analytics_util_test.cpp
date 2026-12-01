@@ -21,8 +21,10 @@
 #include "ans_service_errors.h"
 #include "notification_analytics_util.h"
 #include "mock_common_event_manager.h"
+#include "mock_notification_config_parse_report.h"
 #include "mock_time_service_client.h"
 #include "string_wrapper.h"
+#include "int_wrapper.h"
 #include "want_params_wrapper.h"
 #include "distributed_device_status.h"
 
@@ -33,6 +35,15 @@ namespace Notification {
 std::string GetClientBundleName()
 {
     return "test.bundle";
+}
+
+static void DrainReportCache()
+{
+    // ExecuteCacheList publishes only the front entry per call, so drain a bounded number of times.
+    constexpr int32_t MAX_DRAIN_TIMES = 64;
+    for (int32_t i = 0; i < MAX_DRAIN_TIMES; ++i) {
+        NotificationAnalyticsUtil::ExecuteCacheList();
+    }
 }
 
 class NotificationAnalyticsUtilTest : public testing::Test {
@@ -1125,6 +1136,28 @@ HWTEST_F(NotificationAnalyticsUtilTest, BuildAnsData_002, Function | SmallTest |
 }
 
 /**
+ * @tc.name: BuildAnsData_003
+ * @tc.desc: Test BuildAnsData no longer reports the classification of the request.
+ * @tc.type: FUNC
+ * @tc.require: issue
+ */
+HWTEST_F(NotificationAnalyticsUtilTest, BuildAnsData_003, Function | SmallTest | Level1)
+{
+    HaMetaMessage message;
+    sptr<NotificationRequest> request = new (std::nothrow) NotificationRequest();
+    ASSERT_NE(request, nullptr);
+    request->SetClassification("IM");
+    auto flags = std::make_shared<NotificationFlags>();
+    request->SetFlags(flags);
+
+    auto ret = NotificationAnalyticsUtil::BuildAnsData(request, message);
+
+    // Other fields are still reported, so the check below is not vacuous.
+    ASSERT_TRUE(ret.find("\"uid\"") != std::string::npos);
+    EXPECT_EQ(ret.find("\"class\""), std::string::npos);
+}
+
+/**
  * @tc.name: BuildExtraInfoWithReq_001
  * @tc.desc: Test BuildExtraInfoWithReq with live view content
  * @tc.type: FUNC
@@ -1196,6 +1229,277 @@ HWTEST_F(NotificationAnalyticsUtilTest, BuildExtraInfoWithReq_003, Function | Sm
     std::string ret;
     EXPECT_NO_THROW(ret = NotificationAnalyticsUtil::BuildExtraInfoWithReq(message, request));
     ASSERT_TRUE(ret.find("scene") != std::string::npos);
+}
+
+/**
+ * @tc.name: BuildExtraInfoWithReq_004
+ * @tc.desc: Test BuildExtraInfoWithReq with live view extraInfo: the event is still reported while
+ *           LayoutData.layoutType is no longer reported.
+ * @tc.type: FUNC
+ * @tc.require: issue
+ */
+HWTEST_F(NotificationAnalyticsUtilTest, BuildExtraInfoWithReq_004, Function | SmallTest | Level1)
+{
+    HaMetaMessage message;
+    message.sceneId_ = 1;
+    message.branchId_ = 1;
+    message.errorCode_ = ERR_OK;
+    sptr<NotificationRequest> request = new (std::nothrow) NotificationRequest();
+    ASSERT_NE(request, nullptr);
+    auto extraInfo = std::make_shared<AAFwk::WantParams>();
+    extraInfo->SetParam("event", AAFwk::String::Box("update"));
+    extraInfo->SetParam("LayoutData.layoutType", AAFwk::Integer::Box(5));
+    auto liveViewContent = std::make_shared<NotificationLiveViewContent>();
+    liveViewContent->SetExtraInfo(extraInfo);
+    auto content = std::make_shared<NotificationContent>(liveViewContent);
+    request->SetContent(content);
+
+    auto ret = NotificationAnalyticsUtil::BuildExtraInfoWithReq(message, request);
+
+    // The extraInfo branch is executed, so the check below is not vacuous.
+    ASSERT_TRUE(ret.find("et") != std::string::npos);
+    EXPECT_EQ(ret.find("lt"), std::string::npos);
+}
+
+/**
+ * @tc.name: BuildCloneReportData_001
+ * @tc.desc: Test BuildCloneReportData drops the subscription infos (Bluetooth addresses) and the
+ *           granted bundle list from the clone report, while the other clone fields are kept.
+ * @tc.type: FUNC
+ * @tc.require: issue
+ */
+HWTEST_F(NotificationAnalyticsUtilTest, BuildCloneReportData_001, Function | SmallTest | Level1)
+{
+    const std::string bluetoothAddress = "AA:BB:CC:DD:EE:FF";
+    const std::string grantedBundle = "com.test.granted";
+    NotificationCloneBundleInfo cloneBundleInfo;
+    cloneBundleInfo.SetBundleName("com.test.clone");
+    cloneBundleInfo.SetEnabledExtensionSubscription(NotificationConstant::SWITCH_STATE::USER_MODIFIED_ON);
+    sptr<NotificationExtensionSubscriptionInfo> subscriptionInfo =
+        new (std::nothrow) NotificationExtensionSubscriptionInfo(bluetoothAddress,
+            NotificationConstant::SubscribeType::BLUETOOTH);
+    ASSERT_NE(subscriptionInfo, nullptr);
+    cloneBundleInfo.SetExtensionSubscriptionInfos({ subscriptionInfo });
+    sptr<NotificationBundleOption> grantedBundleOption =
+        new (std::nothrow) NotificationBundleOption(grantedBundle, 100);
+    ASSERT_NE(grantedBundleOption, nullptr);
+    cloneBundleInfo.SetExtensionSubscriptionBundles({ grantedBundleOption });
+
+    auto data = NotificationAnalyticsUtil::BuildCloneReportData(cloneBundleInfo);
+    std::string report = data.dump();
+
+    // the subscription payload is neither present as a key nor as content
+    EXPECT_FALSE(data.contains("extensionSubscriptionInfo"));
+    EXPECT_FALSE(data.contains("extensionSubscriptionBundles"));
+    EXPECT_EQ(report.find(bluetoothAddress), std::string::npos);
+    EXPECT_EQ(report.find(grantedBundle), std::string::npos);
+    // the other clone fields are kept, including the extension subscription switch
+    ASSERT_TRUE(data.contains("name"));
+    EXPECT_EQ(data["name"].get<std::string>(), "com.test.clone");
+    ASSERT_TRUE(data.contains("enableExtensionSubscription"));
+    EXPECT_EQ(data["enableExtensionSubscription"].get<int32_t>(),
+        static_cast<int32_t>(NotificationConstant::SWITCH_STATE::USER_MODIFIED_ON));
+}
+
+/**
+ * @tc.name: BuildCloneReportData_002
+ * @tc.desc: Test BuildCloneReportData without subscription data: the two keys are absent and the
+ *           basic clone fields are still reported.
+ * @tc.type: FUNC
+ * @tc.require: issue
+ */
+HWTEST_F(NotificationAnalyticsUtilTest, BuildCloneReportData_002, Function | SmallTest | Level1)
+{
+    NotificationCloneBundleInfo cloneBundleInfo;
+    cloneBundleInfo.SetBundleName("com.test.clone");
+
+    auto data = NotificationAnalyticsUtil::BuildCloneReportData(cloneBundleInfo);
+
+    EXPECT_FALSE(data.contains("extensionSubscriptionInfo"));
+    EXPECT_FALSE(data.contains("extensionSubscriptionBundles"));
+    ASSERT_TRUE(data.contains("name"));
+    EXPECT_EQ(data["name"].get<std::string>(), "com.test.clone");
+}
+
+/**
+ * @tc.name: ReportTriggerLiveView_NotOverseaDevice_001
+ * @tc.desc: Test ReportTriggerLiveView still reports on a non-oversea device.
+ * @tc.type: FUNC
+ * @tc.require: issue
+ */
+HWTEST_F(NotificationAnalyticsUtilTest, ReportTriggerLiveView_NotOverseaDevice_001,
+    Function | SmallTest | Level1)
+{
+    ResetPublishCommonEventCount();
+
+    NotificationAnalyticsUtil::ReportTriggerLiveView({ "com.test.bundle" });
+
+    EXPECT_EQ(GetPublishCommonEventCount(), 1);
+}
+
+/**
+ * @tc.name: ReportVoiceBroadcastInfo_NotOverseaDevice_001
+ * @tc.desc: Test ReportVoiceBroadcastInfo still reports on a non-oversea device.
+ * @tc.type: FUNC
+ * @tc.require: issue
+ */
+HWTEST_F(NotificationAnalyticsUtilTest, ReportVoiceBroadcastInfo_NotOverseaDevice_001,
+    Function | SmallTest | Level1)
+{
+    ResetPublishCommonEventCount();
+
+    NotificationAnalyticsUtil::ReportVoiceBroadcastInfo(0, "hashCode", "externInfo");
+
+    EXPECT_EQ(GetPublishCommonEventCount(), 1);
+}
+
+/**
+ * @tc.name: ReportSkipFailedEvent_NotOverseaDevice_001
+ * @tc.desc: Test ReportSkipFailedEvent still caches the event on a non-oversea device, so that it is
+ *           published when the report cache is executed.
+ * @tc.type: FUNC
+ * @tc.require: issue
+ */
+HWTEST_F(NotificationAnalyticsUtilTest, ReportSkipFailedEvent_NotOverseaDevice_001,
+    Function | SmallTest | Level1)
+{
+    // Drain entries left by earlier cases: ExecuteCacheList publishes only the front entry per call.
+    constexpr int32_t MAX_DRAIN_TIMES = 64;
+    for (int32_t i = 0; i < MAX_DRAIN_TIMES; ++i) {
+        NotificationAnalyticsUtil::ExecuteCacheList();
+    }
+    ResetPublishCommonEventCount();
+    HaMetaMessage message;
+
+    NotificationAnalyticsUtil::ReportSkipFailedEvent(message);
+    NotificationAnalyticsUtil::ExecuteCacheList();
+
+    EXPECT_EQ(GetPublishCommonEventCount(), 1);
+}
+
+/**
+ * @tc.name: ReportSkipFailedEvent_Payload_001
+ * @tc.desc: Test ReportSkipFailedEvent publishes a modify event carrying the scene, the branch and
+ *           the detail of the message. The slot type is not part of this event's payload.
+ * @tc.type: FUNC
+ * @tc.require: issue
+ */
+HWTEST_F(NotificationAnalyticsUtilTest, ReportSkipFailedEvent_Payload_001, Function | SmallTest | Level1)
+{
+    DrainReportCache();
+    ResetPublishCommonEventCount();
+    HaMetaMessage message = HaMetaMessage(EventSceneId::SCENE_1, EventBranchId::BRANCH_5)
+        .Message("type unmatch, id:100");
+
+    NotificationAnalyticsUtil::ReportSkipFailedEvent(message);
+    NotificationAnalyticsUtil::ExecuteCacheList();
+
+    EXPECT_EQ(GetPublishCommonEventCount(), 1);
+    EXPECT_EQ(GetLastPublishedCode(), 6);
+    EventFwk::Want want = GetLastPublishedWant();
+    // ReportSkipFailedEvent does not carry slotType in the published want.
+    EXPECT_FALSE(want.HasParameter("slotType"));
+    std::string extraInfo = want.GetStringParam("extraInfo");
+    EXPECT_NE(extraInfo.find("\"scene\":1"), std::string::npos);
+    EXPECT_NE(extraInfo.find("\"branch\":5"), std::string::npos);
+    EXPECT_NE(extraInfo.find("type unmatch, id:100"), std::string::npos);
+}
+
+/**
+ * @tc.name: ReportTriggerLiveView_Payload_001
+ * @tc.desc: Test ReportTriggerLiveView publishes the bundle list with the live view trigger sub code.
+ * @tc.type: FUNC
+ * @tc.require: issue
+ */
+HWTEST_F(NotificationAnalyticsUtilTest, ReportTriggerLiveView_Payload_001, Function | SmallTest | Level1)
+{
+    ResetPublishCommonEventCount();
+
+    NotificationAnalyticsUtil::ReportTriggerLiveView({ "com.test.a", "com.test.b" });
+
+    EXPECT_EQ(GetPublishCommonEventCount(), 1);
+    nlohmann::json jsonData = nlohmann::json::parse(GetLastPublishedWant().GetStringParam("ansData"));
+    EXPECT_EQ(jsonData["subCode"].get<std::string>(), "103");
+    EXPECT_EQ(jsonData["data"], nlohmann::json::array({ "com.test.a", "com.test.b" }));
+}
+
+/**
+ * @tc.name: ReportVoiceBroadcastInfo_Payload_001
+ * @tc.desc: Test ReportVoiceBroadcastInfo publishes the voice broadcast fields with its sub code.
+ * @tc.type: FUNC
+ * @tc.require: issue
+ */
+HWTEST_F(NotificationAnalyticsUtilTest, ReportVoiceBroadcastInfo_Payload_001, Function | SmallTest | Level1)
+{
+    ResetPublishCommonEventCount();
+
+    NotificationAnalyticsUtil::ReportVoiceBroadcastInfo(3, "hash", "extern");
+
+    EXPECT_EQ(GetPublishCommonEventCount(), 1);
+    nlohmann::json jsonData = nlohmann::json::parse(GetLastPublishedWant().GetStringParam("ansData"));
+    EXPECT_EQ(jsonData["subCode"].get<std::string>(), "105");
+    EXPECT_EQ(jsonData["data"]["errorCode"].get<int32_t>(), 3);
+    EXPECT_EQ(jsonData["data"]["hashCode"].get<std::string>(), "hash");
+    EXPECT_EQ(jsonData["data"]["externInfo"].get<std::string>(), "extern");
+}
+
+/**
+ * @tc.name: ReportCloneInfo_NotTrustBundle_001
+ * @tc.desc: Test ReportCloneInfo publishes nothing for a bundle outside the report trust list.
+ * @tc.type: FUNC
+ * @tc.require: issue
+ */
+HWTEST_F(NotificationAnalyticsUtilTest, ReportCloneInfo_NotTrustBundle_001, Function | SmallTest | Level1)
+{
+    NotificationCloneBundleInfo cloneBundleInfo;
+    cloneBundleInfo.SetBundleName("com.test.clone");
+    ResetReportTrustBundles();
+    ResetPublishCommonEventCount();
+
+    NotificationAnalyticsUtil::ReportCloneInfo(cloneBundleInfo);
+
+    EXPECT_EQ(GetPublishCommonEventCount(), 0);
+}
+
+/**
+ * @tc.name: ReportCloneInfo_TrustBundle_001
+ * @tc.desc: Test ReportCloneInfo publishes subCode 104 for a trusted bundle, and the published ansData
+ *           carries neither the subscription infos nor the granted bundle list.
+ * @tc.type: FUNC
+ * @tc.require: issue
+ */
+HWTEST_F(NotificationAnalyticsUtilTest, ReportCloneInfo_TrustBundle_001, Function | SmallTest | Level1)
+{
+    const std::string bluetoothAddress = "AA:BB:CC:DD:EE:FF";
+    const std::string grantedBundle = "com.test.granted";
+    NotificationCloneBundleInfo cloneBundleInfo;
+    cloneBundleInfo.SetBundleName("com.test.clone");
+    cloneBundleInfo.SetEnabledExtensionSubscription(NotificationConstant::SWITCH_STATE::USER_MODIFIED_ON);
+    sptr<NotificationExtensionSubscriptionInfo> subscriptionInfo = new NotificationExtensionSubscriptionInfo(
+        bluetoothAddress, NotificationConstant::SubscribeType::BLUETOOTH);
+    ASSERT_NE(subscriptionInfo, nullptr);
+    cloneBundleInfo.SetExtensionSubscriptionInfos({ subscriptionInfo });
+    sptr<NotificationBundleOption> grantedBundleOption = new NotificationBundleOption(grantedBundle, 100);
+    ASSERT_NE(grantedBundleOption, nullptr);
+    cloneBundleInfo.SetExtensionSubscriptionBundles({ grantedBundleOption });
+    MockReportTrustBundles({ "com.test.clone" });
+    ResetPublishCommonEventCount();
+
+    NotificationAnalyticsUtil::ReportCloneInfo(cloneBundleInfo);
+
+    EXPECT_EQ(GetPublishCommonEventCount(), 1);
+    EXPECT_EQ(GetLastPublishedCode(), 7);
+    std::string ansData = GetLastPublishedWant().GetStringParam("ansData");
+    nlohmann::json jsonData = nlohmann::json::parse(ansData);
+    EXPECT_EQ(jsonData["subCode"].get<std::string>(), "104");
+    EXPECT_FALSE(jsonData["data"].contains("extensionSubscriptionInfo"));
+    EXPECT_FALSE(jsonData["data"].contains("extensionSubscriptionBundles"));
+    EXPECT_EQ(jsonData["data"]["enableExtensionSubscription"].get<int32_t>(),
+        static_cast<int32_t>(NotificationConstant::SWITCH_STATE::USER_MODIFIED_ON));
+    EXPECT_EQ(jsonData["data"]["name"].get<std::string>(), "com.test.clone");
+    EXPECT_EQ(ansData.find(bluetoothAddress), std::string::npos);
+    EXPECT_EQ(ansData.find(grantedBundle), std::string::npos);
+    ResetReportTrustBundles();
 }
 
 /**

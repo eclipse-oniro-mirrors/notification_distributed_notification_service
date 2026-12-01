@@ -1971,11 +1971,13 @@ ohos_unittest("notification_publish_test") {
     "mock/mock_accesstoken_kit.cpp",
     "mock/mock_badgequery_callback_stub.cpp",
     "mock/mock_bundle_mgr.cpp",
+    "mock/mock_common_event_manager.cpp",
     "mock/mock_datashare.cpp",
     "mock/mock_event_handler.cpp",
     "mock/mock_ipc.cpp",
     "mock/mock_push_callback_stub.cpp",
     "mock/mock_single_kv_store.cpp",
+    "mock/mock_time_service_client.cpp",
     "notification_dialog_test/mock_os_account_manager_annex.cpp",
   ]
 
@@ -4341,6 +4343,7 @@ ohos_unittest("common_utils_test") {
     "common_utils/aes_gcm_helper_test.cpp",
     "common_utils/notification_analytics_util_test.cpp",
     "mock/mock_common_event_manager.cpp",
+    "mock/mock_notification_config_parse_report.cpp",
     "mock/mock_time_service_client.cpp",
   ]
   use_exceptions = true

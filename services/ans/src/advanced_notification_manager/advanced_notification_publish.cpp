@@ -207,12 +207,17 @@ ErrCode AdvancedNotificationService::Publish(const std::string &label, const spt
     }
 
     SetControlFlagsByFlags(request);
-    SetIsFromSAToExtendInfo(request);
+    // The request is still client-controlled here and must be sanitized before anything reads it for
+    // analytics: CheckNotificationRequest rejects invalid input, drops the extendInfo supplied by a
+    // non-system caller and resets a forged owner/creator identity. SetIsFromSAToExtendInfo inspects
+    // extendInfo and may report a publish-failed event, so it has to run afterwards; otherwise a
+    // non-system app could push a forged bundle name into per-bundle statistics via isFromAccount.
     const auto checkResult = CheckNotificationRequest(request);
     if (checkResult != ERR_OK) {
         return checkResult;
     }
 
+    SetIsFromSAToExtendInfo(request);
     SetLiveViewShareSwitchToExtendInfo(request);
 
     SetChainIdToExtraInfo(request, traceId);
@@ -256,6 +261,7 @@ ErrCode AdvancedNotificationService::Publish(const std::string &label, const spt
         if (!ansStatus.Ok()) {
             NotificationAnalyticsUtil::ReportPublishFailedEvent(request, ansStatus.BuildMessage(true));
         }
+        ReportLiveViewSlotWithNonLiveViewContent(request, ansStatus.GetErrCode());
         return ansStatus.GetErrCode();
     }
     CheckRemovalWantAgent(request);
@@ -314,6 +320,7 @@ ErrCode AdvancedNotificationService::Publish(const std::string &label, const spt
 
     NotificationAnalyticsUtil::ReportAllBundlesSlotEnabled();
     SendPublishHiSysEvent(request, ansStatus.GetErrCode());
+    ReportLiveViewSlotWithNonLiveViewContent(request, ansStatus.GetErrCode());
     return ansStatus.GetErrCode();
 }
 
@@ -353,6 +360,8 @@ void AdvancedNotificationService::ResetIdentityInfoForNonSystemApp(
 
 void AdvancedNotificationService::SetIsFromSAToExtendInfo(const sptr<NotificationRequest> &request)
 {
+    // Precondition: the request has passed CheckNotificationRequest. isFromAccount comes from the
+    // client-controlled extendInfo, and the failure report below must only see a sanitized request.
     if (!request) {
         return;
     }
@@ -376,6 +385,37 @@ void AdvancedNotificationService::SetIsFromSAToExtendInfo(const sptr<Notificatio
         .Message("isFromAccount reset: caller is not systemApp or has no agent permission");
     NotificationAnalyticsUtil::ReportPublishFailedEvent(request, message);
     ANS_LOGI("Caller is not systemApp or has no agent permission, reset isFromAccount to false.");
+}
+
+bool AdvancedNotificationService::IsLiveViewSlotWithNonLiveViewContent(const sptr<NotificationRequest> &request)
+{
+    if (request == nullptr) {
+        return false;
+    }
+    auto contentType = request->GetNotificationType();
+    return request->GetSlotType() == NotificationConstant::SlotType::LIVE_VIEW &&
+        contentType != NotificationContent::Type::LIVE_VIEW &&
+        contentType != NotificationContent::Type::LOCAL_LIVE_VIEW;
+}
+
+void AdvancedNotificationService::ReportLiveViewSlotWithNonLiveViewContent(
+    const sptr<NotificationRequest> &request, ErrCode errCode)
+{
+    // Only a notification that was published successfully is reported: a mismatched request rejected
+    // by the publish flow is already covered by the publish-failed events.
+    if (errCode != ERR_OK || !IsLiveViewSlotWithNonLiveViewContent(request)) {
+        return;
+    }
+    HaMetaMessage message = HaMetaMessage(EventSceneId::SCENE_1, EventBranchId::BRANCH_5)
+        .SlotType(static_cast<int32_t>(request->GetSlotType()))
+        .Message("type unmatch, cuid:" + std::to_string(IPCSkeleton::GetCallingUid()) +
+            ", ct:" + std::to_string(static_cast<int32_t>(request->GetNotificationType())) +
+            ", id:" + std::to_string(request->GetNotificationId()) +
+            ", crUid:" + std::to_string(request->GetCreatorUid()) +
+            ", crBn:" + request->GetCreatorBundleName() +
+            ", owUid:" + std::to_string(request->GetOwnerUid()) +
+            ", owBn:" + request->GetOwnerBundleName());
+    NotificationAnalyticsUtil::ReportModifyEvent(message);
 }
 
 void AdvancedNotificationService::SetVersionCodeToExtendInfo(const sptr<NotificationRequest> &request)
