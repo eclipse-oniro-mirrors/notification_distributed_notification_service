@@ -56,6 +56,11 @@ public:
 
 private:
     /**
+     * @brief Append the base info of the reminder to the values bucket.
+     */
+    static void AppendBaseInfo(const sptr<ReminderRequest>& reminder, NativeRdb::ValuesBucket &values);
+
+    /**
      * @brief Recovery time related fields from the database(old version rdb).
      */
     static void RecoverTimeFromOldVersion(sptr<ReminderRequest>& reminder,
