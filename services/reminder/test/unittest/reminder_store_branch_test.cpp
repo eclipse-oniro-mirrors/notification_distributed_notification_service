@@ -708,7 +708,7 @@ HWTEST_F(ReminderStoreTest, UpdateOrInsert_00002_UpdateExisting, Function | Smal
 
 /**
  * @tc.name: EnsureOpenFail_00002_AllEntryPoints
- * @tc.desc: Test every remaining entry point handles EnsureOpen failure gracefully.
+ * @tc.desc: Test every remaining entry point handles the unavailable rdb store gracefully.
  * @tc.type: FUNC
  * @tc.require: issueI5VB6V
  */
@@ -724,14 +724,64 @@ HWTEST_F(ReminderStoreTest, EnsureOpenFail_00002_AllEntryPoints, Function | Smal
     ReminderStore reminderStore;
     ReminderState state;
     state.reminderId_ = 1;
+    sptr<ReminderRequest> reminder = new ReminderRequestTimer();
+    reminder->SetReminderId(1);
 
     EXPECT_EQ(reminderStore.Delete("com.example.test", 100, -1), ReminderStore::STATE_FAIL);
     EXPECT_EQ(reminderStore.DeleteUser(100), ReminderStore::STATE_FAIL);
     EXPECT_FALSE(reminderStore.IsReminderExist(1, 1));
+    EXPECT_FALSE(reminderStore.IsReminderExist(reminder));
     EXPECT_EQ(reminderStore.QueryActiveReminderCount(), 0);
     EXPECT_EQ(reminderStore.GetHalfHourReminders().size(), 0);
     EXPECT_EQ(reminderStore.QueryState(1).size(), 0);
     EXPECT_EQ(reminderStore.DeleteState(1), ReminderStore::STATE_FAIL);
+}
+
+/**
+ * @tc.name: IsReminderExist_00003_RdbStoreNull
+ * @tc.desc: Test the sptr overload of IsReminderExist returns false without crash when rdbStore_ is null.
+ * @tc.type: FUNC
+ * @tc.require: issueI5VB6V
+ */
+HWTEST_F(ReminderStoreTest, IsReminderExist_00003_RdbStoreNull, Function | SmallTest | Level1)
+{
+    // rdbStore_ is nullptr by default, e.g. the store was closed by the idle close task.
+    ReminderStore reminderStore;
+    sptr<ReminderRequest> reminder = new ReminderRequestTimer();
+    reminder->SetReminderId(789);
+
+    // The entry guard must return false instead of dereferencing the closed rdb store.
+    EXPECT_FALSE(reminderStore.IsReminderExist(reminder));
+}
+
+/**
+ * @tc.name: IsReminderExist_00004_QueryFail
+ * @tc.desc: Test both IsReminderExist overloads return false when the query fails.
+ * @tc.type: FUNC
+ * @tc.require: issueI5VB6V
+ */
+HWTEST_F(ReminderStoreTest, IsReminderExist_00004_QueryFail, Function | SmallTest | Level1)
+{
+    ReminderStore store;
+    InitStore(store);
+    ASSERT_NE(store.rdbStore_, nullptr);
+
+    // Seed a row first so a successful query would return true; only a failed query can return false.
+    constexpr int32_t uid = 1000;
+    sptr<ReminderRequest> reminder = new ReminderRequestTimer();
+    reminder->SetReminderId(789);
+    reminder->InitCreatorUid(uid);
+    store.Insert(reminder);
+    ASSERT_TRUE(store.IsReminderExist(reminder));
+    ASSERT_TRUE(store.IsReminderExist(789, uid));
+
+    // DeleteRdbStore closes the shared rdb connections behind the still non-null
+    // rdbStore_: the queries now fail and return null result sets, so both
+    // overloads must report the reminder as absent instead of crashing.
+    NativeRdb::RdbHelper::DeleteRdbStore(ReminderStore::REMINDER_DB_DIR + "notification_test.db");
+    EXPECT_FALSE(store.IsReminderExist(reminder));
+    EXPECT_FALSE(store.IsReminderExist(789, uid));
+    ClearStore();
 }
 
 /**
