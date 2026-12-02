@@ -268,6 +268,32 @@ int32_t DistributedOperationService::TriggerReplyApplication(const std::string& 
     return ERR_OK;
 }
 
+#ifdef SCREENLOCK_MGR_ENABLE
+static void TriggerJumpWhenScreenLocked(const std::shared_ptr<AAFwk::Want> &wantPtr, const int32_t deviceType)
+{
+    OperationInfo info;
+    info.deviceTypeId = deviceType;
+    info.type = OperationType::DISTRIBUTE_OPERATION_JUMP;
+    info.eventId = std::to_string(GetCurrentTime());
+    info.want = *wantPtr;
+    sptr<UnlockScreenCallback> listener(new (std::nothrow) UnlockScreenCallback(info.eventId));
+    if (listener == nullptr) {
+        ANS_LOGE("Create unlock screen callback failed.");
+        return;
+    }
+    // Register before requesting unlock, so the callback can always find the operation.
+    OperationService::GetInstance().AddOperation(info);
+    int32_t unlockResult =
+        ScreenLock::ScreenLockManager::GetInstance()->Unlock(ScreenLock::Action::UNLOCKSCREEN, listener);
+    ANS_LOGI("unlock result:%{public}d", unlockResult);
+    if (unlockResult != ScreenLock::E_SCREENLOCK_OK) {
+        AnalyticsUtil::GetInstance().AbnormalReporting(MODIFY_ERROR_EVENT_CODE, unlockResult,
+            BRANCH6_ID, "unlock failed");
+        OperationService::GetInstance().RemoveOperation(info.eventId);
+    }
+}
+#endif
+
 void DistributedOperationService::TriggerJumpApplication(const std::string& hashCode, const int32_t deviceType)
 {
     auto wantPtr = GetNotificationWantPtr(hashCode);
@@ -294,20 +320,7 @@ void DistributedOperationService::TriggerJumpApplication(const std::string& hash
 
 #ifdef SCREENLOCK_MGR_ENABLE
     if (ScreenLock::ScreenLockManager::GetInstance()->IsScreenLocked()) {
-        OperationInfo info;
-        info.deviceTypeId = deviceType;
-        info.type = OperationType::DISTRIBUTE_OPERATION_JUMP;
-        info.eventId = std::to_string(GetCurrentTime());
-        sptr<UnlockScreenCallback> listener = new (std::nothrow) UnlockScreenCallback(info.eventId);
-        int32_t unlockResult =
-            ScreenLock::ScreenLockManager::GetInstance()->Unlock(ScreenLock::Action::UNLOCKSCREEN, listener);
-        ANS_LOGI("unlock result:%{public}d", unlockResult);
-        if (unlockResult != ERR_OK) {
-            AnalyticsUtil::GetInstance().AbnormalReporting(MODIFY_ERROR_EVENT_CODE, unlockResult,
-                BRANCH6_ID, "unlock failed");
-        }
-        info.want = *wantPtr;
-        OperationService::GetInstance().AddOperation(info);
+        TriggerJumpWhenScreenLocked(wantPtr, deviceType);
         return;
     }
 #endif
