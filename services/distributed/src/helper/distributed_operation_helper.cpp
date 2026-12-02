@@ -16,6 +16,7 @@
 #include "distributed_operation_helper.h"
 
 #ifdef SCREENLOCK_MGR_ENABLE
+#include "ipc_skeleton.h"
 #include "screenlock_common.h"
 #endif
 #include "in_process_call_wrapper.h"
@@ -26,9 +27,41 @@ namespace OHOS {
 namespace Notification {
 
 #ifdef SCREENLOCK_MGR_ENABLE
+namespace {
+constexpr uid_t FOUNDATION_UID = 5523;
+}
+
 UnlockScreenCallback::UnlockScreenCallback(const std::string& eventId) : eventId_(eventId) {}
 
 UnlockScreenCallback::~UnlockScreenCallback() {}
+
+int32_t UnlockScreenCallback::OnRemoteRequest(uint32_t code, MessageParcel &data, MessageParcel &reply,
+    MessageOption &option)
+{
+    auto descriptorToken = data.ReadInterfaceToken();
+    if (descriptorToken != GetDescriptor()) {
+        ANS_LOGE("Remote descriptor not the same as local descriptor.");
+        return ScreenLock::E_SCREENLOCK_TRANSACT_ERROR;
+    }
+    if (IPCSkeleton::GetCallingUid() != FOUNDATION_UID) {
+        ANS_LOGE("Callback caller is not the screenlock service.");
+        return ScreenLock::E_SCREENLOCK_TRANSACT_ERROR;
+    }
+    switch (code) {
+        case ScreenLock::ScreenLockCallbackInterface::ON_CALLBACK: {
+            int32_t screenLockResult = 0;
+            if (!data.ReadInt32(screenLockResult)) {
+                ANS_LOGE("Read screen lock result failed.");
+                return ScreenLock::E_SCREENLOCK_READ_PARCEL_ERROR;
+            }
+            OnCallBack(screenLockResult);
+            break;
+        }
+        default:
+            return OHOS::UNKNOWN_TRANSACTION;
+    }
+    return OHOS::NO_ERROR;
+}
 
 void UnlockScreenCallback::OnCallBack(int32_t screenLockResult)
 {
@@ -39,6 +72,7 @@ void UnlockScreenCallback::OnCallBack(int32_t screenLockResult)
         AnalyticsUtil::GetInstance().SendEventReport(0, -1, "unlock screen failed");
         AnalyticsUtil::GetInstance().SendHaReport(MODIFY_ERROR_EVENT_CODE, -1, BRANCH7_ID,
             "unlock screen failed");
+        OperationService::GetInstance().RemoveOperation(eventId_);
     }
 }
 #endif
@@ -98,7 +132,7 @@ void OperationService::TriggerOperation(std::string eventId)
     }
 }
 
-void OperationService::TimeOutOperation(std::string eventId)
+void OperationService::RemoveOperation(std::string eventId)
 {
     std::lock_guard<ffrt::mutex> lock(operationMutex_);
     auto iter = operationInfoMaps_.find(eventId);
