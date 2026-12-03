@@ -55,6 +55,9 @@ namespace Notification {
         service->RemoveDistributedNotifications(hashcodes2, fuzzData->ConsumeIntegral<int32_t>(),
             fuzzData->ConsumeIntegral<int32_t>(), fuzzData->ConsumeIntegral<int32_t>());
         sptr<NotificationBundleOption> bundleOption2 = ObjectBuilder<NotificationBundleOption>::Build(fuzzData);
+        if (bundleOption2 == nullptr) {
+            return;
+        }
         std::map<sptr<NotificationBundleOption>, bool> badgeEnableMap;
         badgeEnableMap.emplace(bundleOption, fuzzData->ConsumeBool());
         badgeEnableMap.emplace(bundleOption2, fuzzData->ConsumeBool());
@@ -69,6 +72,9 @@ namespace Notification {
     bool DoSomethingInterestingWithMyAPI(FuzzedDataProvider *fuzzData)
     {
         auto service = AdvancedNotificationService::GetInstance();
+        if (service == nullptr) {
+            return false;
+        }
         sptr<NotificationBundleOption> bundleOption = ObjectBuilder<NotificationBundleOption>::Build(fuzzData);
         if (bundleOption == nullptr) {
             return false;

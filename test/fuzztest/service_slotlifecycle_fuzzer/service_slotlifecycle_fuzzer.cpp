@@ -38,6 +38,9 @@ namespace Notification {
     bool DoSomethingInterestingWithMyAPI(FuzzedDataProvider *fuzzData)
     {
         auto service = AdvancedNotificationService::GetInstance();
+        if (service == nullptr) {
+            return false;
+        }
 
         // AddSlotByType: create a slot using a fuzzed slot type integer
         // Valid slot types: 0=SOCIAL_COMMUNICATION, 1=SERVICE_REMINDER, 2=CONTENT_INFORMATION,

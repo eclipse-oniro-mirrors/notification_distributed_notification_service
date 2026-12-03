@@ -26,6 +26,7 @@ namespace {
     constexpr int32_t LOOP_INDEX_START = 0;
     constexpr int32_t MAX_EXTRA_INFO_KEYS_PRIMARY = 5;
     constexpr int32_t MAX_EXTRA_INFO_KEYS_SECONDARY = 3;
+    constexpr int32_t FUZZER_RETURN_SUCCESS = 0;
 }
 
 namespace OHOS {
@@ -33,6 +34,9 @@ namespace Notification {
     bool DoSomethingInterestingWithMyAPI(FuzzedDataProvider *fuzzData)
     {
         auto service = AdvancedNotificationService::GetInstance();
+        if (service == nullptr) {
+            return false;
+        }
 
         sptr<NotificationBundleOption> bundleOption = ObjectBuilder<NotificationBundleOption>::Build(fuzzData);
         if (bundleOption == nullptr) {
@@ -132,5 +136,5 @@ extern "C" int LLVMFuzzerTestOneInput(const uint8_t* data, size_t size)
     MockRandomToken(&fdp, requestPermission);
     OHOS::Notification::DoSomethingInterestingWithMyAPI(&fdp);
     // No fixed sleep: maximize fuzzer throughput
-    return 0;
+    return FUZZER_RETURN_SUCCESS;
 }
