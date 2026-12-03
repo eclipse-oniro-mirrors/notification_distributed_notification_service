@@ -197,7 +197,6 @@ ohos_unittest("reminder_agent_idl_test") {
     "relational_store:native_rdb",
     "image_framework:image_native"
   ]
-
   cflags = [
     "-Dprivate=public",
     "-Dprotected=public",
@@ -205,62 +204,6 @@ ohos_unittest("reminder_agent_idl_test") {
 
   subsystem_name = "${subsystem_name}"
   part_name = "${component_name}"
-}
-
-ohos_unittest("reminder_request_client_test") {
-  module_out_path = module_output_path
-
-  include_dirs = [
-    ".",
-    "include",
-    "mock",
-    "${services_path}/reminder/test/unittest/mock/include",
-  ]
-
-  sources = [
-    "${frameworks_module_reminder_path}/test/unittest/reminder_request_client_test.cpp",
-    "${services_path}/reminder/test/unittest/mock/mock_service_registry.cpp",
-  ]
-
-  deps = [
-    "${frameworks_module_ans_path}:ans_innerkits",
-    "${frameworks_module_reminder_path}:reminder_innerkits",
-  ]
-
-  external_deps = [
-    "ability_base:configuration",
-    "ability_base:want",
-    "ability_base:zuri",
-    "ability_runtime:wantagent_innerkits",
-    "bundle_framework:appexecfwk_base",
-    "c_utils:utils",
-    "ffrt:libffrt",
-    "googletest:gmock_main",
-    "hilog:libhilog",
-    "ipc:ipc_core",
-    "relational_store:native_rdb",
-    "image_framework:image_native",
-    "samgr:samgr_proxy",
-  ]
-
-  cflags = [
-    "-Dprivate=public",
-    "-Dprotected=public",
-  ]
-
-  subsystem_name = "${subsystem_name}"
-  part_name = "${component_name}"
-}
-
-group("unittest") {
-  testonly = true
-  deps = [
-    ":reminder_agent_idl_test",
-    ":reminder_request_branch_test",
-    ":reminder_request_client_test",
-    ":reminder_request_test",
-    ":reminder_test",
-  ]
 }
 
 group("unittest") {

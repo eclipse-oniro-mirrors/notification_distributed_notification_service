@@ -22,16 +22,12 @@
 #include "reminder_state_callback_stub.h"
 
 #include "ffrt.h"
-#include "iremote_object.h"
 #include "notification_slot.h"
 #include "notification_constant.h"
 
 namespace OHOS::Notification {
 class ReminderRequestClient {
 public:
-    ReminderRequestClient();
-    ~ReminderRequestClient();
-
     /**
      * @brief Publishes a scheduled reminder.
      *
@@ -162,10 +158,6 @@ private:
 
     bool LoadReminderService();
 
-    void OnRemoteDied(const wptr<IRemoteObject> &object);
-
-    void Disconnect();
-
 private:
 class ReminderStateListener : public ReminderStateCallbackStub {
 public:
@@ -185,23 +177,9 @@ private:
 };
 
 private:
-    class DeathRecipient final : public IRemoteObject::DeathRecipient {
-    public:
-        explicit DeathRecipient(ReminderRequestClient &client);
-
-        ~DeathRecipient();
-
-        void OnRemoteDied(const wptr<IRemoteObject> &object) override;
-
-    private:
-        ReminderRequestClient &client_;
-    };
-
-private:
     ffrt::mutex serviceLock_;
     ffrt::condition_variable proxyConVar_;
     sptr<IReminderAgentService> proxy_;
-    sptr<DeathRecipient> deathRecipient_ {nullptr};
     std::mutex listenMutex_;  // for reminderStateListener_
     sptr<ReminderStateListener> reminderStateListener_;
     bool listenerRegistered_ {false};

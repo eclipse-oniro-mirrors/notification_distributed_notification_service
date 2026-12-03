@@ -27,47 +27,6 @@
 namespace OHOS::Notification {
 static constexpr int32_t REMINDER_AGENT_SERVICE_ID = 3204;
 
-ReminderRequestClient::ReminderRequestClient()
-{
-    deathRecipient_ = new (std::nothrow) DeathRecipient(*this);
-}
-
-ReminderRequestClient::~ReminderRequestClient()
-{
-    std::lock_guard<ffrt::mutex> lock(serviceLock_);
-    Disconnect();
-}
-
-void ReminderRequestClient::OnRemoteDied(const wptr<IRemoteObject>& object)
-{
-    ANSR_LOGE("Reminder agent service died.");
-    {
-        std::lock_guard<ffrt::mutex> lock(serviceLock_);
-        Disconnect();
-    }
-    {
-        std::lock_guard<std::mutex> locker(listenMutex_);
-        listenerRegistered_ = false;
-    }
-}
-
-void ReminderRequestClient::Disconnect()
-{
-    if (proxy_ != nullptr) {
-        proxy_->AsObject()->RemoveDeathRecipient(deathRecipient_);
-        proxy_ = nullptr;
-    }
-}
-
-ReminderRequestClient::DeathRecipient::DeathRecipient(ReminderRequestClient& client) : client_(client) {}
-
-ReminderRequestClient::DeathRecipient::~DeathRecipient() {}
-
-void ReminderRequestClient::DeathRecipient::OnRemoteDied(const wptr<IRemoteObject>& object)
-{
-    client_.OnRemoteDied(object);
-}
-
 ErrCode ReminderRequestClient::AddSlotByType(const NotificationConstant::SlotType& slotType)
 {
     return NotificationHelper::AddSlotByType(slotType);
@@ -241,9 +200,6 @@ sptr<IReminderAgentService> ReminderRequestClient::GetReminderServiceProxy()
         if (object != nullptr) {
             ANSR_LOGD("Get service succeeded.");
             proxy_ = iface_cast<IReminderAgentService>(object);
-            if (proxy_ != nullptr) {
-                proxy_->AsObject()->AddDeathRecipient(deathRecipient_);
-            }
             return proxy_;
         }
     }
@@ -273,9 +229,6 @@ bool ReminderRequestClient::LoadReminderService()
         return false;
     }
     proxy_ = iface_cast<IReminderAgentService>(remoteObject);
-    if (proxy_ != nullptr) {
-        proxy_->AsObject()->AddDeathRecipient(deathRecipient_);
-    }
     return true;
 }
 
