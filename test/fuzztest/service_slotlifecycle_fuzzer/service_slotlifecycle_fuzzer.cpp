@@ -125,7 +125,7 @@ extern "C" int LLVMFuzzerTestOneInput(const uint8_t* data, size_t size)
 {
     /* Run your code on data */
     FuzzedDataProvider fdp(data, size);
-    std::vector<std::string> requestPermission = {
+    static const std::vector<std::string> requestPermission = {
         OHOS::Notification::OHOS_PERMISSION_NOTIFICATION_CONTROLLER,
         OHOS::Notification::OHOS_PERMISSION_NOTIFICATION_AGENT_CONTROLLER,
         OHOS::Notification::OHOS_PERMISSION_SET_UNREMOVABLE_NOTIFICATION
