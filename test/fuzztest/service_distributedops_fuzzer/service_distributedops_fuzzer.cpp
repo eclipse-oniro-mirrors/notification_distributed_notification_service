@@ -14,14 +14,14 @@
  */
 #include "service_distributedops_fuzzer.h"
 
+#include <map>
+#include <string>
+#include <vector>
+
 #include <fuzzer/FuzzedDataProvider.h>
 #include "advanced_notification_service.h"
 #include "ans_permission_def.h"
 #include "mock_notification_request.h"
-
-#include <map>
-#include <vector>
-#include <string>
 
 namespace {
     constexpr int32_t LOOP_INDEX_START = 0;
@@ -52,8 +52,10 @@ namespace Notification {
         for (int32_t i = LOOP_INDEX_START; i < hashCount2; ++i) {
             hashcodes2.emplace_back(fuzzData->ConsumeRandomLengthString());
         }
-        service->RemoveDistributedNotifications(hashcodes2, fuzzData->ConsumeIntegral<int32_t>(),
-            fuzzData->ConsumeIntegral<int32_t>(), fuzzData->ConsumeIntegral<int32_t>());
+        int32_t slotType2 = fuzzData->ConsumeIntegral<int32_t>();
+        int32_t deleteType2 = fuzzData->ConsumeIntegral<int32_t>();
+        int32_t removeReason2 = fuzzData->ConsumeIntegral<int32_t>();
+        service->RemoveDistributedNotifications(hashcodes2, slotType2, deleteType2, removeReason2);
         sptr<NotificationBundleOption> bundleOption2 = ObjectBuilder<NotificationBundleOption>::Build(fuzzData);
         if (bundleOption2 == nullptr) {
             return;

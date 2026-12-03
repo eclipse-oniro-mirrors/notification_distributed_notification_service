@@ -14,13 +14,13 @@
  */
 #include "service_slotlifecycle_fuzzer.h"
 
+#include <string>
+#include <vector>
+
 #include <fuzzer/FuzzedDataProvider.h>
 #include "advanced_notification_service.h"
 #include "ans_permission_def.h"
 #include "mock_notification_request.h"
-
-#include <vector>
-#include <string>
 
 namespace {
     constexpr int32_t LOOP_INDEX_START = 0;

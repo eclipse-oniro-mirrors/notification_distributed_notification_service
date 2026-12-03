@@ -14,13 +14,13 @@
  */
 #include "service_notificationquery_fuzzer.h"
 
+#include <string>
+#include <vector>
+
 #include <fuzzer/FuzzedDataProvider.h>
 #include "advanced_notification_service.h"
 #include "ans_permission_def.h"
 #include "mock_notification_request.h"
-
-#include <vector>
-#include <string>
 
 namespace {
     constexpr int32_t LOOP_INDEX_START = 0;
@@ -43,13 +43,13 @@ namespace Notification {
             return false;
         }
         int32_t notificationId = fuzzData->ConsumeIntegral<int32_t>();
-        std::string label = fuzzData->ConsumeRandomLengthString();
         int32_t userId = fuzzData->ConsumeIntegral<int32_t>();
 
         // GetActiveNotificationByFilter: query active notifications with rich multi-field filter
         // Covers: bundle option, notification id, label, userId, and arbitrary extra info keys
         std::vector<std::string> extraInfoKeys;
         int32_t keyCount = fuzzData->ConsumeIntegralInRange<int32_t>(LOOP_INDEX_START, MAX_EXTRA_INFO_KEYS_PRIMARY);
+        std::string label = fuzzData->ConsumeRandomLengthString();
         for (int32_t i = LOOP_INDEX_START; i < keyCount; ++i) {
             extraInfoKeys.emplace_back(fuzzData->ConsumeRandomLengthString());
         }
@@ -100,11 +100,11 @@ namespace Notification {
             return false;
         }
         int32_t notificationId2 = fuzzData->ConsumeIntegral<int32_t>();
-        std::string label2 = fuzzData->ConsumeRandomLengthString();
         int32_t userId2 = fuzzData->ConsumeIntegral<int32_t>();
 
         std::vector<std::string> extraInfoKeys2;
         int32_t keyCount2 = fuzzData->ConsumeIntegralInRange<int32_t>(LOOP_INDEX_START, MAX_EXTRA_INFO_KEYS_SECONDARY);
+        std::string label2 = fuzzData->ConsumeRandomLengthString();
         for (int32_t i = LOOP_INDEX_START; i < keyCount2; ++i) {
             extraInfoKeys2.emplace_back(fuzzData->ConsumeRandomLengthString());
         }
