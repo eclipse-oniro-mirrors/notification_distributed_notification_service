@@ -15,6 +15,8 @@
 
 #include "reminder_data_manager.h"
 
+#include <ctime>
+
 #include "ans_log_wrapper.h"
 #include "ans_convert_enum.h"
 #include "ans_trace_wrapper.h"
@@ -57,6 +59,13 @@ constexpr int32_t FIRST_QUERY_DELAY = 5 * 1000 * 1000;  // 5s, ut: microsecond
 constexpr int32_t MAX_ONCE_TASK_SHOW_COUNT = 100;
 constexpr int64_t ONE_DAY_TIME = 24 * 60 * 60 * 1000;
 constexpr uint64_t NEXT_LOAD_TIME = 8 * 60 * 60 * 1000;  // 8h, ut: millisecond
+// Night skip window of the periodic 8h load check: [00:00, 06:00) local time.
+// When the check falls in the window, only the calendar data extension is
+// skipped, as it starts the calendar extension ability; the implicit share
+// query (no calendar process pull-up) and the local recovery still run. The
+// extension naturally lands in [08:00, 14:00).
+constexpr int32_t NIGHT_SKIP_START_HOUR = 0;
+constexpr int32_t NIGHT_SKIP_END_HOUR = 6;
 static constexpr uint64_t REMINDER_FDSAN_TAG = 0xC84;
 
 inline int64_t TimeDistance(int64_t first, int64_t last)
@@ -1457,6 +1466,17 @@ void ReminderDataManager::OnLoadReminderEvent()
     queue_->submit(callback);
 }
 
+bool ReminderDataManager::IsInNightSkipPeriod() const
+{
+    time_t now = static_cast<time_t>(GetCurrentTime() / 1000);  // ut: second
+    struct tm nowTime = {};
+    if (localtime_r(&now, &nowTime) == nullptr) {
+        ANSR_LOGE("Failed to get local time, night skip will not take effect.");
+        return false;
+    }
+    return nowTime.tm_hour >= NIGHT_SKIP_START_HOUR && nowTime.tm_hour < NIGHT_SKIP_END_HOUR;
+}
+
 void ReminderDataManager::OnLoadReminderInFfrt()
 {
     if (activeReminderId_ != -1) {
@@ -1469,7 +1489,13 @@ void ReminderDataManager::OnLoadReminderInFfrt()
     LoadReminderFromDb();
     LoadShareReminders();
     int64_t now = GetCurrentTime();
-    if (TimeDistance(now, lastStartTime_) > ONE_DAY_TIME) {
+    // At night [00:00, 06:00), skip only the calendar data extension, which
+    // starts the calendar extension ability and is heavy work at night. The
+    // share query is implicit (proxy access, no calendar process pull-up) and
+    // the local recovery still run. The extension naturally lands in
+    // [08:00, 14:00) by the 8h rhythm.
+    bool isNight = IsInNightSkipPeriod();
+    if (!isNight && TimeDistance(now, lastStartTime_) > ONE_DAY_TIME) {
         lastStartTime_ = now;
         ReminderDataShareHelper::GetInstance().StartDataExtension(ReminderCalendarShareTable::START_BY_NORMAL);
         ReportUserDataSizeEvent();

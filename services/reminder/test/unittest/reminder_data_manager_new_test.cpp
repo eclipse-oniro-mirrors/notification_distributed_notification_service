@@ -15,8 +15,12 @@
 
 #include <gtest/gtest.h>
 
-#include "reminder_data_manager.h"
+#include <ctime>
 
+#include "reminder_data_manager.h"
+#include "reminder_utils.h"
+
+#include "mock_localtime.h"
 #include "mock_reminder_datashare_helper.h"
 
 using namespace testing::ext;
@@ -41,6 +45,13 @@ public:
 };
 
 std::shared_ptr<ReminderDataManager> ReminderDataManagerTest::manager = nullptr;
+
+namespace {
+constexpr int64_t ONE_DAY_TIME_MS = 24 * 60 * 60 * 1000;
+constexpr int64_t TWO_DAYS_TIME_MS = 2 * ONE_DAY_TIME_MS;
+constexpr int32_t NIGHT_SKIP_START_HOUR = 0;
+constexpr int32_t NIGHT_SKIP_END_HOUR = 6;
+}
 
 /**
  * @tc.name: IsInDoNotDisturbMode_001
@@ -405,5 +416,102 @@ HWTEST_F(ReminderDataManagerTest, ParseWhiteListAndMatch_015, Level1)
     ])";
     bool result = manager->ParseWhiteListAndMatch(jsonArray, 1001, "com.test.app");
     EXPECT_TRUE(result);
+}
+
+/**
+ * @tc.name: IsInNightSkipPeriod_001
+ * @tc.desc: Test IsInNightSkipPeriod is consistent with the current local hour
+ * @tc.type: FUNC
+ * @tc.require: issue#I9IIDE
+ */
+HWTEST_F(ReminderDataManagerTest, IsInNightSkipPeriod_001, Level1)
+{
+    time_t now = static_cast<time_t>(GetCurrentTime() / 1000);
+    struct tm nowTime = {};
+    (void)localtime_r(&now, &nowTime);
+    EXPECT_EQ(manager->IsInNightSkipPeriod(),
+        nowTime.tm_hour >= NIGHT_SKIP_START_HOUR && nowTime.tm_hour < NIGHT_SKIP_END_HOUR);
+}
+
+/**
+ * @tc.name: OnLoadReminderInFfrt_001
+ * @tc.desc: Test OnLoadReminderInFfrt in both night skip and normal path
+ * @tc.type: FUNC
+ * @tc.require: issue#I9IIDE
+ */
+HWTEST_F(ReminderDataManagerTest, OnLoadReminderInFfrt_001, Level1)
+{
+    // Preset datashare mock for the normal check path (LoadShareReminders).
+    MockReminderDatashareHelper::Reset();
+    std::map<std::string, sptr<ReminderRequest>> reminders;
+    MockReminderDatashareHelper::MockQuery({true}, {""}, {reminders});
+    if (manager->IsInNightSkipPeriod()) {
+        // Night skip path: only the calendar data extension is skipped, so the
+        // last extension start time is kept, while the implicit share query
+        // (no calendar process pull-up) still runs.
+        int64_t lastStartTimeBefore = manager->lastStartTime_.load();
+        int32_t activeReminderIdBefore = manager->activeReminderId_.load();
+        manager->OnLoadReminderInFfrt();
+        EXPECT_EQ(manager->lastStartTime_.load(), lastStartTimeBefore);
+        EXPECT_EQ(manager->activeReminderId_.load(), activeReminderIdBefore);
+        EXPECT_EQ(MockReminderDatashareHelper::callQueryCount_, 1);
+    } else {
+        // Normal path: force the 24h guard to elapse, the check runs the calendar
+        // share sync and refreshes the last extension start time.
+        int64_t lastStartTimeBefore = GetCurrentTime() - TWO_DAYS_TIME_MS;
+        manager->lastStartTime_ = lastStartTimeBefore;
+        manager->OnLoadReminderInFfrt();
+        EXPECT_GT(manager->lastStartTime_.load(), lastStartTimeBefore + ONE_DAY_TIME_MS);
+        EXPECT_EQ(MockReminderDatashareHelper::callQueryCount_, 1);
+    }
+}
+
+/**
+ * @tc.name: IsInNightSkipPeriod_002
+ * @tc.desc: Test IsInNightSkipPeriod returns false when localtime_r fails
+ * @tc.type: FUNC
+ * @tc.require: issue#I9IIDE
+ */
+HWTEST_F(ReminderDataManagerTest, IsInNightSkipPeriod_002, Level1)
+{
+    // Inject localtime_r failure to cover the defensive branch: the night skip
+    // is disabled so the periodic check keeps working (fail-safe).
+    MockLocaltime::SetFail(true);
+    EXPECT_FALSE(manager->IsInNightSkipPeriod());
+    MockLocaltime::SetFail(false);
+}
+
+/**
+ * @tc.name: OnLoadReminderInFfrt_002
+ * @tc.desc: Test OnLoadReminderInFfrt skips the calendar data extension at night
+ * @tc.type: FUNC
+ * @tc.require: issue#I9IIDE
+ */
+HWTEST_F(ReminderDataManagerTest, OnLoadReminderInFfrt_002, Level1)
+{
+    // Preset datashare mock in case the injection does not take effect and
+    // the normal check path runs.
+    MockReminderDatashareHelper::Reset();
+    std::map<std::string, sptr<ReminderRequest>> reminders;
+    MockReminderDatashareHelper::MockQuery({true}, {""}, {reminders});
+    // Inject a night hour so the extension skip runs deterministically.
+    MockLocaltime::SetHour(2);
+    EXPECT_TRUE(manager->IsInNightSkipPeriod());
+    // Make the 24h extension guard overdue to prove it is still gated at night.
+    int64_t lastStartTimeBefore = GetCurrentTime() - TWO_DAYS_TIME_MS;
+    manager->lastStartTime_ = lastStartTimeBefore;
+    int32_t activeReminderIdBefore = manager->activeReminderId_.load();
+    // Night skip path: the implicit share query still runs, but the calendar
+    // data extension (which starts the calendar extension ability) is skipped.
+    manager->OnLoadReminderInFfrt();
+    MockLocaltime::SetHour(-1);
+    EXPECT_EQ(MockReminderDatashareHelper::callQueryCount_, 1);
+    EXPECT_EQ(manager->lastStartTime_.load(), lastStartTimeBefore);
+    EXPECT_EQ(manager->activeReminderId_.load(), activeReminderIdBefore);
+    EXPECT_EQ(manager->reminderVector_.size(), 0);
+    // A daytime hour keeps the calendar data extension on.
+    MockLocaltime::SetHour(6);
+    EXPECT_FALSE(manager->IsInNightSkipPeriod());
+    MockLocaltime::SetHour(-1);
 }
 }  // namespace OHOS::Notification
