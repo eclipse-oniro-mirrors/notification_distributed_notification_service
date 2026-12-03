@@ -29,8 +29,8 @@ namespace {
     constexpr int32_t MIN_SLOTS_COUNT = 1;
     constexpr int32_t MAX_SLOTS_TO_ADD = 3;
     constexpr int32_t MAX_SLOTS_TO_UPDATE = 2;
-    constexpr int FUZZER_SLEEP_MS = 1000;
-    constexpr int FUZZER_RETURN_SUCCESS = 0;
+    constexpr int32_t FUZZER_SLEEP_MS = 10;
+    constexpr int32_t FUZZER_RETURN_SUCCESS = 0;
     constexpr uint64_t INIT_COUNT_VALUE = 0;
 }
 
@@ -68,6 +68,9 @@ namespace Notification {
 
         // Build bundle option for bundle-scoped slot operations
         sptr<NotificationBundleOption> bundleOption = ObjectBuilder<NotificationBundleOption>::Build(fuzzData);
+        if (bundleOption == nullptr) {
+            return false;
+        }
 
         // GetSlotsByBundle: retrieve all slots for a specific bundle (requires system permission)
         std::vector<sptr<NotificationSlot>> bundleSlots;

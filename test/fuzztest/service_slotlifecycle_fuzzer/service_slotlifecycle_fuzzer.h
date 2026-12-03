@@ -19,6 +19,6 @@
 #include "fuzz_common_base.h"
 #include <fuzzer/FuzzedDataProvider.h>
 
-#define FUZZ_PROJECT_NAME "advancednotificationserviceslotlifecycle_fuzzer"
+#define FUZZ_PROJECT_NAME "service_slotlifecycle_fuzzer"
 
 #endif // TEST_FUZZTEST_ADVANCEDNOTIFICATIONSERVICE_FUZZER_SERVICE_SLOTLIFECYCLE_FUZZER_H

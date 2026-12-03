@@ -19,6 +19,6 @@
 #include "fuzz_common_base.h"
 #include <fuzzer/FuzzedDataProvider.h>
 
-#define FUZZ_PROJECT_NAME "advancednotificationservicenotificationquery_fuzzer"
+#define FUZZ_PROJECT_NAME "service_notificationquery_fuzzer"
 
 #endif // TEST_FUZZTEST_ADVANCEDNOTIFICATIONSERVICE_FUZZER_SERVICE_NOTIFICATIONQUERY_FUZZER_H

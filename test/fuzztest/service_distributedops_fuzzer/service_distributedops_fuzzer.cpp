@@ -29,8 +29,8 @@ namespace {
     constexpr int32_t MAX_HASHCODES_SECONDARY = 3;
     constexpr int32_t SLOT_TYPE_MIN = 0;
     constexpr int32_t SLOT_TYPE_MAX = 6;
-    constexpr int FUZZER_SLEEP_MS = 1000;
-    constexpr int FUZZER_RETURN_SUCCESS = 0;
+    constexpr int32_t FUZZER_SLEEP_MS = 10;
+    constexpr int32_t FUZZER_RETURN_SUCCESS = 0;
 }
 
 namespace OHOS {
@@ -71,6 +71,9 @@ namespace Notification {
     {
         auto service = AdvancedNotificationService::GetInstance();
         sptr<NotificationBundleOption> bundleOption = ObjectBuilder<NotificationBundleOption>::Build(fuzzData);
+        if (bundleOption == nullptr) {
+            return false;
+        }
         int32_t userId = fuzzData->ConsumeIntegral<int32_t>();
         bool distributedEnabled = false;
         service->IsDistributedEnabled(distributedEnabled);

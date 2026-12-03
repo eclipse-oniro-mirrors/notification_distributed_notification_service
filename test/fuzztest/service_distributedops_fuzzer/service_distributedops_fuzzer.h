@@ -19,6 +19,6 @@
 #include "fuzz_common_base.h"
 #include <fuzzer/FuzzedDataProvider.h>
 
-#define FUZZ_PROJECT_NAME "advancednotificationservicedistributedops_fuzzer"
+#define FUZZ_PROJECT_NAME "service_distributedops_fuzzer"
 
 #endif // TEST_FUZZTEST_ADVANCEDNOTIFICATIONSERVICE_FUZZER_SERVICE_DISTRIBUTEDOPS_FUZZER_H

@@ -35,6 +35,9 @@ namespace Notification {
         auto service = AdvancedNotificationService::GetInstance();
 
         sptr<NotificationBundleOption> bundleOption = ObjectBuilder<NotificationBundleOption>::Build(fuzzData);
+        if (bundleOption == nullptr) {
+            return false;
+        }
         int32_t notificationId = fuzzData->ConsumeIntegral<int32_t>();
         std::string label = fuzzData->ConsumeRandomLengthString();
         int32_t userId = fuzzData->ConsumeIntegral<int32_t>();
@@ -89,6 +92,9 @@ namespace Notification {
 
         // Second round with fresh fuzzed inputs to exercise different code paths
         sptr<NotificationBundleOption> bundleOption2 = ObjectBuilder<NotificationBundleOption>::Build(fuzzData);
+        if (bundleOption2 == nullptr) {
+            return false;
+        }
         int32_t notificationId2 = fuzzData->ConsumeIntegral<int32_t>();
         std::string label2 = fuzzData->ConsumeRandomLengthString();
         int32_t userId2 = fuzzData->ConsumeIntegral<int32_t>();
@@ -125,7 +131,7 @@ extern "C" int LLVMFuzzerTestOneInput(const uint8_t* data, size_t size)
     };
     MockRandomToken(&fdp, requestPermission);
     OHOS::Notification::DoSomethingInterestingWithMyAPI(&fdp);
-    constexpr int sleepMs = 1000;
+    constexpr int32_t sleepMs = 10;
     std::this_thread::sleep_for(std::chrono::milliseconds(sleepMs));
     return 0;
 }
