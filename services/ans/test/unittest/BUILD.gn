@@ -34,6 +34,7 @@ ohos_unittest("ans_unit_test") {
 
   sources = [
     "${test_path}/mock/mock_tokenid_kit.cpp",
+    "advanced_notification_silent_auth_test.cpp",
     "mock/blob.cpp",
     "mock/distributed_kv_data_manager.cpp",
     "mock/mock_accesstoken_kit.cpp",
@@ -43,9 +44,8 @@ ohos_unittest("ans_unit_test") {
     "mock/mock_push_callback_stub.cpp",
     "mock/mock_single_kv_store.cpp",
     "mock/mock_swing_callback_stub.cpp",
-    "notification_dialog_test/mock_os_account_manager_annex.cpp",
-    "advanced_notification_silent_auth_test.cpp",
     "notification_classification_mgr_test.cpp",
+    "notification_dialog_test/mock_os_account_manager_annex.cpp",
   ]
 
   defines = []
@@ -151,6 +151,7 @@ ohos_unittest("health_white_list_util_test") {
 
   sources = [
     "${test_path}/mock/mock_tokenid_kit.cpp",
+    "health_white_list_util_test.cpp",
     "mock/blob.cpp",
     "mock/distributed_kv_data_manager.cpp",
     "mock/mock_accesstoken_kit.cpp",
@@ -161,7 +162,6 @@ ohos_unittest("health_white_list_util_test") {
     "mock/mock_single_kv_store.cpp",
     "mock/mock_swing_callback_stub.cpp",
     "notification_dialog_test/mock_os_account_manager_annex.cpp",
-    "health_white_list_util_test.cpp",
   ]
 
   defines = []
@@ -1528,11 +1528,11 @@ ohos_unittest("notification_service_test") {
   sources = [
     "${test_path}/mock/mock_tokenid_kit.cpp",
     "advanced_notification_service_test.cpp",
-    "mock/mock_bundle_manager_helper.cpp",
     "mock/blob.cpp",
     "mock/distributed_kv_data_manager.cpp",
     "mock/mock_accesstoken_kit.cpp",
     "mock/mock_badgequery_callback_stub.cpp",
+    "mock/mock_bundle_manager_helper.cpp",
     "mock/mock_bundle_mgr.cpp",
     "mock/mock_datashare.cpp",
     "mock/mock_event_handler.cpp",
@@ -1748,11 +1748,11 @@ ohos_unittest("notification_atomic_service_test") {
   sources = [
     "${test_path}/mock/mock_tokenid_kit.cpp",
     "advanced_notification_manager_test/advanced_notification_atomic_service_test.cpp",
-    "mock/mock_bundle_manager_helper.cpp",
     "mock/blob.cpp",
     "mock/distributed_kv_data_manager.cpp",
     "mock/mock_accesstoken_kit.cpp",
     "mock/mock_badgequery_callback_stub.cpp",
+    "mock/mock_bundle_manager_helper.cpp",
     "mock/mock_bundle_mgr.cpp",
     "mock/mock_datashare.cpp",
     "mock/mock_event_handler.cpp",
@@ -1857,11 +1857,11 @@ ohos_unittest("notification_cancel_test") {
   sources = [
     "${test_path}/mock/mock_tokenid_kit.cpp",
     "advanced_notification_manager_test/advanced_notification_cancel_test.cpp",
-    "mock/mock_bundle_manager_helper.cpp",
     "mock/blob.cpp",
     "mock/distributed_kv_data_manager.cpp",
     "mock/mock_accesstoken_kit.cpp",
     "mock/mock_badgequery_callback_stub.cpp",
+    "mock/mock_bundle_manager_helper.cpp",
     "mock/mock_bundle_mgr.cpp",
     "mock/mock_datashare.cpp",
     "mock/mock_event_handler.cpp",
@@ -2188,11 +2188,11 @@ ohos_unittest("notification_slot_service_test") {
     "${test_path}/mock/mock_tokenid_kit.cpp",
     "advanced_notification_reminder_flags_service_test.cpp",
     "advanced_notification_slot_service_test.cpp",
-    "mock/mock_bundle_manager_helper.cpp",
     "mock/blob.cpp",
     "mock/distributed_kv_data_manager.cpp",
     "mock/mock_accesstoken_kit.cpp",
     "mock/mock_badgequery_callback_stub.cpp",
+    "mock/mock_bundle_manager_helper.cpp",
     "mock/mock_bundle_mgr.cpp",
     "mock/mock_datashare.cpp",
     "mock/mock_event_handler.cpp",
@@ -2304,11 +2304,11 @@ ohos_unittest("notification_utils_test") {
   sources = [
     "${test_path}/mock/mock_tokenid_kit.cpp",
     "advanced_notification_utils_test.cpp",
-    "mock/mock_bundle_manager_helper.cpp",
     "mock/blob.cpp",
     "mock/distributed_kv_data_manager.cpp",
     "mock/mock_accesstoken_kit.cpp",
     "mock/mock_badgequery_callback_stub.cpp",
+    "mock/mock_bundle_manager_helper.cpp",
     "mock/mock_bundle_mgr.cpp",
     "mock/mock_datashare.cpp",
     "mock/mock_event_handler.cpp",
@@ -2729,8 +2729,8 @@ ohos_unittest("notification_flow_control_service_test") {
   ]
 
   sources = [
-    "mock/mock_notification_rdb_data_mgr.cpp",
     "${test_path}/mock/mock_tokenid_kit.cpp",
+    "advanced_notification_flow_control_service_test.cpp",
     "mock/blob.cpp",
     "mock/distributed_kv_data_manager.cpp",
     "mock/mock_accesstoken_kit.cpp",
@@ -2738,11 +2738,11 @@ ohos_unittest("notification_flow_control_service_test") {
     "mock/mock_bundle_mgr.cpp",
     "mock/mock_event_handler.cpp",
     "mock/mock_ipc.cpp",
+    "mock/mock_notification_rdb_data_mgr.cpp",
     "mock/mock_parameters.cpp",
     "mock/mock_push_callback_stub.cpp",
     "mock/mock_single_kv_store.cpp",
     "notification_dialog_test/mock_os_account_manager_annex.cpp",
-    "advanced_notification_flow_control_service_test.cpp",
   ]
 
   defines = []
@@ -2839,10 +2839,8 @@ ohos_unittest("notification_publish_service_test") {
   ]
 
   sources = [
-    "mock/mock_notification_rdb_data_mgr.cpp",
     "${test_path}/mock/mock_tokenid_kit.cpp",
     "advanced_notification_publish_service_test.cpp",
-    "notification_mode_mgr_test.cpp",
     "mock/blob.cpp",
     "mock/distributed_kv_data_manager.cpp",
     "mock/mock_ability_manager_client.cpp",
@@ -2851,10 +2849,12 @@ ohos_unittest("notification_publish_service_test") {
     "mock/mock_bundle_mgr.cpp",
     "mock/mock_event_handler.cpp",
     "mock/mock_ipc.cpp",
+    "mock/mock_notification_rdb_data_mgr.cpp",
     "mock/mock_parameters.cpp",
     "mock/mock_push_callback_stub.cpp",
     "mock/mock_single_kv_store.cpp",
     "notification_dialog_test/mock_os_account_manager_annex.cpp",
+    "notification_mode_mgr_test.cpp",
   ]
 
   defines = []
@@ -2967,7 +2967,6 @@ ohos_unittest("notification_publish_process_test") {
   ]
 
   sources = [
-    "mock/mock_notification_rdb_data_mgr.cpp",
     "${test_path}/mock/mock_tokenid_kit.cpp",
     "mock/blob.cpp",
     "mock/distributed_kv_data_manager.cpp",
@@ -2977,6 +2976,7 @@ ohos_unittest("notification_publish_process_test") {
     "mock/mock_event_handler.cpp",
     "mock/mock_ipc.cpp",
     "mock/mock_notification_analytics_util.cpp",
+    "mock/mock_notification_rdb_data_mgr.cpp",
     "mock/mock_parameters.cpp",
     "mock/mock_push_callback_stub.cpp",
     "mock/mock_single_kv_store.cpp",
@@ -3086,10 +3086,10 @@ ohos_unittest("notification_service_publish_test") {
   sources = [
     "${test_path}/mock/mock_tokenid_kit.cpp",
     "advanced_notification_service_test/advanced_notification_service_publish_test.cpp",
-    "mock/mock_bundle_manager_helper.cpp",
     "mock/blob.cpp",
     "mock/distributed_kv_data_manager.cpp",
     "mock/mock_accesstoken_kit.cpp",
+    "mock/mock_bundle_manager_helper.cpp",
     "mock/mock_bundle_mgr.cpp",
     "mock/mock_event_handler.cpp",
     "mock/mock_ipc.cpp",
@@ -3184,8 +3184,8 @@ ohos_unittest("notification_preferences_second_test") {
   defines = []
 
   sources = [
-    "notification_preferences_second_test.cpp",
     "notification_dialog_test/mock_os_account_manager_annex.cpp",
+    "notification_preferences_second_test.cpp",
   ]
 
   deps = [
@@ -3194,8 +3194,8 @@ ohos_unittest("notification_preferences_second_test") {
   ]
 
   external_deps = [
-    "ability_runtime:wantagent_innerkits",
     "ability_base:configuration",
+    "ability_runtime:wantagent_innerkits",
     "bluetooth:btframework",
     "bundle_framework:appexecfwk_base",
     "c_utils:utils",
@@ -3206,9 +3206,9 @@ ohos_unittest("notification_preferences_second_test") {
     "hitrace:hitrace_meter",
     "image_framework:image_native",
     "kv_store:distributeddata_inner",
+    "os_account:os_account_innerkits",
     "relational_store:native_rdb",
     "time_service:time_client",
-    "os_account:os_account_innerkits",
   ]
 
   if (player_framework) {
@@ -3249,6 +3249,7 @@ ohos_unittest("notification_preferences_test") {
   defines = []
 
   sources = [
+    "${core_path}/common/src/ans_service_errors.cpp",
     "${test_path}/mock/mock_tokenid_kit.cpp",
     "advanced_notification_service_ability_test.cpp",
     "mock/blob.cpp",
@@ -3265,7 +3266,6 @@ ohos_unittest("notification_preferences_test") {
     "notification_dialog_test/mock_os_account_manager_annex.cpp",
     "notification_preferences_info_test.cpp",
     "notification_preferences_test.cpp",
-    "${core_path}/common/src/ans_service_errors.cpp",
   ]
 
   if (distributed_notification_service_feature_all_scenario_collaboration) {
@@ -3284,12 +3284,12 @@ ohos_unittest("notification_preferences_test") {
   }
 
   external_deps = [
-    "ability_runtime:dataobs_manager",
     "ability_base:want",
     "ability_base:zuri",
     "ability_runtime:ability_manager",
     "ability_runtime:abilitykit_native",
     "ability_runtime:app_manager",
+    "ability_runtime:dataobs_manager",
     "ability_runtime:wantagent_innerkits",
     "access_token:libaccesstoken_sdk",
     "bluetooth:btframework",
@@ -3548,11 +3548,6 @@ ohos_unittest("notification_subscriber_manager_branch_test") {
   defines = []
 
   sources = [
-    "${services_path}/infrastructure/external_adapter/ffrt/ffrt_queue_impl.cpp",
-    "${test_path}/mock/mock_tokenid_kit.cpp",
-    "mock/mock_accesstoken_kit.cpp",
-    "mock/mock_ipc.cpp",
-    "notification_dialog_test/mock_os_account_manager_annex.cpp",
     "${frameworks_path}/ans/src/notification_basic_content.cpp",
     "${frameworks_path}/ans/src/notification_content.cpp",
     "${frameworks_path}/ans/src/notification_conversational_content.cpp",
@@ -3565,6 +3560,11 @@ ohos_unittest("notification_subscriber_manager_branch_test") {
     "${frameworks_path}/ans/src/notification_picture_content.cpp",
     "${frameworks_path}/ans/src/notification_voice_content.cpp",
     "${frameworks_path}/ans/src/voice_content_option.cpp",
+    "${services_path}/infrastructure/external_adapter/ffrt/ffrt_queue_impl.cpp",
+    "${test_path}/mock/mock_tokenid_kit.cpp",
+    "mock/mock_accesstoken_kit.cpp",
+    "mock/mock_ipc.cpp",
+    "notification_dialog_test/mock_os_account_manager_annex.cpp",
     "notification_subscriber_manager_branch_test/mock_advanced_notification_service.cpp",
     "notification_subscriber_manager_branch_test/mock_notification.cpp",
     "notification_subscriber_manager_branch_test/mock_notification_preferences.cpp",
@@ -3646,7 +3646,6 @@ ohos_unittest("advanced_notification_ringtone_service_test") {
     "advanced_notification_ringtone_service_test.cpp",
     "mock/blob.cpp",
     "mock/distributed_kv_data_manager.cpp",
-    "notification_subscriber_manager_branch_test/mock_access_token_helper.cpp",
     "mock/mock_accesstoken_kit.cpp",
     "mock/mock_bundle_mgr.cpp",
     "mock/mock_event_handler.cpp",
@@ -3654,6 +3653,7 @@ ohos_unittest("advanced_notification_ringtone_service_test") {
     "mock/mock_push_callback_stub.cpp",
     "mock/mock_single_kv_store.cpp",
     "notification_dialog_test/mock_os_account_manager_annex.cpp",
+    "notification_subscriber_manager_branch_test/mock_access_token_helper.cpp",
   ]
 
   deps = [
@@ -3842,11 +3842,11 @@ ohos_unittest("advanced_notification_service_branch_test") {
   sources = [
     "${test_path}/mock/mock_tokenid_kit.cpp",
     "advanced_notification_service_branch_test.cpp",
-    "mock/mock_bundle_manager_helper.cpp",
     "mock/blob.cpp",
     "mock/distributed_kv_data_manager.cpp",
     "mock/mock_accesstoken_kit.cpp",
     "mock/mock_advanced_notification_service.cpp",
+    "mock/mock_bundle_manager_helper.cpp",
     "mock/mock_bundle_mgr.cpp",
     "mock/mock_event_handler.cpp",
     "mock/mock_ipc.cpp",
@@ -3919,8 +3919,8 @@ ohos_unittest("notification_preferences_database_branch_test") {
   ]
 
   sources = [
-    "mock/mock_notification_rdb_data_mgr.cpp",
     "${services_path}/ans/test/unittest/mock/mock_notification_analytics_util.cpp",
+    "mock/mock_notification_rdb_data_mgr.cpp",
     "notification_dialog_test/mock_os_account_manager_annex.cpp",
     "notification_preferences_database_branch_test/notification_preferences_database_branch_test.cpp",
   ]
@@ -4258,23 +4258,25 @@ ohos_unittest("advanced_notification_service_unit_test") {
   ]
 
   sources = [
-    "mock/mock_notification_rdb_data_mgr.cpp",
     "${test_path}/mock/mock_tokenid_kit.cpp",
     "advanced_notification_service_test/advanced_notification_distributed_manager_service_test.cpp",
     "advanced_notification_service_test/advanced_notification_service_unit_test.cpp",
-    "mock/mock_bundle_manager_helper.cpp",
     "advanced_notification_service_test/advanced_notification_system_live_view_service_test.cpp",
+    "advanced_notification_service_test/advanced_notification_user_reply_test.cpp",
     "distributed_device_status_test.cpp",
     "mock/mock_accesstoken_kit.cpp",
     "mock/mock_bluetooth.cpp",
+    "mock/mock_bundle_manager_helper.cpp",
     "mock/mock_bundle_mgr.cpp",
+    "mock/mock_common_event_manager.cpp",
     "mock/mock_datashare.cpp",
     "mock/mock_ipc.cpp",
     "mock/mock_notification_helper.cpp",
+    "mock/mock_notification_rdb_data_mgr.cpp",
     "mock/mock_push_callback_stub.cpp",
     "mock/mock_time_service_client.cpp",
-    "mock/mock_common_event_manager.cpp",
     "notification_dialog_test/mock_os_account_manager_annex.cpp",
+    "notification_extension/mock_distributed_operation_callback.cpp",
   ]
 
   defines = []
@@ -4307,9 +4309,9 @@ ohos_unittest("advanced_notification_service_unit_test") {
   }
 
   external_deps = [
-    "ability_runtime:dataobs_manager",
     "ability_base:configuration",
     "ability_base:zuri",
+    "ability_runtime:dataobs_manager",
     "ability_runtime:wantagent_innerkits",
     "access_token:libaccesstoken_sdk",
     "bluetooth:btframework",
@@ -4321,8 +4323,8 @@ ohos_unittest("advanced_notification_service_unit_test") {
     "ffrt:libffrt",
     "googletest:gmock_main",
     "hilog:libhilog",
-    "ipc:ipc_core",
     "image_framework:image_native",
+    "ipc:ipc_core",
     "kv_store:distributeddata_inner",
     "os_account:os_account_innerkits",
     "relational_store:native_rdb",
@@ -4405,6 +4407,8 @@ ohos_unittest("notification_extension_test") {
     "/${services_path}/ans/include/notification_extension",
     "${core_path}/common/include",
     "${services_path}/domain/settings/rdb_mgr_repo/include",
+    "${services_path}/domain/common/include",
+    "${services_path}/domain/user_reply/include",
     "${services_path}/infrastructure/interfaces",
     "${services_path}/infrastructure/external_adapter/rdb/include",
     "${services_path}/infrastructure/external_adapter/rdb/include/public",
@@ -4470,6 +4474,9 @@ ohos_unittest("notification_extension_test") {
     "${services_path}/ans/src/enable_manager/enable_manager.cpp",
     "${services_path}/ans/src/enable_manager/silent_reminder_manager.cpp",
     "${services_path}/ans/src/event_report.cpp",
+    "${services_path}/ans/src/lease_store/preferences_lease_store.cpp",
+    "${services_path}/ans/src/live_view_user_reply/advanced_notification_service_user_reply.cpp",
+    "${services_path}/ans/src/live_view_user_reply/live_view_user_reply_utils.cpp",
     "${services_path}/ans/src/notification_app_state_observer.cpp",
     "${services_path}/ans/src/notification_bluetooth_helper.cpp",
     "${services_path}/ans/src/notification_clean_mgr.cpp",
@@ -4509,10 +4516,23 @@ ohos_unittest("notification_extension_test") {
     "${services_path}/ans/src/telephony_extension_wrapper.cpp",
     "${services_path}/ans/src/utils/notification_classification_mgr.cpp",
     "${services_path}/ans/src/utils/notification_liveview_utils.cpp",
+    "${services_path}/domain/common/src/app_operation/app_operation_result_proxy.cpp",
+    "${services_path}/domain/common/src/app_operation/app_operation_runner.cpp",
+    "${services_path}/domain/common/src/app_operation/app_operation_runner_holder.cpp",
+    "${services_path}/domain/common/src/call_connection_pool.cpp",
+    "${services_path}/domain/common/src/deadline_table.cpp",
+    "${services_path}/domain/common/src/lease_manager.cpp",
+    "${services_path}/domain/common/src/process_run_guard.cpp",
+    "${services_path}/domain/common/src/retrier.cpp",
+    "${services_path}/domain/common/src/run_assurance_lease.cpp",
+    "${services_path}/domain/common/src/wake_lock_lease.cpp",
     "${services_path}/domain/settings/rdb_mgr_repo/src/ans_rdb_mgr_builder.cpp",
     "${services_path}/domain/settings/rdb_mgr_repo/src/on_rdb_operation_fail_report.cpp",
     "${services_path}/domain/settings/rdb_mgr_repo/src/on_rdb_upgrade_liveview_migrate.cpp",
     "${services_path}/domain/settings/rdb_mgr_repo/src/on_send_user_data_size_hisysevent.cpp",
+    "${services_path}/domain/user_reply/src/user_reply_service.cpp",
+    "lease_store/preferences_lease_store_test.cpp",
+    "live_view_user_reply/live_view_user_reply_utils_test.cpp",
     "mock/mock_bundle_manager_helper.cpp",
     "notification_extension/device_manager_impl_mock.cpp",
     "notification_extension/distributed_bundle_service_test.cpp",
@@ -4633,45 +4653,45 @@ group("unittest") {
     ":advanced_notification_service_branch_test",
     ":advanced_notification_service_unit_test",
     ":ans_unit_test",
-    ":smart_reminder_center_test",
-    ":reminder_affected_test",
-    ":notification_priority_test",
-    ":permission_filter_test",
-    ":notification_slot_filter_test",
-    ":notification_local_live_view_subscriber_manager_test",
-    ":notification_hisysevent_test",
-    ":health_white_list_util_test",
     ":bundle_manager_helper_branch_test",
     ":clone_subscriber_unit_test",
     ":common_utils_test",
+    ":health_white_list_util_test",
     ":lru_cache_test",
+    ":notification_atomic_service_test",
+    ":notification_cancel_test",
     ":notification_clean_mgr_test",
     ":notification_clone_test",
     ":notification_config_parse_test",
     ":notification_dialog_test",
     ":notification_extension_test",
     ":notification_extension_wrapper_unit_test",
+    ":notification_flow_control_service_test",
+    ":notification_hisysevent_test",
+    ":notification_live_view_service_test",
+    ":notification_local_live_view_subscriber_manager_test",
     ":notification_preferences_database_branch_test",
     ":notification_preferences_database_test",
     ":notification_preferences_database_two_test",
     ":notification_preferences_second_test",
     ":notification_preferences_test",
-    ":notification_publish_service_test",
-    ":notification_flow_control_service_test",
+    ":notification_priority_test",
     ":notification_publish_process_test",
-    ":notification_service_publish_test",
-    ":notification_service_test",
-    ":notification_live_view_service_test",
-    ":notification_atomic_service_test",
-    ":notification_cancel_test",
+    ":notification_publish_service_test",
     ":notification_publish_test",
     ":notification_query_test",
+    ":notification_service_publish_test",
+    ":notification_service_test",
+    ":notification_slot_filter_test",
     ":notification_slot_service_test",
-    ":notification_utils_test",
-    ":snooze_delay_manager_test",
     ":notification_subscriber_manager_branch_test",
+    ":notification_utils_test",
     ":os_account_manager_helper_test",
+    ":permission_filter_test",
     ":push_callback_stub_test",
+    ":reminder_affected_test",
+    ":smart_reminder_center_test",
+    ":snooze_delay_manager_test",
     "advanced_notification_service_test:unittest",
     "aggregation_test:unittest",
     "badge_manager_test:unittest",
@@ -4679,8 +4699,6 @@ group("unittest") {
   ]
 
   if (!is_emulator) {
-    deps += [
-      ":notification_subscriber_manager_test",
-    ]
+    deps += [ ":notification_subscriber_manager_test" ]
   }
 }

@@ -17,6 +17,7 @@
 #include "advanced_notification_reminder_flags_service.h"
 
 #include <filesystem>
+#include <vector>
 
 #include "accesstoken_kit.h"
 #include "access_token_helper.h"
@@ -42,6 +43,8 @@
 #include "uri_permission_manager_client.h"
 #include "notification_extension_wrapper.h"
 #include "all_scenarios_extension_wrapper.h"
+#include "live_view_user_reply/live_view_user_reply_utils.h"
+#include "notification_live_view_content.h"
 
 namespace OHOS {
 namespace Notification {
@@ -804,6 +807,13 @@ ErrCode AdvancedNotificationService::CheckNotificationRequest(const sptr<Notific
         if (checkCode != ERR_OK) {
             return checkCode;
         }
+    }
+
+    // Bottom-line check for C++ publishers (2.1): the SDK already caps reply buttons at three.
+    size_t replyButtonCount = LiveViewUserReply::GetReplyButtonCount(request);
+    if (replyButtonCount > NotificationLiveViewContent::MAX_REPLY_BUTTONS) {
+        ANS_LOGE("too many reply buttons %{public}zu", replyButtonCount);
+        return ERR_ANS_INNER_INVALID_PARAM;
     }
 
     if (!isSystemApp  && !isSubsystem && request->GetExtendInfo() != nullptr) {

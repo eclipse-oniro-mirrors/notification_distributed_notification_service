@@ -100,6 +100,8 @@ enum EventBranchId {
     BRANCH_29 = 29,
     BRANCH_30 = 30,
     BRANCH_31 = 31,
+    /** triggerUserReply: final result of one user reply (feature liveview-user-reply, 11.3). */
+    BRANCH_32 = 32,
 };
 
 class OperationalMeta {

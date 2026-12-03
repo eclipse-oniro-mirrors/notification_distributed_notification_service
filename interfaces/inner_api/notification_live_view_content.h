@@ -16,6 +16,9 @@
 #ifndef BASE_NOTIFICATION_DISTRIBUTED_NOTIFICATION_SERVICE_INTERFACES_INNER_API_NOTIFICATION_LIVE_VIEW_CONTENT_H
 #define BASE_NOTIFICATION_DISTRIBUTED_NOTIFICATION_SERVICE_INTERFACES_INNER_API_NOTIFICATION_LIVE_VIEW_CONTENT_H
 
+#include <cstddef>
+
+#include "notification_action_button.h"
 #include "notification_basic_content.h"
 #include "parcel.h"
 #include "pixel_map.h"
@@ -29,6 +32,11 @@ using PictureMarshallingMap = std::map<std::string, std::vector<std::string>>;
 class NotificationLiveViewContent : public NotificationBasicContent {
 public:
     static const uint32_t MAX_VERSION;
+    /**
+     * @brief Maximum number of reply buttons a live view may carry. The limit is enforced on the
+     * write side (AddReplyButton/SetReplyButtons) so that the marshalled count never exceeds it.
+     */
+    static const uint32_t MAX_REPLY_BUTTONS;
     enum class LiveViewStatus {
         LIVE_VIEW_CREATE,
         LIVE_VIEW_INCREMENTAL_UPDATE,
@@ -185,6 +193,40 @@ public:
     bool MarshallingExtensionWantAgent(Parcel &parcel) const;
 
     bool MarshallingCreatePid(Parcel &parcel) const;
+
+    /**
+     * @brief Replace the reply buttons carried by this live view.
+     *
+     * At most MAX_REPLY_BUTTONS buttons are kept; extra ones are silently dropped (OPEN-035).
+     *
+     * @param replyButtons Indicates the reply buttons. Null entries are skipped.
+     */
+    void SetReplyButtons(const std::vector<std::shared_ptr<NotificationActionButton>> &replyButtons);
+
+    /**
+     * @brief Append one reply button.
+     *
+     * @param replyButton Indicates the reply button to append.
+     * @return Returns true if appended; false if the button is null or the limit is reached.
+     */
+    bool AddReplyButton(const std::shared_ptr<NotificationActionButton> &replyButton);
+
+    /**
+     * @brief Obtains the reply buttons carried by this live view.
+     *
+     * @return Returns the reply buttons, empty when the live view does not support reply.
+     */
+    std::vector<std::shared_ptr<NotificationActionButton>> GetReplyButtons() const;
+
+    /**
+     * @brief Obtains the number of reply buttons carried by this live view.
+     *
+     * @return Returns the count, 0 when the live view does not support reply.
+     */
+    size_t GetReplyButtonCount() const;
+
+    bool MarshallingReplyButtons(Parcel &parcel) const;
+
 protected:
     /**
      * @brief Read a NotificationLiveViewContent object from a Parcel.
@@ -198,6 +240,9 @@ private:
     bool PictureToJson(nlohmann::json &jsonObject) const;
     bool ReadPictureMapFromParcel(Parcel &parcel);
     bool ReadTrailingFieldsFromParcel(Parcel &parcel);
+    bool ReadReplyButtonsFromParcel(Parcel &parcel);
+    bool ReplyButtonsToJson(nlohmann::json &jsonObject) const;
+    void ReadReplyButtonsFromJson(const nlohmann::json &jsonObject);
     LiveViewStatus liveViewStatus_ {};
     uint32_t version_ {MAX_VERSION};
     std::shared_ptr<AAFwk::WantParams> extraInfo_ {};
@@ -207,6 +252,7 @@ private:
     std::shared_ptr<AbilityRuntime::WantAgent::WantAgent> extensionWantAgent_ {};
     LiveViewRemoveStatus removeOnProcessExitState_ = LiveViewRemoveStatus::LIVE_VIEW_INVAILD;
     int32_t createPid_ = -1;
+    std::vector<std::shared_ptr<NotificationActionButton>> replyButtons_ {};
 };
 }  // namespace Notification
 }  // namespace OHOS

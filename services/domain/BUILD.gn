@@ -17,6 +17,9 @@ import("//build/ohos.gni")
 group("unittest") {
   testonly = true
   deps = [
+    "common/test:app_operation_runner_test",
+    "common/test:domain_common_test",
     "settings/rdb_mgr_repo:rdb_mgr_repo_unit_test",
+    "user_reply/test:user_reply_service_test",
   ]
 }

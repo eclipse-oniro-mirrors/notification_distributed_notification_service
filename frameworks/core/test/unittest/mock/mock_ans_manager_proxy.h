@@ -233,6 +233,8 @@ public:
     MOCK_METHOD2(GetTargetDeviceStatus, ErrCode(const std::string&, int32_t&));
     MOCK_METHOD2(DistributeOperation,
         ErrCode(const sptr<NotificationOperationInfo>&, const sptr<IAnsOperationCallback>&));
+    MOCK_METHOD3(TriggerUserReply, ErrCode(const std::string&, const sptr<NotificationOperationInfo>&,
+        const sptr<IAnsOperationCallback>&));
     MOCK_METHOD2(ReplyDistributeOperation, ErrCode(const std::string&, int32_t));
     MOCK_METHOD2(GetNotificationRequestByHashCode, ErrCode(const std::string&, sptr<NotificationRequest>&));
     MOCK_METHOD5(SetTargetDeviceBundleList, ErrCode(const std::string&, const std::string&, int32_t,

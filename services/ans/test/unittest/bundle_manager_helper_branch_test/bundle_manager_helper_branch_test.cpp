@@ -570,5 +570,6 @@ HWTEST_F(BundleManagerHelperBranchTest, BundleManagerHelper_01600, Function | Sm
     ASSERT_EQ(false, bundleManagerHelper.GetDistributedNotificationEnabled(bundleName, userId));
 }
 #endif // ANS_FEATURE_ORIGINAL_DISTRIBUTED
+
 }  // namespace Notification
 }  // namespace OHOS

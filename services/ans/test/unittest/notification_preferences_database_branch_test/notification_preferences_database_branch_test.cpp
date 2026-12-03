@@ -957,7 +957,9 @@ HWTEST_F(NotificationPreferencesDatabaseBranchTest, NotificationPreferences_0570
     MockInit(true);
     MockQueryData(NativeRdb::E_EMPTY_VALUES_BUCKET);
     string value;
-    ASSERT_EQ(preferncesDB_->GetKvFromDb(string("test"), value, -1), NativeRdb::E_ERROR);
+    // An absent key is distinguishable from a real read failure so the lease-record store can avoid
+    // overwriting an existing record set after a transient read error.
+    ASSERT_EQ(preferncesDB_->GetKvFromDb(string("test"), value, -1), NativeRdb::E_EMPTY_VALUES_BUCKET);
     MockQueryData(NativeRdb::E_ERROR);
     ASSERT_EQ(preferncesDB_->GetKvFromDb(string("test"), value, -1), NativeRdb::E_ERROR);
 }

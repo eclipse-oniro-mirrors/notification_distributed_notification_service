@@ -38,6 +38,7 @@
 | 发布过滤器/Slot 判定 | `services/ans/include/notification_filter.h` + `services/ans/src/notification_slot_filter.cpp` |
 | 数据模型序列化 | `frameworks/ans/src/notification_*.cpp`（Parcelable 实现） |
 | 客户端 SDK 行为 | `frameworks/core/src/ans_notification.cpp`（IPC 客户端核心） |
+| 用户操作通用机制（触发/回传/保活/超时/重试） | `services/domain/common/app_operation/`（可复用执行引擎）→ `services/domain/user_reply/`（业务组装）→ `services/domain/common/`（定时/租约/重试/连接池）→ `services/infrastructure/`（外部调用适配） |
 | 订阅管理 | `services/ans/src/notification_subscriber_manager.cpp` + `services/ans/src/advanced_notification_subscriber_service.cpp` |
 | 分布式通知同步 | `services/distributed/src/`（`DistributedNotificationManager` + `soft_bus/`） |
 | 三方订阅扩展 | `frameworks/extension/` |

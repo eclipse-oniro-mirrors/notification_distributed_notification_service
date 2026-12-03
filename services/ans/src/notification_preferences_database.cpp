@@ -2725,7 +2725,7 @@ int32_t NotificationPreferencesDatabase::GetKvFromDb(
     int32_t result = rdbDataManager_->QueryData(key, value, userId);
     if (result != NativeRdb::E_OK) {
         ANS_LOGE("Get key-value failed, key %{public}s, result %{public}d.", key.c_str(), result);
-        return NativeRdb::E_ERROR;
+        return result;
     }
 
     ANS_LOGD("Key:%{public}s, value:%{public}s.", key.c_str(), value.c_str());

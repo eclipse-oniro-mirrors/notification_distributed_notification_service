@@ -1,0 +1,248 @@
+/*
+ * Copyright (c) 2026 Huawei Device Co., Ltd.
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+#include "user_reply_service.h"
+
+#include <cinttypes>
+#include <utility>
+#include <vector>
+
+#include "ans_log_wrapper.h"
+#include "notification_content.h"
+#include "notification_live_view_content.h"
+#include "want.h"
+
+#include "app_operation/app_operation_runner.h"
+#include "user_reply_constants.h"
+
+namespace OHOS {
+namespace Notification {
+namespace Domain {
+namespace {
+ErrCode CheckRecordReplyable(const sptr<NotificationRequest>& request,
+    std::vector<std::shared_ptr<NotificationActionButton>>& buttons)
+{
+    if (request == nullptr) {
+        ANS_LOGE("notification request is null.");
+        return ERR_ANS_INNER_NOTIFICATION_NOT_EXISTS;
+    }
+    // Local live view with reply buttons, no collaboration or share. The live view status is not
+    // checked: a reply continues a click the user already saw, the application handles the result.
+    if (!request->IsCommonLiveView()) {
+        ANS_LOGE("notification is not a common live view, reply not supported.");
+        return ERR_ANS_INNER_DISTRIBUTED_OPERATION_FAILED;
+    }
+    if (request->GetDistributedCollaborate()) {
+        ANS_LOGE("notification is a collaboration live view, reply not supported.");
+        return ERR_ANS_INNER_DISTRIBUTED_OPERATION_FAILED;
+    }
+    if (request->IsSharedThirdpartyLiveView()) {
+        ANS_LOGE("notification is a shared live view, reply not supported.");
+        return ERR_ANS_INNER_DISTRIBUTED_OPERATION_FAILED;
+    }
+    auto content = request->GetContent();
+    if (content == nullptr || content->GetNotificationContent() == nullptr) {
+        ANS_LOGE("notification content is null.");
+        return ERR_ANS_INNER_DISTRIBUTED_OPERATION_FAILED;
+    }
+    auto liveView = std::static_pointer_cast<NotificationLiveViewContent>(content->GetNotificationContent());
+    if (liveView == nullptr) {
+        ANS_LOGE("notification content is not a live view.");
+        return ERR_ANS_INNER_DISTRIBUTED_OPERATION_FAILED;
+    }
+    buttons = liveView->GetReplyButtons();
+    if (buttons.empty()) {
+        ANS_LOGE("notification carries no reply buttons.");
+        return ERR_ANS_INNER_DISTRIBUTED_OPERATION_FAILED;
+    }
+    return ERR_OK;
+}
+
+ErrCode ResolveWant(const std::shared_ptr<AAFwk::Want>& want, std::string& abilityName, std::string& moduleName)
+{
+    if (want == nullptr) {
+        ANS_LOGE("reply button has no want.");
+        return ERR_ANS_INNER_DISTRIBUTED_OPERATION_FAILED;
+    }
+    abilityName = want->GetAbilityNameRef();
+    moduleName = want->GetModuleNameRef();
+    if (abilityName.empty()) {
+        // Must be explicit: an implicit want lets the system pick the target.
+        ANS_LOGE("reply button want has no ability name.");
+        return ERR_ANS_INNER_DISTRIBUTED_OPERATION_FAILED;
+    }
+    if (!want->GetDeviceIdRef().empty()) {
+        // Local device only (OPEN-005).
+        ANS_LOGE("reply button want targets another device.");
+        return ERR_ANS_INNER_DISTRIBUTED_OPERATION_FAILED;
+    }
+    if (want->GetBoolParam(AAFwk::Want::PARAM_RESV_CALL_TO_FOREGROUND, false)) {
+        // Background only: the call flag would bring the page to the foreground.
+        ANS_LOGE("reply button want requests foreground.");
+        return ERR_ANS_INNER_DISTRIBUTED_OPERATION_FAILED;
+    }
+    return ERR_OK;
+}
+} // namespace
+
+ErrCode UserReplyService::Trigger(const sptr<NotificationOperationInfo>& operationInfo, RecordSource recordSource,
+    WantResolver wantResolver, RecordQueueRunner runOnRecordQueue, RunnerSource runnerSource, ResultCallback callback)
+{
+    if (operationInfo == nullptr || !recordSource || !wantResolver || !runOnRecordQueue || !runnerSource ||
+        !callback) {
+        ANS_LOGE("user reply input is incomplete.");
+        return ERR_ANS_INNER_INVALID_PARAM;
+    }
+
+    AppOperationRequest request;
+    UserReplyRecord record;
+    std::shared_ptr<NotificationActionButton> button;
+    const std::string hashcode = operationInfo->GetHashCode();
+    ErrCode resolveResult = ERR_OK;
+    int32_t queueResult = runOnRecordQueue([&]() {
+        if (!recordSource(hashcode, record)) {
+            resolveResult = ERR_ANS_INNER_NOTIFICATION_NOT_EXISTS;
+            return;
+        }
+        resolveResult = SelectButton(operationInfo, record, request, button);
+    });
+    if (queueResult != ERR_OK) {
+        ANS_LOGE("record queue unavailable %{public}d", queueResult);
+        return ERR_ANS_INNER_REPLY_SCHEDULE_FAILED;
+    }
+    if (resolveResult != ERR_OK) {
+        return resolveResult;
+    }
+
+    // Off the record owner's queue: want resolution is a synchronous ability manager call.
+    std::shared_ptr<AAFwk::Want> want;
+    resolveResult = wantResolver(button, want);
+    if (resolveResult != ERR_OK) {
+        return resolveResult;
+    }
+    resolveResult = ResolveTarget(want, request);
+    if (resolveResult != ERR_OK) {
+        return resolveResult;
+    }
+    // The body is the button's Want as resolved; the application reads its own parameters.
+    request.method = UserReply::METHOD;
+    request.body = want;
+
+    // Resolve the runner after the record passed validation: record errors (1600007/1600010) stay
+    // observable even without a runner, and 1600001 remains a submission-stage error.
+    std::shared_ptr<AppOperationRunner> runner = runnerSource();
+    if (runner == nullptr) {
+        ANS_LOGE("app operation runner is not running.");
+        return ERR_ANS_INNER_REPLY_SCHEDULE_FAILED;
+    }
+    request.requestId = runner->AllocateRequestId();
+    request.timeout = AppOperationTimeoutPolicy {UserReply::CONNECT_TIMEOUT_MS, UserReply::PROCESS_TIMEOUT_MS,
+        UserReply::TOTAL_TIMEOUT_MS};
+    request.keepAlive = AppOperationKeepAlivePolicy {true, UserReply::CONNECTION_IDLE_TTL_MS,
+        UserReply::LEASE_IDLE_TTL_MS, true, true, UserReply::WAKE_LOCK_IDLE_TTL_MS,
+        UserReply::WAKE_LOCK_TIMEOUT_MS};
+    request.call = Infra::CallOptions {true, true, false};
+    request.retryIfNotDispatched = 1;
+
+    // Which process runs the ability is not decided here: the runner looks it up once connected,
+    // from what the system reports as running (ProcessRunGuard).
+    AppOperationSubmitStatus status = runner->Submit(request,
+        [callback](int64_t, AppOperationResult result) { callback(ToErrorCode(result)); });
+    return status == AppOperationSubmitStatus::OK ? ERR_OK : ToSubmitErrorCode(status);
+}
+
+ErrCode UserReplyService::SelectButton(const sptr<NotificationOperationInfo>& operationInfo,
+    const UserReplyRecord& record, AppOperationRequest& request,
+    std::shared_ptr<NotificationActionButton>& button)
+{
+    std::vector<std::shared_ptr<NotificationActionButton>> buttons;
+    ErrCode result = CheckRecordReplyable(record.request, buttons);
+    if (result != ERR_OK) {
+        return result;
+    }
+    int32_t index = operationInfo->GetBtnIndex();
+    if (index < 0 || static_cast<size_t>(index) >= buttons.size() || buttons[index] == nullptr) {
+        ANS_LOGE("buttonIndex %{public}d out of range [0, %{public}zu).", index, buttons.size());
+        return ERR_ANS_INNER_INVALID_PARAM;
+    }
+    button = buttons[index];
+    if (record.ownerBundleName.empty()) {
+        ANS_LOGE("notification owner bundle is empty.");
+        return ERR_ANS_INNER_DISTRIBUTED_OPERATION_FAILED;
+    }
+    // The target identity comes from the stored record; the want adds only ability/module names.
+    request.target.bundleName = record.ownerBundleName;
+    request.target.appIndex = record.request->GetAppIndex();
+    request.target.userId = record.request->GetReceiverUserId();
+    // From NotificationRecord::bundleOption, not the request's ownerUid (a proxy can set that).
+    request.target.uid = record.ownerUid;
+    if (request.target.uid < 0) {
+        // The result channel authenticates the application by uid; an invalid uid would only time out.
+        ANS_LOGE("notification owner uid is invalid.");
+        return ERR_ANS_INNER_DISTRIBUTED_OPERATION_FAILED;
+    }
+    ANS_LOGI("user reply selected button %{public}d, target bundle %{public}s uid %{public}d "
+        "user %{public}d appIndex %{public}d", index, request.target.bundleName.c_str(), request.target.uid,
+        request.target.userId, request.target.appIndex);
+    return ERR_OK;
+}
+
+ErrCode UserReplyService::ResolveTarget(const std::shared_ptr<AAFwk::Want>& want, AppOperationRequest& request)
+{
+    std::string abilityName;
+    std::string moduleName;
+    ErrCode result = ResolveWant(want, abilityName, moduleName);
+    if (result != ERR_OK) {
+        return result;
+    }
+    request.target.moduleName = moduleName;
+    request.target.abilityName = abilityName;
+    ANS_LOGI("user reply target ability %{public}s/%{public}s", request.target.bundleName.c_str(),
+        request.target.abilityName.c_str());
+    return ERR_OK;
+}
+
+ErrCode UserReplyService::ToErrorCode(AppOperationResult result)
+{
+    switch (result) {
+        case AppOperationResult::OK:
+            return ERR_OK;
+        case AppOperationResult::TIMEOUT:
+            return ERR_ANS_INNER_OPERATION_TIMEOUT;
+        case AppOperationResult::FAILED:
+        default:
+            return ERR_ANS_INNER_DISTRIBUTED_OPERATION_FAILED;
+    }
+}
+
+ErrCode UserReplyService::ToSubmitErrorCode(AppOperationSubmitStatus status)
+{
+    switch (status) {
+        case AppOperationSubmitStatus::OK:
+            return ERR_OK;
+        case AppOperationSubmitStatus::STOPPED:
+            return ERR_ANS_INNER_REPLY_SCHEDULE_FAILED;
+        case AppOperationSubmitStatus::DEADLINE_UNAVAILABLE:
+            return ERR_ANS_INNER_REPLY_TIMER_FAILED;
+        case AppOperationSubmitStatus::INVALID_REQUEST:
+        case AppOperationSubmitStatus::DUPLICATE_REQUEST:
+            return ERR_ANS_INNER_INVALID_PARAM;
+        default:
+            return ERR_ANS_INNER_REPLY_SCHEDULE_FAILED;
+    }
+}
+} // namespace Domain
+} // namespace Notification
+} // namespace OHOS

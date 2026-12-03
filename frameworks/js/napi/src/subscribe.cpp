@@ -16,6 +16,7 @@
 #include "subscribe.h"
 #include "pixelmap_cache_manager.h"
 #include "subscriber_image_util.h"
+#include "ans_const_define.h"
 #include "ans_inner_errors.h"
 #include "ans_service_errors.h"
 #include <mutex>
@@ -2670,6 +2671,147 @@ napi_value ParseParameters(const napi_env &env, const napi_callback_info &info, 
         }
     }
 
+    return Common::NapiGetNull(env);
+}
+
+namespace {
+constexpr size_t TRIGGER_USER_REPLY_PARA = 3;
+constexpr size_t MAX_ACTION_NAME_LEN =
+    static_cast<size_t>(OHOS::Notification::USER_REPLY_MAX_SHORT_STRING_LEN);
+constexpr size_t MAX_USER_INPUT_LEN =
+    static_cast<size_t>(OHOS::Notification::USER_REPLY_MAX_USER_INPUT_LEN);
+
+napi_value GetOptionalStringProperty(const napi_env &env, const napi_value &object, const char *name,
+    size_t maxLen, std::string &out)
+{
+    bool hasProperty = false;
+    napi_value value = nullptr;
+    napi_valuetype valuetype = napi_undefined;
+    NAPI_CALL(env, napi_has_named_property(env, object, name, &hasProperty));
+    if (!hasProperty) {
+        return Common::NapiGetNull(env);
+    }
+    NAPI_CALL(env, napi_get_named_property(env, object, name, &value));
+    NAPI_CALL(env, napi_typeof(env, value, &valuetype));
+    if (valuetype == napi_undefined || valuetype == napi_null) {
+        return Common::NapiGetNull(env);
+    }
+    if (valuetype != napi_string) {
+        ANS_LOGE("Wrong argument type. String expected for %{public}s.", name);
+        std::string msg = std::string("Incorrect parameter types. The type of ") + name + " must be string.";
+        Common::NapiThrowLegacy(env, ERROR_PARAM_INVALID, msg);
+        return nullptr;
+    }
+    size_t length = 0;
+    NAPI_CALL(env, napi_get_value_string_utf8(env, value, nullptr, 0, &length));
+    if (length > maxLen) {
+        ANS_LOGE("%{public}s is too long (%{public}zu bytes, max %{public}zu).", name, length, maxLen);
+        std::string msg = std::string("Parameter verification failed. The length of ") + name +
+            " must be within the limit.";
+        Common::NapiThrowLegacy(env, ERROR_PARAM_INVALID, msg);
+        return nullptr;
+    }
+    std::vector<char> buffer(length + 1, '\0');
+    NAPI_CALL(env, napi_get_value_string_utf8(env, value, buffer.data(), length + 1, &length));
+    out = buffer.data();
+    return Common::NapiGetNull(env);
+}
+}  // namespace
+
+napi_value ParseTriggerUserReplyParameters(const napi_env &env, const napi_callback_info &info,
+    UserReplyParams &params)
+{
+    size_t argc = TRIGGER_USER_REPLY_PARA;
+    napi_value argv[TRIGGER_USER_REPLY_PARA] = {nullptr};
+    napi_value thisVar = nullptr;
+    NAPI_CALL(env, napi_get_cb_info(env, info, &argc, argv, &thisVar, NULL));
+    if (argc < TRIGGER_USER_REPLY_PARA) {
+        ANS_LOGE("Wrong number of arguments");
+        Common::NapiThrowLegacy(env, ERROR_PARAM_INVALID, MANDATORY_PARAMETER_ARE_LEFT_UNSPECIFIED);
+        return nullptr;
+    }
+    // arg0: operationName, non-empty string (OPEN-003).
+    napi_valuetype valuetype = napi_undefined;
+    NAPI_CALL(env, napi_typeof(env, argv[PARAM0], &valuetype));
+    if (valuetype != napi_string) {
+        ANS_LOGE("Wrong argument type for arg0. string expected.");
+        std::string msg = "Incorrect parameter type. The type of operationName must be string.";
+        Common::NapiThrowLegacy(env, ERROR_PARAM_INVALID, msg);
+        return nullptr;
+    }
+    size_t length = 0;
+    NAPI_CALL(env, napi_get_value_string_utf8(env, argv[PARAM0], nullptr, 0, &length));
+    if (length == 0) {
+        ANS_LOGE("operationName is empty.");
+        std::string msg = "Parameter verification failed. operationName cannot be empty.";
+        Common::NapiThrowLegacy(env, ERROR_PARAM_INVALID, msg);
+        return nullptr;
+    }
+    if (length > MAX_ACTION_NAME_LEN) {
+        std::string msg = "Parameter verification failed. The length of operationName must be within the limit.";
+        Common::NapiThrowLegacy(env, ERROR_PARAM_INVALID, msg);
+        return nullptr;
+    }
+    std::vector<char> buffer(length + 1, '\0');
+    NAPI_CALL(env, napi_get_value_string_utf8(env, argv[PARAM0], buffer.data(), length + 1, &length));
+    params.operationName = buffer.data();
+
+    NAPI_CALL(env, napi_typeof(env, argv[PARAM1], &valuetype));
+    if (valuetype != napi_string) {
+        ANS_LOGE("Wrong argument type for arg1. string expected.");
+        std::string msg = "Incorrect parameter type. The type of hashcode must be string.";
+        Common::NapiThrowLegacy(env, ERROR_PARAM_INVALID, msg);
+        return nullptr;
+    }
+    NAPI_CALL(env, napi_get_value_string_utf8(env, argv[PARAM1], nullptr, 0, &length));
+    if (length == 0 || length > MAX_ACTION_NAME_LEN) {
+        ANS_LOGE("hashcode length %{public}zu is invalid.", length);
+        std::string msg = "Parameter verification failed. hashcode cannot be empty or too long.";
+        Common::NapiThrowLegacy(env, ERROR_PARAM_INVALID, msg);
+        return nullptr;
+    }
+    buffer.assign(length + 1, '\0');
+    NAPI_CALL(env, napi_get_value_string_utf8(env, argv[PARAM1], buffer.data(), length + 1, &length));
+    params.hashCode = buffer.data();
+
+    // arg2: operationInfo object; only actionName, userInput and buttonIndex are read (遗留 1).
+    NAPI_CALL(env, napi_typeof(env, argv[PARAM2], &valuetype));
+    if (valuetype != napi_object) {
+        ANS_LOGE("Wrong argument type for arg2. object expected.");
+        std::string msg = "Incorrect parameter type. The type of operationInfo must be object.";
+        Common::NapiThrowLegacy(env, ERROR_PARAM_INVALID, msg);
+        return nullptr;
+    }
+    if (GetOptionalStringProperty(env, argv[PARAM2], "actionName", MAX_ACTION_NAME_LEN, params.actionName) ==
+        nullptr) {
+        return nullptr;
+    }
+    if (GetOptionalStringProperty(env, argv[PARAM2], "userInput", MAX_USER_INPUT_LEN, params.userInput) ==
+        nullptr) {
+        return nullptr;
+    }
+    bool hasProperty = false;
+    NAPI_CALL(env, napi_has_named_property(env, argv[PARAM2], "buttonIndex", &hasProperty));
+    if (!hasProperty) {
+        std::string msg = "Mandatory parameters are left unspecified. buttonIndex is required.";
+        Common::NapiThrowLegacy(env, ERROR_PARAM_INVALID, msg);
+        return nullptr;
+    }
+    napi_value value = nullptr;
+    NAPI_CALL(env, napi_get_named_property(env, argv[PARAM2], "buttonIndex", &value));
+    NAPI_CALL(env, napi_typeof(env, value, &valuetype));
+    if (valuetype == napi_undefined || valuetype == napi_null) {
+        std::string msg = "Mandatory parameters are left unspecified. buttonIndex is required.";
+        Common::NapiThrowLegacy(env, ERROR_PARAM_INVALID, msg);
+        return nullptr;
+    }
+    if (valuetype != napi_number) {
+        ANS_LOGE("Wrong argument type. number expected for buttonIndex.");
+        std::string msg = "Incorrect parameter types. The type of buttonIndex must be number.";
+        Common::NapiThrowLegacy(env, ERROR_PARAM_INVALID, msg);
+        return nullptr;
+    }
+    NAPI_CALL(env, napi_get_value_int32(env, value, &params.buttonIndex));
     return Common::NapiGetNull(env);
 }
 }  // namespace NotificationNapi

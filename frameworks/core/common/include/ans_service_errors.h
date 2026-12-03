@@ -39,6 +39,7 @@ constexpr int32_t ERR_ANS_INNER_BASE_DIALOG         = 190000;
 constexpr int32_t ERR_ANS_INNER_BASE_ENCRYPT        = 200000;
 constexpr int32_t ERR_ANS_INNER_BASE_AGENT_EXT      = 210000;
 constexpr int32_t ERR_ANS_INNER_BASE_ADMIN          = 220000;
+constexpr int32_t ERR_ANS_INNER_BASE_USER_REPLY     = 230000;
 
 /**
  * Service-layer error code enumeration.
@@ -144,6 +145,12 @@ enum InnerErrorCode : int32_t {
     // ===== Group 12: Admin control (220000+) =====
     ERR_ANS_INNER_ADMIN_SYSTEM_LIVE_VIEW_NOT_REMOVABLE = ERR_ANS_INNER_BASE_ADMIN + 1,
     ERR_ANS_INNER_ADMIN_NOTIFICATION_USER_DELETABLE_ONLY = ERR_ANS_INNER_BASE_ADMIN + 2,
+
+    // ===== Group 13: Live view user reply (230000+) =====
+    // Both map to the external 1600001 (ARCH-DEC-028): they only arise in the synchronous phase,
+    // before the target application is started, so there is no side effect to roll back.
+    ERR_ANS_INNER_REPLY_SCHEDULE_FAILED = ERR_ANS_INNER_BASE_USER_REPLY + 1,
+    ERR_ANS_INNER_REPLY_TIMER_FAILED    = ERR_ANS_INNER_BASE_USER_REPLY + 2,
 };
 
 /**

@@ -692,5 +692,199 @@ HWTEST_F(NotificationLiveViewContentTest, FromJson_00010, Function | SmallTest |
     EXPECT_EQ(ptr->GetVersion(), 1);
     delete ptr;
 }
+
+namespace {
+std::shared_ptr<NotificationActionButton> MakeReplyButton(const std::string &title)
+{
+    AbilityRuntime::WantAgent::WantAgentInfo paramsInfo;
+    auto wantAgent = AbilityRuntime::WantAgent::WantAgentHelper::GetWantAgent(paramsInfo);
+    return NotificationActionButton::Create(nullptr, title, wantAgent);
+}
+}  // namespace
+
+/**
+ * @tc.name: ReplyButtons_00001
+ * @tc.desc: Test AddReplyButton/SetReplyButtons/GetReplyButtons, null entries are dropped.
+ * @tc.type: FUNC
+ * @tc.require: issue
+ */
+HWTEST_F(NotificationLiveViewContentTest, ReplyButtons_00001, Function | SmallTest | Level1)
+{
+    auto rrc = std::make_shared<NotificationLiveViewContent>();
+    EXPECT_EQ(rrc->GetReplyButtonCount(), 0u);
+    EXPECT_TRUE(rrc->GetReplyButtons().empty());
+
+    auto button = MakeReplyButton("reply");
+    ASSERT_NE(button, nullptr);
+
+    EXPECT_FALSE(rrc->AddReplyButton(nullptr));
+    EXPECT_TRUE(rrc->AddReplyButton(button));
+    EXPECT_EQ(rrc->GetReplyButtonCount(), 1u);
+    ASSERT_EQ(rrc->GetReplyButtons().size(), 1u);
+    EXPECT_EQ(rrc->GetReplyButtons().front(), button);
+
+    std::vector<std::shared_ptr<NotificationActionButton>> buttons {nullptr, button, button};
+    rrc->SetReplyButtons(buttons);
+    EXPECT_EQ(rrc->GetReplyButtonCount(), 2u);
+
+    rrc->SetReplyButtons({});
+    EXPECT_EQ(rrc->GetReplyButtonCount(), 0u);
+}
+
+/**
+ * @tc.name: ReplyButtons_00002
+ * @tc.desc: Test the reply button count is capped at MAX_REPLY_BUTTONS on the write side.
+ * @tc.type: FUNC
+ * @tc.require: issue
+ */
+HWTEST_F(NotificationLiveViewContentTest, ReplyButtons_00002, Function | SmallTest | Level1)
+{
+    auto rrc = std::make_shared<NotificationLiveViewContent>();
+    for (uint32_t i = 0; i < NotificationLiveViewContent::MAX_REPLY_BUTTONS; ++i) {
+        EXPECT_TRUE(rrc->AddReplyButton(MakeReplyButton("reply" + std::to_string(i))));
+    }
+    EXPECT_EQ(rrc->GetReplyButtonCount(), NotificationLiveViewContent::MAX_REPLY_BUTTONS);
+
+    EXPECT_FALSE(rrc->AddReplyButton(MakeReplyButton("overflow")));
+    EXPECT_EQ(rrc->GetReplyButtonCount(), NotificationLiveViewContent::MAX_REPLY_BUTTONS);
+
+    std::vector<std::shared_ptr<NotificationActionButton>> tooMany;
+    for (uint32_t i = 0; i < NotificationLiveViewContent::MAX_REPLY_BUTTONS + 2; ++i) {
+        tooMany.emplace_back(MakeReplyButton("reply" + std::to_string(i)));
+    }
+    rrc->SetReplyButtons(tooMany);
+    EXPECT_EQ(rrc->GetReplyButtonCount(), NotificationLiveViewContent::MAX_REPLY_BUTTONS);
+}
+
+/**
+ * @tc.name: Dump_ReplyButtons_00001
+ * @tc.desc: Test Dump appends the reply button count only when buttons are present.
+ * @tc.type: FUNC
+ * @tc.require: issue
+ */
+HWTEST_F(NotificationLiveViewContentTest, Dump_ReplyButtons_00001, Function | SmallTest | Level1)
+{
+    auto rrc = std::make_shared<NotificationLiveViewContent>();
+    EXPECT_EQ(rrc->Dump().find("replyButtons"), std::string::npos);
+
+    ASSERT_TRUE(rrc->AddReplyButton(MakeReplyButton("reply")));
+    auto dump = rrc->Dump();
+    EXPECT_NE(dump.find("createPid_ = -1, replyButtons = 1}"), std::string::npos);
+}
+
+/**
+ * @tc.name: MarshallConvert_ReplyButtons_00001
+ * @tc.desc: Test reply buttons survive a Marshalling/Unmarshalling round trip.
+ * @tc.type: FUNC
+ * @tc.require: issue
+ */
+HWTEST_F(NotificationLiveViewContentTest, MarshallConvert_ReplyButtons_00001, Function | SmallTest | Level1)
+{
+    auto rrc = std::make_shared<NotificationLiveViewContent>();
+    rrc->SetLiveViewStatus(NotificationLiveViewContent::LiveViewStatus::LIVE_VIEW_INCREMENTAL_UPDATE);
+    ASSERT_TRUE(rrc->AddReplyButton(MakeReplyButton("agree")));
+    ASSERT_TRUE(rrc->AddReplyButton(MakeReplyButton("decline")));
+
+    Parcel parcel;
+    ASSERT_TRUE(rrc->Marshalling(parcel));
+
+    auto ptr = NotificationLiveViewContent::Unmarshalling(parcel);
+    ASSERT_NE(ptr, nullptr);
+    EXPECT_EQ(ptr->GetReplyButtonCount(), 2u);
+    auto buttons = ptr->GetReplyButtons();
+    ASSERT_EQ(buttons.size(), 2u);
+    EXPECT_EQ(buttons[0]->GetTitle(), "agree");
+    EXPECT_EQ(buttons[1]->GetTitle(), "decline");
+    delete ptr;
+}
+
+/**
+ * @tc.name: MarshallConvert_ReplyButtons_00002
+ * @tc.desc: Test a live view without reply buttons still marshals an empty button list.
+ * @tc.type: FUNC
+ * @tc.require: issue
+ */
+HWTEST_F(NotificationLiveViewContentTest, MarshallConvert_ReplyButtons_00002, Function | SmallTest | Level1)
+{
+    auto rrc = std::make_shared<NotificationLiveViewContent>();
+    Parcel parcel;
+    ASSERT_TRUE(rrc->Marshalling(parcel));
+
+    auto ptr = NotificationLiveViewContent::Unmarshalling(parcel);
+    ASSERT_NE(ptr, nullptr);
+    EXPECT_EQ(ptr->GetReplyButtonCount(), 0u);
+    delete ptr;
+}
+
+/**
+ * @tc.name: JsonConvert_ReplyButtons_00001
+ * @tc.desc: Test reply buttons survive a ToJson/FromJson round trip.
+ * @tc.type: FUNC
+ * @tc.require: issue
+ */
+HWTEST_F(NotificationLiveViewContentTest, JsonConvert_ReplyButtons_00001, Function | SmallTest | Level1)
+{
+    auto rrc = std::make_shared<NotificationLiveViewContent>();
+    ASSERT_TRUE(rrc->AddReplyButton(MakeReplyButton("agree")));
+
+    nlohmann::json jsonObject;
+    ASSERT_TRUE(rrc->ToJson(jsonObject));
+    const auto &jsonEnd = jsonObject.cend();
+    ASSERT_NE(jsonObject.find("replyButtons"), jsonEnd);
+    ASSERT_TRUE(jsonObject.at("replyButtons").is_array());
+    EXPECT_EQ(jsonObject.at("replyButtons").size(), 1u);
+
+    auto *ptr = NotificationLiveViewContent::FromJson(jsonObject);
+    ASSERT_NE(ptr, nullptr);
+    EXPECT_EQ(ptr->GetReplyButtonCount(), 1u);
+    auto buttons = ptr->GetReplyButtons();
+    ASSERT_EQ(buttons.size(), 1u);
+    EXPECT_EQ(buttons.front()->GetTitle(), "agree");
+    delete ptr;
+}
+
+/**
+ * @tc.name: JsonConvert_ReplyButtons_00002
+ * @tc.desc: Test ToJson omits replyButtons for a live view without buttons.
+ * @tc.type: FUNC
+ * @tc.require: issue
+ */
+HWTEST_F(NotificationLiveViewContentTest, JsonConvert_ReplyButtons_00002, Function | SmallTest | Level1)
+{
+    auto rrc = std::make_shared<NotificationLiveViewContent>();
+    nlohmann::json jsonObject;
+    ASSERT_TRUE(rrc->ToJson(jsonObject));
+    EXPECT_EQ(jsonObject.find("replyButtons"), jsonObject.cend());
+
+    auto *ptr = NotificationLiveViewContent::FromJson(jsonObject);
+    ASSERT_NE(ptr, nullptr);
+    EXPECT_EQ(ptr->GetReplyButtonCount(), 0u);
+    delete ptr;
+}
+
+/**
+ * @tc.name: ReadReplyButtonsFromJson_00001
+ * @tc.desc: Test FromJson ignores a non-array replyButtons value and drops extra buttons.
+ * @tc.type: FUNC
+ * @tc.require: issue
+ */
+HWTEST_F(NotificationLiveViewContentTest, ReadReplyButtonsFromJson_00001, Function | SmallTest | Level1)
+{
+    nlohmann::json notArray = nlohmann::json{{"replyButtons", "invalid"}};
+    auto *ptr = NotificationLiveViewContent::FromJson(notArray);
+    ASSERT_NE(ptr, nullptr);
+    EXPECT_EQ(ptr->GetReplyButtonCount(), 0u);
+    delete ptr;
+
+    nlohmann::json tooMany = nlohmann::json::array();
+    for (uint32_t i = 0; i < NotificationLiveViewContent::MAX_REPLY_BUTTONS + 2; ++i) {
+        tooMany.emplace_back(nlohmann::json{{"title", "reply" + std::to_string(i)}});
+    }
+    nlohmann::json jsonObject = nlohmann::json{{"replyButtons", tooMany}};
+    ptr = NotificationLiveViewContent::FromJson(jsonObject);
+    ASSERT_NE(ptr, nullptr);
+    EXPECT_EQ(ptr->GetReplyButtonCount(), NotificationLiveViewContent::MAX_REPLY_BUTTONS);
+    delete ptr;
+}
 }
 }

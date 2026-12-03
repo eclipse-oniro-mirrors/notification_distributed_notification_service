@@ -24,8 +24,10 @@
 #include "notification_sorting_map.h"
 #include "notification_subscriber.h"
 #include "ans_inner_errors.h"
+#include "ans_const_define.h"
 #include "errors.h"
 #include "notification_helper.h"
+#include "notification_operation_info.h"
 #include "ans_notification.h"
 #include "ans_service_errors.h"
 #include "notification_classification.h"
@@ -54,6 +56,15 @@ ErrCode NotificationHelper::IsGeofenceEnabled(bool &enabled)
     enabled = false;
     return ERR_OK;
 }
+
+/** @brief The least callback object the reply entry accepts; it is never invoked in these tests. */
+class StubOperationCallback : public IRemoteStub<IAnsOperationCallback> {
+public:
+    ErrCode OnOperationCallback(int32_t) override
+    {
+        return ERR_OK;
+    }
+};
 
 class NotificationHelperTest : public testing::Test {
 public:
@@ -1971,6 +1982,29 @@ HWTEST_F(NotificationHelperTest, RemoveAllNotificationsAsAdmin_00001, Function |
     NotificationHelper notificationHelper;
     ErrCode ret = notificationHelper.RemoveAllNotificationsAsAdmin(-1);
     EXPECT_EQ(ret, (int)ERR_ANS_INVALID_PARAM);
+}
+
+/**
+ * @tc.name: TriggerUserReply_00001
+ * @tc.desc: Test TriggerUserReply parameters: an empty or over-long operation name, a null operation
+ *           info and a null callback are each refused as 401 before anything reaches the service.
+ * @tc.type: FUNC
+ * @tc.require: issue
+ */
+HWTEST_F(NotificationHelperTest, TriggerUserReply_00001, Function | SmallTest | Level1)
+{
+    NotificationHelper notificationHelper;
+    sptr<NotificationOperationInfo> operationInfo = new (std::nothrow) NotificationOperationInfo();
+    ASSERT_NE(operationInfo, nullptr);
+    sptr<IAnsOperationCallback> callback = new (std::nothrow) StubOperationCallback();
+    ASSERT_NE(callback, nullptr);
+    EXPECT_EQ(notificationHelper.TriggerUserReply("", operationInfo, callback), (int)ERR_ANS_INVALID_PARAM);
+    EXPECT_EQ(notificationHelper.TriggerUserReply(std::string(204, 'a'), operationInfo, callback),
+        (int)ERR_ANS_INVALID_PARAM);
+    EXPECT_EQ(notificationHelper.TriggerUserReply(USER_REPLY_OPERATION_NAME, nullptr, callback),
+        (int)ERR_ANS_INVALID_PARAM);
+    EXPECT_EQ(notificationHelper.TriggerUserReply(USER_REPLY_OPERATION_NAME, operationInfo, nullptr),
+        (int)ERR_ANS_INVALID_PARAM);
 }
 }
 }

@@ -3550,6 +3550,12 @@ void NotificationRequest::IncrementalUpdateLiveview(const sptr<NotificationReque
     if (newLiveViewContent->GetExtensionWantAgent() == nullptr) {
         newLiveViewContent->SetExtensionWantAgent(oldExtensionWantAgent);
     }
+
+    // Reply buttons follow the same merge rule as extensionWantAgent (ARCH-DEC-011):
+    // an incremental update that does not carry replyButtons inherits the previous ones.
+    if (newLiveViewContent->GetReplyButtonCount() == 0) {
+        newLiveViewContent->SetReplyButtons(oldLiveViewContent->GetReplyButtons());
+    }
 }
 
 std::string NotificationRequest::GetBaseKey(const std::string &deviceId)

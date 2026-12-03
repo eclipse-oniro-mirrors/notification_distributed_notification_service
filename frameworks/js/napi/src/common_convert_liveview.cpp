@@ -14,6 +14,7 @@
  */
 
 #include "common.h"
+#include "ans_const_define.h"
 #include "ans_inner_errors.h"
 #include "ans_log_wrapper.h"
 #include "js_native_api.h"
@@ -447,6 +448,36 @@ napi_value Common::SetNotificationLiveViewContent(
         napi_set_named_property(env, result, "extensionWantAgent", wantAgent);
     } else {
         napi_set_named_property(env, result, "extensionWantAgent", NapiGetNull(env));
+    }
+    return SetNotificationLiveViewReplyButtons(env, liveViewContent, result);
+}
+
+napi_value Common::SetNotificationLiveViewReplyButtons(const napi_env &env,
+    const NotificationLiveViewContent *liveViewContent, napi_value &result)
+{
+    if (liveViewContent == nullptr) {
+        return NapiGetBoolean(env, true);
+    }
+    if (liveViewContent->GetReplyButtonCount() == 0) {
+        return NapiGetBoolean(env, true);
+    }
+    const auto replyButtons = liveViewContent->GetReplyButtons();
+    napi_value arr = nullptr;
+    napi_create_array(env, &arr);
+    uint32_t count = 0;
+    for (const auto& button : replyButtons) {
+        if (!button) {
+            continue;
+        }
+        napi_value buttonResult = nullptr;
+        napi_create_object(env, &buttonResult);
+        if (SetNotificationActionButton(env, button, buttonResult)) {
+            napi_set_element(env, arr, count, buttonResult);
+            count++;
+        }
+    }
+    if (count != 0) {
+        napi_set_named_property(env, result, "replyButtons", arr);
     }
     return NapiGetBoolean(env, true);
 }
@@ -1351,7 +1382,140 @@ napi_value Common::GetNotificationLiveViewContentDetailed(
         ANS_LOGD("no live view wantAgent");
         return nullptr;
     }
+    if (GetNotificationLiveViewReplyButtons(env, contentResult, liveViewContent) == nullptr) {
+        ANS_LOGE("invalid live view replyButtons");
+        return nullptr;
+    }
 
+    return NapiGetNull(env);
+}
+
+napi_value Common::GetNotificationLiveViewReplyButtons(const napi_env &env, const napi_value &value,
+    std::shared_ptr<NotificationLiveViewContent> &liveViewContent)
+{
+    if (!liveViewContent) {
+        ANS_LOGE("null liveViewContent");
+        return nullptr;
+    }
+    napi_value replyButtons = nullptr;
+    bool hasProperty = false;
+    NAPI_CALL(env, napi_has_named_property(env, value, "replyButtons", &hasProperty));
+    if (!hasProperty) {
+        return NapiGetNull(env);
+    }
+    NAPI_CALL(env, napi_get_named_property(env, value, "replyButtons", &replyButtons));
+    napi_valuetype valuetype = napi_undefined;
+    NAPI_CALL(env, napi_typeof(env, replyButtons, &valuetype));
+    if (valuetype == napi_undefined || valuetype == napi_null) {
+        return NapiGetNull(env);
+    }
+    bool isArray = false;
+    NAPI_CALL(env, napi_is_array(env, replyButtons, &isArray));
+    if (!isArray) {
+        ANS_LOGE("Property replyButtons is expected to be an array.");
+        std::string msg = "Incorrect parameter types. The type of replyButtons must be array.";
+        Common::NapiThrowLegacy(env, ERROR_PARAM_INVALID, msg);
+        return nullptr;
+    }
+    uint32_t length = 0;
+    NAPI_CALL(env, napi_get_array_length(env, replyButtons, &length));
+    if (length > NotificationLiveViewContent::MAX_REPLY_BUTTONS) {
+        // The limit is enforced at the SDK entry (2.1); extra buttons are a parameter error.
+        ANS_LOGE("replyButtons has %{public}u entries, at most %{public}u allowed.", length,
+            NotificationLiveViewContent::MAX_REPLY_BUTTONS);
+        std::string msg = "Parameter verification failed. At most three replyButtons are allowed.";
+        Common::NapiThrowLegacy(env, ERROR_PARAM_INVALID, msg);
+        return nullptr;
+    }
+    for (uint32_t i = 0; i < length; i++) {
+        napi_value button = nullptr;
+        NAPI_CALL(env, napi_get_element(env, replyButtons, i, &button));
+        NAPI_CALL(env, napi_typeof(env, button, &valuetype));
+        if (valuetype != napi_object) {
+            ANS_LOGE("Wrong argument type. Object expected.");
+            std::string msg = "Incorrect parameter types. The type of replyButtons must be object.";
+            Common::NapiThrowLegacy(env, ERROR_PARAM_INVALID, msg);
+            return nullptr;
+        }
+        std::shared_ptr<NotificationActionButton> pActionButton = nullptr;
+        if (GetNotificationLiveViewReplyButtonDetailed(env, button, pActionButton) == nullptr) {
+            return nullptr;
+        }
+        if (!liveViewContent->AddReplyButton(pActionButton)) {
+            ANS_LOGE("failed to add reply button");
+            return nullptr;
+        }
+    }
+    return NapiGetNull(env);
+}
+
+napi_value Common::GetNotificationLiveViewReplyButtonDetailed(const napi_env &env, const napi_value &button,
+    std::shared_ptr<NotificationActionButton> &pActionButton)
+{
+    napi_value value = nullptr;
+    napi_valuetype valuetype = napi_undefined;
+    bool hasProperty = false;
+    size_t strLen = 0;
+    NAPI_CALL(env, napi_has_named_property(env, button, "title", &hasProperty));
+    if (!hasProperty) {
+        std::string msg = "Mandatory parameters are left unspecified. title is required.";
+        Common::NapiThrowLegacy(env, ERROR_PARAM_INVALID, msg);
+        return nullptr;
+    }
+    NAPI_CALL(env, napi_get_named_property(env, button, "title", &value));
+    NAPI_CALL(env, napi_typeof(env, value, &valuetype));
+    if (valuetype != napi_string) {
+        std::string msg = "Incorrect parameter types. The type of title must be string.";
+        Common::NapiThrowLegacy(env, ERROR_PARAM_INVALID, msg);
+        return nullptr;
+    }
+    char title[STR_MAX_SIZE] = {0};
+    NAPI_CALL(env, napi_get_value_string_utf8(env, value, nullptr, 0, &strLen));
+    if (strLen > static_cast<size_t>(OHOS::Notification::USER_REPLY_MAX_SHORT_STRING_LEN)) {
+        std::string msg = "Parameter verification failed. The length of title must be within the limit.";
+        Common::NapiThrowLegacy(env, ERROR_PARAM_INVALID, msg);
+        return nullptr;
+    }
+    NAPI_CALL(env, napi_get_value_string_utf8(env, value, title, STR_MAX_SIZE - 1, &strLen));
+    if (strLen == 0) {
+        std::string msg = "Parameter verification failed. title cannot be empty.";
+        Common::NapiThrowLegacy(env, ERROR_PARAM_INVALID, msg);
+        return nullptr;
+    }
+    NAPI_CALL(env, napi_has_named_property(env, button, "wantAgent", &hasProperty));
+    if (!hasProperty) {
+        std::string msg = "Mandatory parameters are left unspecified. wantAgent is required.";
+        Common::NapiThrowLegacy(env, ERROR_PARAM_INVALID, msg);
+        return nullptr;
+    }
+    NAPI_CALL(env, napi_get_named_property(env, button, "wantAgent", &value));
+    NAPI_CALL(env, napi_typeof(env, value, &valuetype));
+    if (valuetype != napi_object) {
+        std::string msg = "Incorrect parameter types. The type of wantAgent must be object.";
+        Common::NapiThrowLegacy(env, ERROR_PARAM_INVALID, msg);
+        return nullptr;
+    }
+    AbilityRuntime::WantAgent::WantAgent* wantAgentPtr = nullptr;
+    napi_unwrap(env, value, reinterpret_cast<void**>(&wantAgentPtr));
+    if (wantAgentPtr == nullptr) {
+        ANS_LOGE("null wantAgent");
+        std::string msg = "Parameter verification failed. wantAgent must be a WantAgent object.";
+        Common::NapiThrowLegacy(env, ERROR_PARAM_INVALID, msg);
+        return nullptr;
+    }
+    std::shared_ptr<AbilityRuntime::WantAgent::WantAgent> wantAgent =
+        std::make_shared<AbilityRuntime::WantAgent::WantAgent>(*wantAgentPtr);
+    pActionButton = NotificationActionButton::Create(nullptr, title, wantAgent);
+    if (!pActionButton) {
+        ANS_LOGE("failed to create reply button");
+        return nullptr;
+    }
+    if (GetNotificationActionButtonsDetailedByExtras(env, button, pActionButton) == nullptr) {
+        return nullptr;
+    }
+    if (GetNotificationUserInput(env, button, pActionButton) == nullptr) {
+        return nullptr;
+    }
     return NapiGetNull(env);
 }
 

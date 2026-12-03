@@ -52,6 +52,21 @@ constexpr int32_t MAX_BUNDLE_LIST_SIZE = 1000;
 constexpr uint32_t MAX_SLOT_SIZE = 1000;
 constexpr uint32_t MAX_VIBRATION_VALUES_SIZE = 1000;
 constexpr uint32_t MAX_EXTENSION_SUBSCRIPTION_INFO_SIZE = 1000;
+/**
+ * Client-side timeout of triggerUserReply (OPEN-022): the server total is 20 s, plus a 5 s margin.
+ */
+constexpr int64_t USER_REPLY_SDK_TIMEOUT_MS = 25000;
+/**
+ * Length limits of triggerUserReply parameters (UTF-8 bytes, OPEN-034); shared by NAPI/ANI/service.
+ */
+constexpr int32_t USER_REPLY_MAX_SHORT_STRING_LEN = STR_MAX_SIZE - 1;
+constexpr int32_t USER_REPLY_MAX_USER_INPUT_LEN = 1027;
+/**
+ * The operationName of the live view reply scenario. triggerUserReply is shared by several scenarios
+ * and uses operationName to tell them apart; this is the one supported today. The supported set is
+ * owned by the service (SUPPORTED_OPERATIONS), not by the SDK or the bindings.
+ */
+constexpr char USER_REPLY_OPERATION_NAME[] = "com.ohos.liveview.userReply";
 
 constexpr int32_t DEFAULT_UID = 0;
 constexpr int32_t INVALID_USER_ID = -1;

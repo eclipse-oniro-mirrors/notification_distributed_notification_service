@@ -14,6 +14,7 @@
  */
 
 #include "notification_live_view_content.h"
+#include <algorithm>
 #include <string>
 #include "ans_image_util.h"
 #include "ans_common_utils.h"
@@ -26,6 +27,7 @@
 namespace OHOS {
 namespace Notification {
 const uint32_t NotificationLiveViewContent::MAX_VERSION {0xffffffff};
+const uint32_t NotificationLiveViewContent::MAX_REPLY_BUTTONS {3};
 void NotificationLiveViewContent::SetLiveViewStatus(const LiveViewStatus status)
 {
     liveViewStatus_ = status;
@@ -134,14 +136,123 @@ std::string NotificationLiveViewContent::Dump()
     }
     pictureStr += "}";
 
+    std::string replyButtonsStr;
+    if (!replyButtons_.empty()) {
+        replyButtonsStr = ", replyButtons = " + std::to_string(replyButtons_.size());
+    }
     return "NotificationLiveViewContent{ " + NotificationBasicContent::Dump() +
         ", status = " + std::to_string(static_cast<int32_t>(liveViewStatus_)) + ", version = " +
         std::to_string(static_cast<int32_t>(version_)) + ", extraInfo = " + extraStr +
         ", isOnlyLocalUpdate_ = " + (GetIsOnlyLocalUpdate()?"true":"false") + pictureStr +
         ", extensionWantAgent_ = " + (extensionWantAgent_ ? "not null" : "null") +
         ", removeOnProcessExitState_ = " + std::to_string(static_cast<uint32_t>(removeOnProcessExitState_)) +
-        ", createPid_ = " + std::to_string(createPid_) +
+        ", createPid_ = " + std::to_string(createPid_) + replyButtonsStr +
         "}";
+}
+
+void NotificationLiveViewContent::SetReplyButtons(
+    const std::vector<std::shared_ptr<NotificationActionButton>> &replyButtons)
+{
+    replyButtons_.clear();
+    for (const auto &button : replyButtons) {
+        AddReplyButton(button);
+    }
+}
+
+bool NotificationLiveViewContent::AddReplyButton(const std::shared_ptr<NotificationActionButton> &replyButton)
+{
+    if (!replyButton) {
+        ANS_LOGW("null replyButton");
+        return false;
+    }
+    if (replyButtons_.size() >= MAX_REPLY_BUTTONS) {
+        ANS_LOGW("reply buttons have been already added up to %{public}u", MAX_REPLY_BUTTONS);
+        return false;
+    }
+    replyButtons_.emplace_back(replyButton);
+    return true;
+}
+
+std::vector<std::shared_ptr<NotificationActionButton>> NotificationLiveViewContent::GetReplyButtons() const
+{
+    return replyButtons_;
+}
+
+size_t NotificationLiveViewContent::GetReplyButtonCount() const
+{
+    return replyButtons_.size();
+}
+
+bool NotificationLiveViewContent::MarshallingReplyButtons(Parcel &parcel) const
+{
+    uint64_t count = std::min<uint64_t>(replyButtons_.size(), MAX_REPLY_BUTTONS);
+    if (!parcel.WriteUint64(count)) {
+        ANS_LOGE("Failed to write the size of replyButtons");
+        return false;
+    }
+    for (uint64_t i = 0; i < count; ++i) {
+        if (!parcel.WriteParcelable(replyButtons_[i].get())) {
+            ANS_LOGE("Failed to write replyButton");
+            return false;
+        }
+    }
+    return true;
+}
+
+bool NotificationLiveViewContent::ReadReplyButtonsFromParcel(Parcel &parcel)
+{
+    uint64_t count = 0;
+    if (!parcel.ReadUint64(count)) {
+        ANS_LOGE("Failed to read the size of replyButtons");
+        return false;
+    }
+
+    count = std::min<uint64_t>(count, MAX_REPLY_BUTTONS);
+    for (uint64_t i = 0; i < count; ++i) {
+        auto button = std::shared_ptr<NotificationActionButton>(
+            parcel.ReadParcelable<NotificationActionButton>());
+        if (!button) {
+            ANS_LOGE("Failed to read replyButton");
+            return false;
+        }
+        replyButtons_.emplace_back(button);
+    }
+    return true;
+}
+
+bool NotificationLiveViewContent::ReplyButtonsToJson(nlohmann::json &jsonObject) const
+{
+    if (replyButtons_.empty()) {
+        return true;
+    }
+    nlohmann::json buttonsArr = nlohmann::json::array();
+    for (const auto &button : replyButtons_) {
+        if (!button) {
+            continue;
+        }
+        nlohmann::json buttonObj;
+        if (!button->ToJson(buttonObj)) {
+            ANS_LOGE("Cannot convert replyButton to JSON");
+            return false;
+        }
+        buttonsArr.emplace_back(buttonObj);
+    }
+
+    jsonObject["replyButtons"] = buttonsArr;
+    return true;
+}
+
+void NotificationLiveViewContent::ReadReplyButtonsFromJson(const nlohmann::json &jsonObject)
+{
+    const auto &jsonEnd = jsonObject.cend();
+    if (jsonObject.find("replyButtons") == jsonEnd || !jsonObject.at("replyButtons").is_array()) {
+        return;
+    }
+    for (const auto &buttonObj : jsonObject.at("replyButtons")) {
+        auto button = std::shared_ptr<NotificationActionButton>(
+            NotificationActionButton::FromJson(buttonObj));
+        AddReplyButton(button);
+    }
 }
 
 bool NotificationLiveViewContent::PictureToJson(nlohmann::json &jsonObject) const
@@ -183,6 +294,9 @@ bool NotificationLiveViewContent::ToJson(nlohmann::json &jsonObject) const
     }
     jsonObject["removeState"] = static_cast<uint32_t>(removeOnProcessExitState_);
     jsonObject["createPid"] = createPid_;
+    if (!ReplyButtonsToJson(jsonObject)) {
+        return false;
+    }
     return PictureToJson(jsonObject);
 }
 
@@ -276,6 +390,7 @@ NotificationLiveViewContent *NotificationLiveViewContent::FromJson(const nlohman
     if (jsonObject.find("createPid") != jsonEnd && jsonObject.at("createPid").is_number_integer()) {
         pContent->createPid_ = jsonObject.at("createPid").get<int32_t>();
     }
+    pContent->ReadReplyButtonsFromJson(jsonObject);
     return pContent;
 }
 
@@ -329,7 +444,10 @@ bool NotificationLiveViewContent::Marshalling(Parcel &parcel) const
         ANS_LOGE("Failed to write the remove on process exis state");
         return false;
     }
-    return MarshallingCreatePid(parcel);
+    if (!MarshallingCreatePid(parcel)) {
+        return false;
+    }
+    return MarshallingReplyButtons(parcel);
 }
 
 bool NotificationLiveViewContent::MarshallingCreatePid(Parcel &parcel) const
@@ -432,7 +550,7 @@ bool NotificationLiveViewContent::ReadTrailingFieldsFromParcel(Parcel &parcel)
         ANS_LOGE("Failed to read createPid");
         return false;
     }
-    return true;
+    return ReadReplyButtonsFromParcel(parcel);
 }
 
 bool NotificationLiveViewContent::ReadPictureMapFromParcel(Parcel &parcel)

@@ -21,6 +21,7 @@
 namespace OHOS {
 namespace NotificationSubScribeSts {
 ani_object AniDistributeOperation(ani_env *env, ani_string hashcode, ani_object operationInfo);
+ani_object AniTriggerUserReply(ani_env *env, ani_string operationName, ani_string hashcode, ani_object operationInfo);
 void AniSubScribeRegistryInit(ani_env *env);
 }
 }

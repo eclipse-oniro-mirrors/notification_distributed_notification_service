@@ -84,6 +84,11 @@
     _ZTVN4OHOS12Notification5Infra*;
     _ZTIN4OHOS12Notification5Infra*;
     _ZTTN4OHOS12Notification5Infra*;
+    # User operation adapters (unmangled extern "C" factories; vtables are covered by the wildcard above)
+    CreateAnsCallAdapter;
+    CreateAnsProcessQueryAdapter;
+    CreateAnsScheduleReportAdapter;
+    CreateAnsWakeLockAdapter;
     _fini;
     _init;
   local:

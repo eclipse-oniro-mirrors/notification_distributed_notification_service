@@ -32,6 +32,7 @@
 #undef private
 #undef protected
 #include "ians_dialog_callback.h"
+#include "ans_const_define.h"
 #include "ans_inner_errors.h"
 #include "ans_service_errors.h"
 #include "ipc_types.h"
@@ -976,6 +977,13 @@ public:
         return ERR_ANS_INNER_INVALID_PARAM;
     }
 
+    ErrCode TriggerUserReply(const std::string& operationName,
+        const sptr<NotificationOperationInfo>& operationInfo,
+        const sptr<IAnsOperationCallback>& operationCallback) override
+    {
+        return ERR_ANS_INNER_INVALID_PARAM;
+    }
+
     ErrCode ReplyDistributeOperation(const std::string& hashCode, const int32_t result) override
     {
         return ERR_ANS_INNER_INVALID_PARAM;
@@ -1699,5 +1707,122 @@ HWTEST_F(AnsNotificationBranchTest, RegisterSwingCallback_Concurrent_0100, Funct
     EXPECT_EQ(static_cast<int32_t>(ret), static_cast<int32_t>(ERR_ANS_INNER_INVALID_PARAM));
 }
 #endif
+
+class MockUserReplyCallback : public IRemoteStub<IAnsOperationCallback> {
+public:
+    ErrCode OnOperationCallback(int32_t operationResult) override
+    {
+        return ERR_OK;
+    }
+};
+
+/*
+ * @tc.name: TriggerUserReply_0100
+ * @tc.desc: Test TriggerUserReply with an empty operation name.
+ * @tc.type: FUNC
+ */
+HWTEST_F(AnsNotificationBranchTest, TriggerUserReply_0100, Function | MediumTest | Level1)
+{
+    auto ansNotification = std::make_shared<AnsNotification>();
+    ASSERT_NE(ansNotification, nullptr);
+    sptr<NotificationOperationInfo> operationInfo = new (std::nothrow) NotificationOperationInfo();
+    sptr<IAnsOperationCallback> callback = new (std::nothrow) MockUserReplyCallback();
+    EXPECT_EQ(ansNotification->TriggerUserReply("", operationInfo, callback), ERR_ANS_INNER_INVALID_PARAM);
+}
+
+/*
+ * @tc.name: TriggerUserReply_0200
+ * @tc.desc: Test TriggerUserReply with a null operationInfo.
+ * @tc.type: FUNC
+ */
+HWTEST_F(AnsNotificationBranchTest, TriggerUserReply_0200, Function | MediumTest | Level1)
+{
+    auto ansNotification = std::make_shared<AnsNotification>();
+    ASSERT_NE(ansNotification, nullptr);
+    sptr<NotificationOperationInfo> operationInfo = nullptr;
+    sptr<IAnsOperationCallback> callback = new (std::nothrow) MockUserReplyCallback();
+    EXPECT_EQ(ansNotification->TriggerUserReply(USER_REPLY_OPERATION_NAME, operationInfo, callback), ERR_ANS_INNER_INVALID_PARAM);
+}
+
+/*
+ * @tc.name: TriggerUserReply_0300
+ * @tc.desc: Test TriggerUserReply with a null callback.
+ * @tc.type: FUNC
+ */
+HWTEST_F(AnsNotificationBranchTest, TriggerUserReply_0300, Function | MediumTest | Level1)
+{
+    auto ansNotification = std::make_shared<AnsNotification>();
+    ASSERT_NE(ansNotification, nullptr);
+    sptr<NotificationOperationInfo> operationInfo = new (std::nothrow) NotificationOperationInfo();
+    sptr<IAnsOperationCallback> callback = nullptr;
+    EXPECT_EQ(ansNotification->TriggerUserReply(USER_REPLY_OPERATION_NAME, operationInfo, callback), ERR_ANS_INNER_INVALID_PARAM);
+}
+
+/*
+ * @tc.name: TriggerUserReply_0400
+ * @tc.desc: Test TriggerUserReply when the manager proxy is not connected.
+ * @tc.type: FUNC
+ */
+HWTEST_F(AnsNotificationBranchTest, TriggerUserReply_0400, Function | MediumTest | Level1)
+{
+    auto ansNotification = std::make_shared<AnsNotification>();
+    ASSERT_NE(ansNotification, nullptr);
+    sptr<NotificationOperationInfo> operationInfo = new (std::nothrow) NotificationOperationInfo();
+    sptr<IAnsOperationCallback> callback = new (std::nothrow) MockUserReplyCallback();
+    EXPECT_EQ(ansNotification->TriggerUserReply(USER_REPLY_OPERATION_NAME, operationInfo, callback), ERR_ANS_INNER_SERVICE_NOT_CONNECTED);
+}
+
+/*
+ * @tc.name: TriggerUserReply_0500
+ * @tc.desc: Test TriggerUserReply forwards to the manager proxy and returns its result.
+ * @tc.type: FUNC
+ */
+HWTEST_F(AnsNotificationBranchTest, TriggerUserReply_0500, Function | MediumTest | Level1)
+{
+    auto ansNotification = std::make_shared<AnsNotification>();
+    ASSERT_NE(ansNotification, nullptr);
+    sptr<MockAnsManagerInterface> mockProxy =
+        sptr<MockAnsManagerInterface>(new (std::nothrow) MockAnsManagerInterface());
+    ON_CALL(*mockSAMgr_, GetSystemAbility(testing::_)).WillByDefault(Return(mockProxy));
+    sptr<NotificationOperationInfo> operationInfo = new (std::nothrow) NotificationOperationInfo();
+    sptr<IAnsOperationCallback> callback = new (std::nothrow) MockUserReplyCallback();
+    EXPECT_EQ(ansNotification->TriggerUserReply(USER_REPLY_OPERATION_NAME, operationInfo, callback), ERR_ANS_INNER_INVALID_PARAM);
+}
+
+/*
+ * @tc.name: TriggerUserReply_0600
+ * @tc.desc: Test TriggerUserReply rejects an over-long operation name; the set of supported scenarios
+ *           is not known to the SDK and is checked by the service instead.
+ * @tc.type: FUNC
+ */
+HWTEST_F(AnsNotificationBranchTest, TriggerUserReply_0600, Function | MediumTest | Level1)
+{
+    auto ansNotification = std::make_shared<AnsNotification>();
+    ASSERT_NE(ansNotification, nullptr);
+    sptr<NotificationOperationInfo> operationInfo = new (std::nothrow) NotificationOperationInfo();
+    sptr<IAnsOperationCallback> callback = new (std::nothrow) MockUserReplyCallback();
+    std::string operationName(static_cast<size_t>(USER_REPLY_MAX_SHORT_STRING_LEN) + 1, 'a');
+    EXPECT_EQ(ansNotification->TriggerUserReply(operationName, operationInfo, callback),
+        ERR_ANS_INNER_INVALID_PARAM);
+}
+
+/*
+ * @tc.name: TriggerUserReply_0700
+ * @tc.desc: Test TriggerUserReply forwards any well-formed operation name, including one this build
+ *           does not know yet, and fails only because no manager proxy is connected. This keeps the
+ *           scenario set extensible without a SDK change.
+ * @tc.type: FUNC
+ */
+HWTEST_F(AnsNotificationBranchTest, TriggerUserReply_0700, Function | MediumTest | Level1)
+{
+    auto ansNotification = std::make_shared<AnsNotification>();
+    ASSERT_NE(ansNotification, nullptr);
+    sptr<NotificationOperationInfo> operationInfo = new (std::nothrow) NotificationOperationInfo();
+    sptr<IAnsOperationCallback> callback = new (std::nothrow) MockUserReplyCallback();
+    EXPECT_EQ(ansNotification->TriggerUserReply(USER_REPLY_OPERATION_NAME, operationInfo, callback),
+        ERR_ANS_INNER_SERVICE_NOT_CONNECTED);
+    EXPECT_EQ(ansNotification->TriggerUserReply("com.example.futureScene", operationInfo, callback),
+        ERR_ANS_INNER_SERVICE_NOT_CONNECTED);
+}
 }  // namespace Notification
 }  // namespace OHOS

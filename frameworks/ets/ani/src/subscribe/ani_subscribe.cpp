@@ -16,6 +16,7 @@
 
 #include <thread>
 #include <iostream>
+#include "ans_const_define.h"
 #include "ans_notification.h"
 #include "ans_service_errors.h"
 #include "ani_remove.h"
@@ -36,6 +37,9 @@ static const char *REMOVE_FOR_HASHCODES_SIGNATURE =
     "C{std.core.Array}C{@ohos.notificationSubscribe.notificationSubscribe.RemoveReason}:";
 static const char *DISTRIBUTE_OPERATION_SIGNATURE =
     "C{std.core.String}C{@ohos.notificationSubscribe.notificationSubscribe.OperationInfo}:C{std.core.Promise}";
+static const char *TRIGGER_USER_REPLY_SIGNATURE =
+    "C{std.core.String}C{std.core.String}"
+    "C{@ohos.notificationSubscribe.notificationSubscribe.OperationInfo}:C{std.core.Promise}";
 static const char *SUBSCRIBE_SIGNATURE =
    "C{notification.notificationSubscriber.NotificationSubscriber}"
    "C{notification.notificationSubscribeInfo.NotificationSubscribeInfo}:";
@@ -47,6 +51,50 @@ static const char *REMOVEALL_FOR_BUNDLEOPTION_SIGNATURE =
    "C{notification.NotificationCommonDef.BundleOption}:";
 static const char *REMOVEALL_FOR_USERID_STGNATURE = "i:";
 static const char *REMOVEALL_SIGNATURE = ":";
+
+ani_object AniTriggerUserReply(ani_env *env, ani_string operationName, ani_string hashcode, ani_object operationInfo)
+{
+    std::string operationNameStr;
+    auto info = NotificationSts::GetOperationInfoForTriggerUserReply(env, operationName, hashcode, operationInfo,
+        operationNameStr);
+    if (info == nullptr) {
+        ANS_LOGE("triggerUserReply: invalid parameters");
+        NotificationSts::ThrowErrorWithInvalidParam(env);
+        return nullptr;
+    }
+    ani_object aniPromise {};
+    ani_resolver aniResolver {};
+    if (ANI_OK != env->Promise_New(&aniResolver, &aniPromise)) {
+        ANS_LOGE("Promise_New failed");
+        return nullptr;
+    }
+    ani_vm *vm = nullptr;
+    if (ANI_OK != env->GetVM(&vm)) {
+        ANS_LOGE("env GetVM failed");
+        ani_error rejection = static_cast<ani_error>(
+            NotificationSts::CreateError(env, OHOS::Notification::ERR_ANS_INNER_TASK_ERR));
+        env->PromiseResolver_Reject(aniResolver, rejection);
+        return aniPromise;
+    }
+    sptr<NotificationSts::StsUserReplyCallback> callback =
+        new (std::nothrow) NotificationSts::StsUserReplyCallback(aniPromise, aniResolver);
+    if (callback == nullptr) {
+        ANS_LOGE("create callback object failed");
+        ani_error rejection = static_cast<ani_error>(
+            NotificationSts::CreateError(env, OHOS::Notification::ERR_ANS_INNER_NO_MEMORY));
+        env->PromiseResolver_Reject(aniResolver, rejection);
+        return aniPromise;
+    }
+    callback->SetVm(vm);
+    OHOS::Notification::InnerErrorCode result =
+        AnsNotification::GetInstance()->TriggerUserReply(operationNameStr, info, callback);
+    if (result != ERR_OK) {
+        callback->OnStsOperationCallback(env, result);
+        return aniPromise;
+    }
+    callback->StartLocalTimeout(OHOS::Notification::USER_REPLY_SDK_TIMEOUT_MS);
+    return aniPromise;
+}
 
 ani_object AniDistributeOperation(ani_env *env, ani_string hashcode, ani_object operationInfo)
 {
@@ -135,6 +183,8 @@ void AniSubScribeRegistryInit(ani_env *env)
             REMOVE_FOR_HASHCODES_SIGNATURE, reinterpret_cast<void *>(AniRemoveForHashCodes)},
         ani_native_function {"nativeDistributeOperation",
             DISTRIBUTE_OPERATION_SIGNATURE, reinterpret_cast<void *>(AniDistributeOperation)},
+        ani_native_function {"nativeTriggerUserReply",
+            TRIGGER_USER_REPLY_SIGNATURE, reinterpret_cast<void *>(AniTriggerUserReply)},
         ani_native_function {"nativeSubscribe", SUBSCRIBE_SIGNATURE, reinterpret_cast<void *>(AniSubscribe)},
         ani_native_function {"nativeSubscribeNotification", SUBSCRIBE_NOTIFICATION,
             reinterpret_cast<void *>(AniSubscribeNotification)},

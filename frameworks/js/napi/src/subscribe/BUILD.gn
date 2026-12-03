@@ -49,6 +49,7 @@ ohos_shared_library("notificationsubscribe") {
 
   sources = [
     "../distributed_operation_callback.cpp",
+    "../user_reply_callback.cpp",
     "../uv_queue.cpp",
     "init_module.cpp",
     "napi_remove.cpp",
@@ -58,8 +59,8 @@ ohos_shared_library("notificationsubscribe") {
   version_script = "libnotificationsubscribe.map"
 
   deps = [
-    "${frameworks_path}/js/napi:notification_napi_common",
     "${frameworks_module_ans_path}:ans_innerkits",
+    "${frameworks_path}/js/napi:notification_napi_common",
   ]
 
   external_deps = [
@@ -77,13 +78,13 @@ ohos_shared_library("notificationsubscribe") {
     "image_framework:image",
     "image_framework:image_source",
     "image_framework:pixelmap",
-    "resource_management:librawfile",
     "ipc:ipc_single",
     "libuv:uv",
     "napi:ace_napi",
     "node:node_header_notice",
     "os_account:os_account_innerkits",
     "relational_store:native_rdb",
+    "resource_management:librawfile",
   ]
 
   relative_install_dir = "module"

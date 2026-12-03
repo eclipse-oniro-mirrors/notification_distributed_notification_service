@@ -502,4 +502,8 @@ interface OHOS.Notification.IAnsManager {
     void GetNotificationSwitchLimitedBundles([in] int userId, [out] OrderedMap<String, boolean> switchLimited);
 
     void GetSilentAuthNotificationBundles([in] int userId, [out] String[] bundleList);
+
+    void TriggerUserReply([in] String operationName,
+        [in] null_sptr<NotificationOperationInfo> operationInfo,
+        [in] IAnsOperationCallback operationCallback);
 }

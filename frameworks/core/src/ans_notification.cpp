@@ -3326,6 +3326,27 @@ InnerErrorCode AnsNotification::ReplyDistributeOperation(const std::string& hash
     return static_cast<InnerErrorCode>(proxy->ReplyDistributeOperation(hashCode, result));
 }
 
+InnerErrorCode AnsNotification::TriggerUserReply(const std::string& operationName,
+    const sptr<NotificationOperationInfo>& operationInfo, const sptr<IAnsOperationCallback> &callback)
+{
+    NOTIFICATION_HITRACE(HITRACE_TAG_NOTIFICATION);
+    if (operationName.empty() || operationInfo == nullptr || callback == nullptr) {
+        ANS_LOGE("invalid operationName or null operationInfo or null callback");
+        return ERR_ANS_INNER_INVALID_PARAM;
+    }
+    if (operationName.size() > static_cast<size_t>(USER_REPLY_MAX_SHORT_STRING_LEN)) {
+        ANS_LOGE("operationName is too long, length %{public}zu.", operationName.size());
+        return ERR_ANS_INNER_INVALID_PARAM;
+    }
+
+    sptr<IAnsManager> proxy = GetAnsManagerProxy();
+    if (!proxy) {
+        ANS_LOGE("GetAnsManagerProxy fail.");
+        return ERR_ANS_INNER_SERVICE_NOT_CONNECTED;
+    }
+    return static_cast<InnerErrorCode>(proxy->TriggerUserReply(operationName, operationInfo, callback));
+}
+
 InnerErrorCode AnsNotification::GetNotificationRequestByHashCode(
     const std::string& hashCode, sptr<NotificationRequest>& notificationRequest)
 {
