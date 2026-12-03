@@ -131,7 +131,6 @@ extern "C" int LLVMFuzzerTestOneInput(const uint8_t* data, size_t size)
     };
     MockRandomToken(&fdp, requestPermission);
     OHOS::Notification::DoSomethingInterestingWithMyAPI(&fdp);
-    constexpr int32_t sleepMs = 10;
-    std::this_thread::sleep_for(std::chrono::milliseconds(sleepMs));
+    // No fixed sleep: maximize fuzzer throughput
     return 0;
 }

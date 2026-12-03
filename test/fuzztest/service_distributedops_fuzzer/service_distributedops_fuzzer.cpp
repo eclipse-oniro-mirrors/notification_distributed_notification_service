@@ -29,7 +29,6 @@ namespace {
     constexpr int32_t MAX_HASHCODES_SECONDARY = 3;
     constexpr int32_t SLOT_TYPE_MIN = 0;
     constexpr int32_t SLOT_TYPE_MAX = 6;
-    constexpr int32_t FUZZER_SLEEP_MS = 10;
     constexpr int32_t FUZZER_RETURN_SUCCESS = 0;
 }
 
@@ -114,6 +113,6 @@ extern "C" int LLVMFuzzerTestOneInput(const uint8_t* data, size_t size)
     };
     MockRandomToken(&fdp, requestPermission);
     OHOS::Notification::DoSomethingInterestingWithMyAPI(&fdp);
-    std::this_thread::sleep_for(std::chrono::milliseconds(FUZZER_SLEEP_MS));
+    // No fixed sleep: maximize fuzzer throughput
     return FUZZER_RETURN_SUCCESS;
 }
