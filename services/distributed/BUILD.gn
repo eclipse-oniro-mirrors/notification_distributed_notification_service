@@ -130,6 +130,7 @@ ohos_shared_library("libdans") {
     "src/tlv_box/remove_all_distributed_box.cpp",
     "src/tlv_box/remove_box.cpp",
     "src/tlv_box/request_box.cpp",
+    "src/tlv_box/utf8_utils.cpp",
     "src/tlv_box/response_box.cpp",
     "src/tlv_box/state_box.cpp",
     "src/tlv_box/tlv_box.cpp",

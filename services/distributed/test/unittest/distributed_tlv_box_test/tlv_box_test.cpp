@@ -24,6 +24,7 @@
 #include "batch_remove_box.h"
 #include "notification_sync_box.h"
 #include "request_box.h"
+#include "utf8_utils.h"
 #include "response_box.h"
 #include "state_box.h"
 #include "ans_log_wrapper.h"
@@ -355,6 +356,90 @@ HWTEST_F(TlvBoxTest, TlvBoxTest_0105, Function | SmallTest | Level1)
     EXPECT_EQ(strinigData, "peer_device");
     EXPECT_EQ(matchBox.GetLocalDeviceId(strinigData), true);
     EXPECT_EQ(strinigData, "local_device");
+}
+
+/**
+ * @tc.name   : UTF-8 truncation keeps Chinese characters intact.
+ * @tc.number : TlvBoxTest_0118
+ * @tc.desc   : test byte-limited truncation for Chinese title and content.
+ */
+HWTEST_F(TlvBoxTest, TlvBoxTest_0118, Function | SmallTest | Level1)
+{
+    const std::string chinese = "\xE4\xB8\xAD";  // "中"
+    std::string title;
+    for (int32_t i = 0; i < 67; ++i) {
+        title += chinese;
+    }
+    std::string out = Utf8Utils::TruncateByBytes(title, 200);
+    EXPECT_EQ(out.size(), 198U);
+    EXPECT_EQ(out, title.substr(0, 198));
+
+    std::string fullTitle;
+    for (int32_t i = 0; i < 200; ++i) {
+        fullTitle += chinese;
+    }
+    out = Utf8Utils::TruncateByBytes(fullTitle, 200);  // 600 bytes, keeps 66 characters
+    EXPECT_EQ(out.size(), 198U);
+    EXPECT_EQ(out, title.substr(0, 198));
+
+    std::string text;
+    for (int32_t i = 0; i < 134; ++i) {
+        text += chinese;
+    }
+    out = Utf8Utils::TruncateByBytes(text, 400);
+    EXPECT_EQ(out.size(), 399U);
+    EXPECT_EQ(out, text.substr(0, 399));
+}
+
+/**
+ * @tc.name   : UTF-8 truncation handles ASCII and four-byte characters.
+ * @tc.number : TlvBoxTest_0119
+ * @tc.desc   : test byte-limited truncation for ASCII, emoji and mixed content.
+ */
+HWTEST_F(TlvBoxTest, TlvBoxTest_0119, Function | SmallTest | Level1)
+{
+    std::string ascii(200, 'a');
+    EXPECT_EQ(Utf8Utils::TruncateByBytes(ascii, 200), ascii);
+
+    const std::string emoji = "\xF0\x9F\x98\x80";  // 4-byte character
+    std::string emojiTitle;
+    for (int32_t i = 0; i < 51; ++i) {
+        emojiTitle += emoji;
+    }
+    std::string out = Utf8Utils::TruncateByBytes(emojiTitle, 200);
+    EXPECT_EQ(out.size(), 200U);
+    EXPECT_EQ(out, emojiTitle.substr(0, 200));
+
+    std::string mixed(199, 'b');
+    mixed += "\xE4\xB8\xAD";
+    EXPECT_EQ(Utf8Utils::TruncateByBytes(mixed, 200), std::string(199, 'b'));
+}
+
+/**
+ * @tc.name   : UTF-8 truncation handles boundaries and invalid input.
+ * @tc.number : TlvBoxTest_0120
+ * @tc.desc   : test no truncation below the limit and dropping of invalid sequences.
+ */
+HWTEST_F(TlvBoxTest, TlvBoxTest_0120, Function | SmallTest | Level1)
+{
+    const std::string chinese = "\xE4\xB8\xAD";  // "中"
+    std::string title;
+    for (int32_t i = 0; i < 66; ++i) {
+        title += chinese;
+    }
+    EXPECT_EQ(Utf8Utils::TruncateByBytes(title, 200), title);
+
+    EXPECT_EQ(Utf8Utils::TruncateByBytes("", 200), "");
+    EXPECT_EQ(Utf8Utils::TruncateByBytes("abc", 0), "");
+
+    std::string invalid = std::string(199, 'c');
+    invalid += "\xE4\xB8";  // truncated Chinese character
+    EXPECT_EQ(Utf8Utils::TruncateByBytes(invalid, 200), std::string(199, 'c'));
+
+    std::string invalidMiddle = "ab";
+    invalidMiddle += '\xFF';
+    invalidMiddle += "cde";
+    EXPECT_EQ(Utf8Utils::TruncateByBytes(invalidMiddle, 4), "abcd");
 }
 
 #ifdef DISTRIBUTED_FEATURE_MASTER
