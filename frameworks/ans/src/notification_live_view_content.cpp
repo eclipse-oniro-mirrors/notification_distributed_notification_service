@@ -16,8 +16,9 @@
 #include "notification_live_view_content.h"
 #include <string>
 #include "ans_image_util.h"
-#include "ans_ipc_common_utils.h"
+#include "ans_common_utils.h"
 #include "ans_log_wrapper.h"
+#include "notification_want_params_helper.h"
 #include "want_params_wrapper.h"
 #include "want_agent_helper.h"
 #include "ans_const_define.h"
@@ -120,8 +121,7 @@ std::string NotificationLiveViewContent::Dump()
 {
     std::string extraStr{"null"};
     if (extraInfo_ != nullptr) {
-        AAFwk::WantParamWrapper wWrapper(*extraInfo_);
-        extraStr = wWrapper.ToString();
+        extraStr = NotificationWantParamsHelper::SerializeWantParams(*extraInfo_);
     }
 
     std::string pictureStr {", pictureMap = {"};
@@ -173,13 +173,12 @@ bool NotificationLiveViewContent::ToJson(nlohmann::json &jsonObject) const
     jsonObject["version"] = version_;
 
     if (extraInfo_) {
-        AAFwk::WantParamWrapper wWrapper(*extraInfo_);
-        jsonObject["extraInfo"] = wWrapper.ToString();
+        jsonObject["extraInfo"] = NotificationWantParamsHelper::SerializeWantParams(*extraInfo_);
     }
 
     jsonObject["isLocalUpdateOnly"] = isOnlyLocalUpdate_;
     if (extensionWantAgent_ != nullptr) {
-        jsonObject["extensionWantAgent"] = AbilityRuntime::WantAgent::WantAgentHelper::ToString(extensionWantAgent_);
+        jsonObject["extensionWantAgent"] = NotificationWantParamsHelper::SerializeWantAgent(extensionWantAgent_);
         jsonObject["uid"] = uid_;
     }
     jsonObject["removeState"] = static_cast<uint32_t>(removeOnProcessExitState_);
@@ -196,13 +195,25 @@ void NotificationLiveViewContent::ConvertPictureFromJson(const nlohmann::json &j
             if (!it.value().is_array()) {
                 continue;
             }
-            auto pictureArray = it.value().get<std::vector<std::string>>();
+            auto pictureArrayJson = it.value();
             pictureMap_[it.key()] = std::vector<std::shared_ptr<Media::PixelMap>>();
-            for (const auto &picture : pictureArray) {
-                pictureMap_[it.key()].emplace_back(AnsImageUtil::UnPackImage(picture));
+            for (const auto &picture : pictureArrayJson) {
+                if (!picture.is_string()) {
+                    continue;
+                }
+                pictureMap_[it.key()].emplace_back(AnsImageUtil::UnPackImage(picture.get<std::string>()));
             }
         }
     }
+}
+
+namespace {
+bool IsValidLiveViewStatus(int64_t statusValue)
+{
+    using LiveViewStatus = NotificationLiveViewContent::LiveViewStatus;
+    return statusValue >= static_cast<int64_t>(LiveViewStatus::LIVE_VIEW_CREATE)
+        && statusValue <= static_cast<int64_t>(LiveViewStatus::LIVE_VIEW_PENDING_END);
+}
 }
 
 NotificationLiveViewContent *NotificationLiveViewContent::FromJson(const nlohmann::json &jsonObject)
@@ -220,16 +231,23 @@ NotificationLiveViewContent *NotificationLiveViewContent::FromJson(const nlohman
     pContent->ReadFromJson(jsonObject);
     const auto &jsonEnd = jsonObject.cend();
     if (jsonObject.find("status") != jsonEnd && jsonObject.at("status").is_number_integer()) {
-        auto statusValue = jsonObject.at("status").get<int32_t>();
+        auto statusValue = jsonObject.at("status").get<int64_t>();
+        if (!IsValidLiveViewStatus(statusValue)) {
+            ANS_LOGE("Invalid live view status from json: %{public}lld", static_cast<long long>(statusValue));
+        }
         pContent->liveViewStatus_ = static_cast<NotificationLiveViewContent::LiveViewStatus>(statusValue);
     }
     if (jsonObject.find("version") != jsonEnd && jsonObject.at("version").is_number_integer()) {
-        pContent->version_ = jsonObject.at("version").get<uint32_t>();
+        auto versionValue = jsonObject.at("version").get<int64_t>();
+        if (versionValue < 0 || versionValue > static_cast<int64_t>(UINT32_MAX)) {
+            ANS_LOGE("Invalid live view version from json: %{public}lld", static_cast<long long>(versionValue));
+        }
+        pContent->version_ = static_cast<uint32_t>(versionValue);
     }
     if (jsonObject.find("extraInfo") != jsonEnd && jsonObject.at("extraInfo").is_string()) {
         std::string extraInfoStr = jsonObject.at("extraInfo").get<std::string>();
         if (!extraInfoStr.empty()) {
-            AAFwk::WantParams params = AAFwk::WantParamWrapper::ParseWantParamsWithBrackets(extraInfoStr);
+            AAFwk::WantParams params = NotificationWantParamsHelper::ParseWantParamsWithBrackets(extraInfoStr);
             pContent->extraInfo_ = std::make_shared<AAFwk::WantParams>(params);
         }
     }
@@ -242,13 +260,17 @@ NotificationLiveViewContent *NotificationLiveViewContent::FromJson(const nlohman
     }
     if (jsonObject.find("extensionWantAgent") != jsonEnd && jsonObject.at("extensionWantAgent").is_string()) {
         auto extensionWantAgentString  = jsonObject.at("extensionWantAgent").get<std::string>();
-        pContent->extensionWantAgent_ = AbilityRuntime::WantAgent::WantAgentHelper::FromString(
+        pContent->extensionWantAgent_ = NotificationWantParamsHelper::ParseWantAgent(
             extensionWantAgentString, pContent->uid_);
     } else {
         ANS_LOGW("no want");
     }
     if (jsonObject.find("removeState") != jsonEnd && jsonObject.at("removeState").is_number_integer()) {
-        auto res = jsonObject.at("removeState").get<uint32_t>();
+        auto res = jsonObject.at("removeState").get<int64_t>();
+        if (res < static_cast<int64_t>(NotificationLiveViewContent::LiveViewRemoveStatus::LIVE_VIEW_INVAILD) ||
+            res > static_cast<int64_t>(NotificationLiveViewContent::LiveViewRemoveStatus::LIVE_VIEW_NO_REMOVE)) {
+                ANS_LOGE("Invalid live view removeState from json: %{public}lld", static_cast<long long>(res));
+        }
         pContent->removeOnProcessExitState_ = static_cast<NotificationLiveViewContent::LiveViewRemoveStatus>(res);
     }
     if (jsonObject.find("createPid") != jsonEnd && jsonObject.at("createPid").is_number_integer()) {
@@ -356,7 +378,12 @@ bool NotificationLiveViewContent::ReadFromParcel(Parcel &parcel)
         return false;
     }
 
-    liveViewStatus_ = static_cast<NotificationLiveViewContent::LiveViewStatus>(parcel.ReadInt32());
+    int32_t status = parcel.ReadInt32();
+    if (status < 0 || status >= static_cast<int32_t>(LiveViewStatus::LIVE_VIEW_BUTT)) {
+        ANS_LOGE("Invalid liveViewStatus value: %{public}d", status);
+        return false;
+    }
+    liveViewStatus_ = static_cast<NotificationLiveViewContent::LiveViewStatus>(status);
     version_ = parcel.ReadUint32();
 
     bool valid = parcel.ReadBool();
@@ -370,19 +397,8 @@ bool NotificationLiveViewContent::ReadFromParcel(Parcel &parcel)
 
     isOnlyLocalUpdate_ = parcel.ReadBool();
 
-    uint64_t len = parcel.ReadUint64();
-    if (len > MAX_PARCELABLE_VECTOR_NUM) {
-        ANS_LOGE("Size exceeds the range.");
+    if (!ReadPictureMapFromParcel(parcel)) {
         return false;
-    }
-    for (uint64_t i = 0; i < len; i++) {
-        auto key = parcel.ReadString();
-        std::vector<std::shared_ptr<Media::PixelMap>> pixelMapVec;
-        if (!AnsIpcCommonUtils::ReadParcelableVector(pixelMapVec, parcel)) {
-            ANS_LOGE("Failed to read extraInfo vector string.");
-            return false;
-        }
-        pictureMap_[key] = pixelMapVec;
     }
 
     valid = parcel.ReadBool();
@@ -394,8 +410,47 @@ bool NotificationLiveViewContent::ReadFromParcel(Parcel &parcel)
             return false;
         }
     }
-    removeOnProcessExitState_ = static_cast<NotificationLiveViewContent::LiveViewRemoveStatus>(parcel.ReadUint32());
-    createPid_ = parcel.ReadInt32();
+    if (!ReadTrailingFieldsFromParcel(parcel)) {
+        return false;
+    }
+    return true;
+}
+
+bool NotificationLiveViewContent::ReadTrailingFieldsFromParcel(Parcel &parcel)
+{
+    uint32_t removeState = 0;
+    if (!parcel.ReadUint32(removeState)) {
+        ANS_LOGE("Failed to read removeOnProcessExitState");
+        return false;
+    }
+    if (removeState > static_cast<uint32_t>(LiveViewRemoveStatus::LIVE_VIEW_NO_REMOVE)) {
+        ANS_LOGE("Invalid removeOnProcessExitState value: %{public}u", removeState);
+        return false;
+    }
+    removeOnProcessExitState_ = static_cast<NotificationLiveViewContent::LiveViewRemoveStatus>(removeState);
+    if (!parcel.ReadInt32(createPid_)) {
+        ANS_LOGE("Failed to read createPid");
+        return false;
+    }
+    return true;
+}
+
+bool NotificationLiveViewContent::ReadPictureMapFromParcel(Parcel &parcel)
+{
+    uint64_t len = parcel.ReadUint64();
+    if (len > MAX_PARCELABLE_VECTOR_NUM) {
+        ANS_LOGE("Size exceeds the range.");
+        return false;
+    }
+    for (uint64_t i = 0; i < len; i++) {
+        auto key = parcel.ReadString();
+        std::vector<std::shared_ptr<Media::PixelMap>> pixelMapVec;
+        if (!AnsCommonUtils::ReadParcelableVector(pixelMapVec, parcel)) {
+            ANS_LOGE("Failed to read extraInfo vector string.");
+            return false;
+        }
+        pictureMap_[key] = pixelMapVec;
+    }
     return true;
 }
 
@@ -407,7 +462,7 @@ bool NotificationLiveViewContent::MarshallingPictureMap(Parcel &parcel) const
             return false;
         }
         
-        if (!AnsIpcCommonUtils::WriteParcelableVector(picture.second, parcel)) {
+        if (!AnsCommonUtils::WriteParcelableVector(picture.second, parcel)) {
             ANS_LOGE("Failed to write picture vector of key %{public}s.", picture.first.c_str());
             return false;
         }

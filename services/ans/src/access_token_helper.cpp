@@ -63,7 +63,11 @@ bool __attribute__((weak)) AccessTokenHelper::IsDlpHap(const AccessTokenID &call
     ATokenTypeEnum type = AccessTokenKit::GetTokenTypeFlag(callerToken);
     if (type == ATokenTypeEnum::TOKEN_HAP) {
         HapTokenInfo info;
-        AccessTokenKit::GetHapTokenInfo(callerToken, info);
+        int ret = AccessTokenKit::GetHapTokenInfo(callerToken, info);
+        if (ret != 0) {
+            ANS_LOGE("GetHapTokenInfo failed: %{public}d", ret);
+            return false;
+        }
         if (info.dlpType == DlpType::DLP_READ || info.dlpType == DlpType::DLP_FULL_CONTROL) {
             return true;
         }
@@ -81,11 +85,11 @@ bool __attribute__((weak)) AccessTokenHelper::CheckPermission(const std::string 
 {
     ANS_LOGD("%{public}s", __FUNCTION__);
     auto tokenCaller = IPCSkeleton::GetCallingTokenID();
-    int32_t callingUid = IPCSkeleton::GetCallingUid();
+    int32_t callingUid = IPCSkeleton::GetCallingAppUid();
     int32_t callingPid = IPCSkeleton::GetCallingPid();
     bool result = VerifyCallerPermission(tokenCaller, permission);
     if (!result) {
-        ANS_LOGE("CheckPermission failed %{public}s, %{public}d, %{public}d",
+        ANS_LOGE("chkPerm fail %{public}s,%{public}d,%{public}d",
             permission.c_str(), callingUid, callingPid);
     }
     return result;

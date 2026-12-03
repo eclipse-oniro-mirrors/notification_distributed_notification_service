@@ -22,7 +22,9 @@
 #include "ans_inner_errors.h"
 #include "ans_manager_proxy.h"
 #include "if_system_ability_manager.h"
+#include "mock/mock_mst_samgr.h"
 #include "iservice_registry.h"
+#include "mock_ans_rdb_mgr_builder.h"
 #include "notification_helper.h"
 #include "remote_native_token.h"
 #include "system_ability_definition.h"
@@ -36,8 +38,6 @@ namespace Notification {
 extern void MockGetTokenTypeFlag(ATokenTypeEnum mockRet);
 extern void MockIsSystemApp(bool isSystemApp);
 const int32_t SLEEP_TIME = 1;
-static sptr<ISystemAbilityManager> systemAbilityManager =
-    SystemAbilityManagerClient::GetInstance().GetSystemAbilityManager();
 // Default sound for notification
 const static std::vector<int64_t> DEFAULT_NOTIFICATION_VIBRATION = {200};
 const static Uri DEFAULT_NOTIFICATION_SOUND("file://system/etc/Light.ogg");
@@ -49,23 +49,35 @@ public:
     void TearDown();
 
     static sptr<AdvancedNotificationService> service_;
+    static sptr<ISystemAbilityManager> realSamgr_;
 };
 
 sptr<AdvancedNotificationService> AnsInnerKitsModuleSlotTest::service_;
+sptr<ISystemAbilityManager> AnsInnerKitsModuleSlotTest::realSamgr_;
 void AnsInnerKitsModuleSlotTest::SetUpTestCase()
 {
     RemoteNativeToken::SetNativeToken("ans_innerkits_module_slot_test");
     service_ = OHOS::Notification::AdvancedNotificationService::GetInstance();
+    ASSERT_NE(service_, nullptr);
+    realSamgr_ = OHOS::Notification::GetMstRealSystemAbilityManager();
+    ASSERT_NE(realSamgr_, nullptr);
     OHOS::ISystemAbilityManager::SAExtraProp saExtraProp;
-    systemAbilityManager->AddSystemAbility(OHOS::ADVANCED_NOTIFICATION_SERVICE_ABILITY_ID, service_, saExtraProp);
+    ASSERT_EQ(realSamgr_->AddSystemAbility(OHOS::Notification::MST_ANS_SA_ID, service_->AsObject(), saExtraProp),
+        ERR_OK);
+    OHOS::Notification::ConfigureMstSamgr(realSamgr_);
 }
 
 void AnsInnerKitsModuleSlotTest::TearDownTestCase()
 {
+    if (realSamgr_ != nullptr) {
+        realSamgr_->RemoveSystemAbility(OHOS::Notification::MST_ANS_SA_ID);
+        realSamgr_ = nullptr;
+    }
     NotificationHelper::RemoveAllSlots();
     if (service_ != nullptr) {
         service_->SelfClean();
     }
+    OHOS::Notification::Domain::DestroyTestRdb();
 }
 
 void AnsInnerKitsModuleSlotTest::SetUp()
@@ -99,7 +111,7 @@ HWTEST_F(AnsInnerKitsModuleSlotTest, ANS_Interface_MT_NotificationSlot_00100, Fu
     slot.EnableBypassDnd(true);
     slot.EnableBadge(true);
     EXPECT_EQ(0, NotificationHelper::AddNotificationSlot(slot));
-    sleep(SLEEP_TIME);
+    service_->SelfClean(false);
 
     sptr<NotificationSlot> spSlot(new NotificationSlot());
     EXPECT_EQ(0, NotificationHelper::GetNotificationSlot(NotificationConstant::SOCIAL_COMMUNICATION, spSlot));
@@ -145,7 +157,7 @@ HWTEST_F(AnsInnerKitsModuleSlotTest, ANS_Interface_MT_NotificationSlot_00200, Fu
     slot.EnableBypassDnd(true);
     slot.EnableBadge(true);
     EXPECT_EQ(0, NotificationHelper::AddNotificationSlot(slot));
-    sleep(SLEEP_TIME);
+    service_->SelfClean(false);
     sptr<NotificationSlot> spSlot(new NotificationSlot());
     EXPECT_EQ(0, NotificationHelper::GetNotificationSlot(NotificationConstant::SERVICE_REMINDER, spSlot));
 
@@ -191,7 +203,7 @@ HWTEST_F(AnsInnerKitsModuleSlotTest, ANS_Interface_MT_NotificationSlot_00300, Fu
     slot.EnableBypassDnd(true);
     slot.EnableBadge(true);
     EXPECT_EQ(0, NotificationHelper::AddNotificationSlot(slot));
-    sleep(SLEEP_TIME);
+    service_->SelfClean(false);
     sptr<NotificationSlot> spSlot(new NotificationSlot());
     EXPECT_EQ(0, NotificationHelper::GetNotificationSlot(NotificationConstant::CONTENT_INFORMATION, spSlot));
 
@@ -236,7 +248,7 @@ HWTEST_F(AnsInnerKitsModuleSlotTest, ANS_Interface_MT_NotificationSlot_00400, Fu
     slot.EnableBypassDnd(true);
     slot.EnableBadge(true);
     EXPECT_EQ(0, NotificationHelper::AddNotificationSlot(slot));
-    sleep(SLEEP_TIME);
+    service_->SelfClean(false);
     sptr<NotificationSlot> spSlot(new NotificationSlot());
     EXPECT_EQ(0, NotificationHelper::GetNotificationSlot(NotificationConstant::OTHER, spSlot));
 
@@ -283,7 +295,7 @@ HWTEST_F(AnsInnerKitsModuleSlotTest, ANS_Interface_MT_NotificationSlot_00500, Fu
     slot.EnableBypassDnd(true);
     slot.EnableBadge(true);
     EXPECT_EQ(0, NotificationHelper::AddNotificationSlot(slot));
-    sleep(SLEEP_TIME);
+    service_->SelfClean(false);
     sptr<NotificationSlot> spSlot(new NotificationSlot());
     EXPECT_EQ(0, NotificationHelper::GetNotificationSlot(NotificationConstant::OTHER, spSlot));
 
@@ -399,7 +411,7 @@ HWTEST_F(AnsInnerKitsModuleSlotTest, ANS_Interface_MT_SetEnabledForBundleSlot_00
     slot.EnableBypassDnd(true);
     slot.EnableBadge(true);
     EXPECT_EQ(0, NotificationHelper::AddNotificationSlot(slot));
-    sleep(SLEEP_TIME);
+    service_->SelfClean(false);
     sptr<NotificationSlot> spSlot(new NotificationSlot());
     EXPECT_EQ(0, NotificationHelper::GetNotificationSlot(NotificationConstant::SOCIAL_COMMUNICATION, spSlot));
     EXPECT_NE(spSlot, nullptr);
@@ -409,7 +421,7 @@ HWTEST_F(AnsInnerKitsModuleSlotTest, ANS_Interface_MT_SetEnabledForBundleSlot_00
     NotificationBundleOption bo("bundlename", 1);
     EXPECT_EQ(0, NotificationHelper::SetEnabledForBundleSlot(
         bo, NotificationConstant::SOCIAL_COMMUNICATION, enable, false));
-    sleep(SLEEP_TIME);
+    service_->SelfClean(false);
     EXPECT_EQ(0, NotificationHelper::GetEnabledForBundleSlot(bo, NotificationConstant::SOCIAL_COMMUNICATION, enable));
 }
 
@@ -425,7 +437,7 @@ HWTEST_F(AnsInnerKitsModuleSlotTest, ANS_Interface_MT_SetEnabledForBundleSlot_00
     NotificationBundleOption bo("bundleName", 1);
     EXPECT_EQ(0, NotificationHelper::SetEnabledForBundleSlot(
         bo, NotificationConstant::SOCIAL_COMMUNICATION, enable, false));
-    sleep(SLEEP_TIME);
+    service_->SelfClean(false);
     enable = false;
     EXPECT_EQ(0, NotificationHelper::GetEnabledForBundleSlot(bo, NotificationConstant::SOCIAL_COMMUNICATION, enable));
     EXPECT_EQ(enable, true);
@@ -448,7 +460,7 @@ HWTEST_F(AnsInnerKitsModuleSlotTest, ANS_Interface_MT_SetEnabledForBundleSlot_00
     NotificationBundleOption bo("bundleName", 1);
     EXPECT_EQ(0, NotificationHelper::SetEnabledForBundleSlot(
         bo, NotificationConstant::SERVICE_REMINDER, enable, false));
-    sleep(SLEEP_TIME);
+    service_->SelfClean(false);
     enable = true;
     EXPECT_EQ(0, NotificationHelper::GetEnabledForBundleSlot(bo, NotificationConstant::SERVICE_REMINDER, enable));
     EXPECT_EQ(enable, false);

@@ -13,24 +13,25 @@
  * limitations under the License.
  */
 #include "advanced_notification_service.h"
+#include "advanced_notification_reminder_flags_service.h"
 
 #include <functional>
 #include <iomanip>
 #include <sstream>
 
 #include "ans_const_define.h"
-#include "ans_inner_errors.h"
+#include "ans_service_errors.h"
 #include "ans_log_wrapper.h"
 #include "ans_trace_wrapper.h"
 #include "access_token_helper.h"
 #include "ans_permission_def.h"
+#include "bool_wrapper.h"
 #include "bundle_manager_helper.h"
 #include "errors.h"
 #include "ipc_skeleton.h"
 #include "notification_bundle_option.h"
 #include "notification_clone_util.h"
 #include "notification_config_parse.h"
-#include "notification_constant.h"
 #include "os_account_manager.h"
 #include "notification_preferences.h"
 #include "os_account_manager_helper.h"
@@ -52,7 +53,10 @@
 #include "system_sound_helper.h"
 #include "advanced_notification_inline.h"
 #include "notification_analytics_util.h"
-#include "notification_clone_disturb_service.h"
+#include "notification_classification_mgr.h"
+#ifdef ANS_FEATURE_PRIORITY_NOTIFICATION
+#include "priority_notification_degrade_manager.h"
+#endif
 #include "notification_clone_bundle_service.h"
 #include "advanced_notification_flow_control_service.h"
 #include "parameters.h"
@@ -133,7 +137,7 @@ sptr<NotificationBundleOption> AdvancedNotificationService::GenerateBundleOption
         }
     }
 
-    int32_t uid = IPCSkeleton::GetCallingUid();
+    int32_t uid = IPCSkeleton::GetCallingAppUid();
     bundleOption = new (std::nothrow) NotificationBundleOption(bundle, uid);
     if (bundleOption == nullptr) {
         return nullptr;
@@ -156,7 +160,7 @@ sptr<NotificationBundleOption> AdvancedNotificationService::GenerateValidBundleO
         if (bundleManager != nullptr) {
             int32_t activeUserId = -1;
             if (OsAccountManagerHelper::GetInstance().GetCurrentActiveUserId(activeUserId) != ERR_OK) {
-                ANS_LOGE("Failed to get active user id!");
+                ANS_LOGE("Failed to get active user id, function: %{public}s", __FUNCTION__);
                 return validBundleOption;
             }
             int32_t uid = bundleManager->GetDefaultUidByBundleName(bundleOption->GetBundleName(), activeUserId);
@@ -172,6 +176,22 @@ sptr<NotificationBundleOption> AdvancedNotificationService::GenerateValidBundleO
         validBundleOption = bundleOption;
     }
     return validBundleOption;
+}
+
+std::vector<sptr<NotificationBundleOption>> AdvancedNotificationService::ResolveBundleOptionUids(
+    const std::vector<sptr<NotificationBundleOption>> &bundleOptions)
+{
+    std::vector<sptr<NotificationBundleOption>> resolvedBundles;
+    resolvedBundles.reserve(bundleOptions.size());
+    for (const auto &option : bundleOptions) {
+        sptr<NotificationBundleOption> validBundle = GenerateValidBundleOption(option);
+        if (validBundle == nullptr) {
+            ANS_LOGE("Invalid or unresolvable bundle option, skipped.");
+            continue;
+        }
+        resolvedBundles.push_back(validBundle);
+    }
+    return resolvedBundles;
 }
 
 sptr<NotificationSortingMap> AdvancedNotificationService::GenerateSortingMap()
@@ -198,12 +218,12 @@ ErrCode AdvancedNotificationService::CheckCommonParams()
 {
     bool isSubsystem = AccessTokenHelper::VerifyNativeToken(IPCSkeleton::GetCallingTokenID());
     if (!isSubsystem && !AccessTokenHelper::IsSystemApp()) {
-        return ERR_ANS_NON_SYSTEM_APP;
+        return ERR_ANS_INNER_NON_SYSTEM_APP;
     }
 
     if (!AccessTokenHelper::CheckPermission(OHOS_PERMISSION_NOTIFICATION_CONTROLLER)) {
         ANS_LOGD("Check permission is false.");
-        return ERR_ANS_PERMISSION_DENIED;
+        return ERR_ANS_INNER_PERMISSION_DENIED;
     }
 
     return ERR_OK;
@@ -214,7 +234,7 @@ ErrCode AdvancedNotificationService::GetAppTargetBundle(const sptr<NotificationB
 {
     sptr<NotificationBundleOption> clientBundle = GenerateBundleOption();
     if (clientBundle == nullptr) {
-        return ERR_ANS_INVALID_BUNDLE;
+        return ERR_ANS_INNER_INVALID_BUNDLE;
     }
 
     if (bundleOption == nullptr) {
@@ -226,7 +246,7 @@ ErrCode AdvancedNotificationService::GetAppTargetBundle(const sptr<NotificationB
         } else {
             bool isSubsystem = AccessTokenHelper::VerifyNativeToken(IPCSkeleton::GetCallingTokenID());
             if (!isSubsystem && !AccessTokenHelper::IsSystemApp()) {
-                return ERR_ANS_NON_SYSTEM_APP;
+                return ERR_ANS_INNER_NON_SYSTEM_APP;
             }
             targetBundle = GenerateValidBundleOption(bundleOption);
         }
@@ -237,6 +257,12 @@ ErrCode AdvancedNotificationService::GetAppTargetBundle(const sptr<NotificationB
 ErrCode AdvancedNotificationService::FillRequestByKeys(const sptr<NotificationRequest> &oldRequest,
     const std::vector<std::string> extraInfoKeys, sptr<NotificationRequest> &newRequest)
 {
+    if (oldRequest == nullptr || oldRequest->GetContent() == nullptr ||
+        oldRequest->GetContent()->GetNotificationContent() == nullptr) {
+        ANS_LOGE("Invalid content.");
+        return ERR_ANS_INNER_INVALID_PARAM;
+    }
+
     auto liveViewContent = std::static_pointer_cast<NotificationLiveViewContent>(
         oldRequest->GetContent()->GetNotificationContent());
     auto liveViewExtraInfo = liveViewContent->GetExtraInfo();
@@ -251,7 +277,7 @@ ErrCode AdvancedNotificationService::FillRequestByKeys(const sptr<NotificationRe
     std::shared_ptr<AAFwk::WantParams> requestExtraInfo = std::make_shared<AAFwk::WantParams>();
     if (requestExtraInfo == nullptr) {
         ANS_LOGE("Failed to make extraInfos.");
-        return ERR_ANS_TASK_ERR;
+        return ERR_ANS_INNER_TASK_ERR;
     }
     for (const auto &extraInfoKey : extraInfoKeys) {
         auto paramValue = liveViewExtraInfo->GetParam(extraInfoKey);
@@ -274,7 +300,7 @@ ErrCode AdvancedNotificationService::IsAllowedGetNotificationByFilter(
         return ERR_OK;
     }
     ANS_LOGE("Get live view by filter failed because no permission.");
-    return ERR_ANS_PERMISSION_DENIED;
+    return ERR_ANS_INNER_PERMISSION_DENIED;
 }
 
 void AdvancedNotificationService::SetAgentNotification(sptr<NotificationRequest>& notificationRequest,
@@ -524,6 +550,7 @@ void AdvancedNotificationService::OnBundleRemovedInner(
             RemoveDoNotDisturbProfileTrustList(bundleOption, userId);
         }
         DeleteDuplicateMsgs(bundleOption);
+        RemoveAllFromSnoozeDelayList(bundleOption);
 #ifdef ALL_SCENARIO_COLLABORATION
         DistributedBundleService::GetInstance().HandleSlaveBundleChange(bundleOption, false);
 #endif
@@ -701,6 +728,9 @@ ErrCode AdvancedNotificationService::GetTargetRecordList(const int32_t uid, cons
     std::vector<std::shared_ptr<NotificationRecord>>& recordList)
 {
     for (auto& notification : notificationList_) {
+        if (notification == nullptr) {
+            continue;
+        }
         if (notification->request != nullptr && notification->request->GetSlotType()== slotType &&
             notification->request->GetNotificationType() == contentType &&
             notification->request->GetCreatorUid() == uid &&
@@ -709,7 +739,7 @@ ErrCode AdvancedNotificationService::GetTargetRecordList(const int32_t uid, cons
         }
     }
     if (recordList.empty()) {
-        return ERR_ANS_NOTIFICATION_NOT_EXISTS;
+        return ERR_ANS_INNER_NOTIFICATION_NOT_EXISTS;
     }
     return ERR_OK;
 }
@@ -719,9 +749,19 @@ ErrCode AdvancedNotificationService::GetCommonTargetRecordList(const int32_t uid
     std::vector<std::shared_ptr<NotificationRecord>>& recordList)
 {
     for (auto& notification : notificationList_) {
-        if (notification->request != nullptr && notification->request->IsCommonLiveView()) {
+        if (notification == nullptr || notification->request == nullptr) {
+            continue;
+        }
+        if (notification->request->IsCommonLiveView()) {
+            auto content = notification->request->GetContent();
+            if (content == nullptr) {
+                continue;
+            }
             auto liveViewContent = std::static_pointer_cast<NotificationLiveViewContent>(
-                notification->request->GetContent()->GetNotificationContent());
+                content->GetNotificationContent());
+            if (liveViewContent == nullptr) {
+                continue;
+            }
             if (notification->request->GetCreatorUid() == uid &&
                 notification->request->GetSlotType()== slotType &&
                 notification->request->GetNotificationType() == contentType &&
@@ -731,7 +771,7 @@ ErrCode AdvancedNotificationService::GetCommonTargetRecordList(const int32_t uid
         }
     }
     if (recordList.empty()) {
-        return ERR_ANS_NOTIFICATION_NOT_EXISTS;
+        return ERR_ANS_INNER_NOTIFICATION_NOT_EXISTS;
     }
     return ERR_OK;
 }
@@ -797,11 +837,11 @@ void AdvancedNotificationService::OnDistributedPublish(
     ANS_LOGD("%{public}s", __FUNCTION__);
     int32_t activeUserId = -1;
     if (OsAccountManagerHelper::GetInstance().GetCurrentActiveUserId(activeUserId) != ERR_OK) {
-        ANS_LOGE("Failed to get active user id!");
+        ANS_LOGE("Failed to get active user id, function: %{public}s", __FUNCTION__);
         return;
     }
 
-    const int32_t callingUid = IPCSkeleton::GetCallingUid();
+    const int32_t callingUid = IPCSkeleton::GetCallingAppUid();
     notificationSvrQueue_.Submit(std::bind([this, deviceId, bundleName, request, activeUserId, callingUid]() {
         ANS_LOGD("ffrt enter!");
         if (!CheckDistributedNotificationType(request)) {
@@ -823,6 +863,10 @@ void AdvancedNotificationService::OnDistributedPublish(
         request->SetCreatorUid(BundleManagerHelper::GetInstance()->GetDefaultUidByBundleName(bundle, activeUserId));
         sptr<NotificationBundleOption> bundleOption =
             GenerateValidBundleOption(new NotificationBundleOption(bundle, 0));
+        if (bundleOption == nullptr) {
+            ANS_LOGE("GenerateValidBundleOption failed for OnDistributedPublish.");
+            return;
+        }
 
         std::shared_ptr<NotificationRecord> record = std::make_shared<NotificationRecord>();
         if (record == nullptr) {
@@ -876,11 +920,11 @@ void AdvancedNotificationService::OnDistributedUpdate(
     ANS_LOGD("%{public}s", __FUNCTION__);
     int32_t activeUserId = -1;
     if (OsAccountManagerHelper::GetInstance().GetCurrentActiveUserId(activeUserId) != ERR_OK) {
-        ANS_LOGE("Failed to get active user id!");
+        ANS_LOGE("Failed to get active user id, function: %{public}s", __FUNCTION__);
         return;
     }
 
-    const int32_t callingUid = IPCSkeleton::GetCallingUid();
+    const int32_t callingUid = IPCSkeleton::GetCallingAppUid();
     notificationSvrQueue_.Submit(std::bind([this, deviceId, bundleName, request, activeUserId, callingUid]() {
         ANS_LOGD("ffrt enter!");
         if (!CheckDistributedNotificationType(request)) {
@@ -902,6 +946,10 @@ void AdvancedNotificationService::OnDistributedUpdate(
         request->SetCreatorUid(BundleManagerHelper::GetInstance()->GetDefaultUidByBundleName(bundle, activeUserId));
         sptr<NotificationBundleOption> bundleOption =
             GenerateValidBundleOption(new NotificationBundleOption(bundle, 0));
+        if (bundleOption == nullptr) {
+            ANS_LOGE("GenerateValidBundleOption failed for OnDistributedUpdate.");
+            return;
+        }
 
         std::shared_ptr<NotificationRecord> record = std::make_shared<NotificationRecord>();
         if (record == nullptr) {
@@ -939,7 +987,7 @@ void AdvancedNotificationService::OnDistributedUpdate(
         }
         if (IsNotificationExists(record->notification->GetKey())) {
             if (record->request->IsAlertOneTime()) {
-                CloseAlert(record);
+                AdvancedNotificationReminderFlagsService::GetInstance()->CloseAlert(record);
             }
             UpdateInNotificationList(record);
         }
@@ -957,7 +1005,7 @@ void AdvancedNotificationService::OnDistributedDelete(
         ANS_LOGD("ffrt enter!");
         int32_t activeUserId = -1;
         if (OsAccountManagerHelper::GetInstance().GetCurrentActiveUserId(activeUserId) != ERR_OK) {
-            ANS_LOGE("Failed to get active user id!");
+            ANS_LOGE("Failed to get active user id, function: %{public}s", __FUNCTION__);
             return;
         }
         int32_t uid = BundleManagerHelper::GetInstance()->GetDefaultUidByBundleName(bundleName, activeUserId);
@@ -987,6 +1035,10 @@ void AdvancedNotificationService::OnDistributedDelete(
                 (record->bundleOption->GetUid() == bundleOption->GetUid()) &&
                 (record->notification->GetLabel() == label) && (record->notification->GetId() == id)) {
                 notification = record->notification;
+                NotificationClassificationMgr::GetInstance().Remove(record->notification->GetKey());
+#ifdef ANS_FEATURE_PRIORITY_NOTIFICATION
+                PriorityNotificationDegradeManager::GetInstance()->Remove(record->notification->GetKey());
+#endif
                 notificationList_.remove(record);
                 break;
             }
@@ -1005,7 +1057,12 @@ ErrCode __attribute__((weak)) AdvancedNotificationService::GetDistributedEnableI
     const sptr<NotificationBundleOption> bundleOption, bool &enable)
 {
     int32_t userId = SUBSCRIBE_USER_INIT;
-    OHOS::AccountSA::OsAccountManager::GetOsAccountLocalIdFromUid(bundleOption->GetUid(), userId);
+    if (OHOS::AccountSA::OsAccountManager::GetOsAccountLocalIdFromUid(bundleOption->GetUid(), userId) != ERR_OK ||
+        userId < 0) {
+        ANS_LOGE("Failed to get valid userId from uid, function: %{public}s, uid: %{public}d",
+            __FUNCTION__, bundleOption->GetUid());
+        return ERR_ANS_INNER_GET_ACTIVE_USER_FAILED;
+    }
 
     if (userId >= SUBSCRIBE_USER_SYSTEM_BEGIN && userId <= SUBSCRIBE_USER_SYSTEM_END) {
         enable = true;
@@ -1064,6 +1121,9 @@ std::vector<std::string> AdvancedNotificationService::GetLocalNotificationKeys(
     std::vector<std::string> keys;
 
     for (auto record : notificationList_) {
+        if (record->request->IsSharedThirdpartyLiveView()) {
+            continue;
+        }
         if ((bundleOption != nullptr) &&
             ((record->bundleOption->GetBundleName() != bundleOption->GetBundleName()) ||
             (record->bundleOption->GetUid() != bundleOption->GetUid())) &&
@@ -1076,6 +1136,9 @@ std::vector<std::string> AdvancedNotificationService::GetLocalNotificationKeys(
     {
         std::lock_guard<ffrt::mutex> lock(triggerNotificationMutex_);
         for (const auto &record : triggerNotificationList_) {
+            if (record->request->IsSharedThirdpartyLiveView()) {
+                continue;
+            }
             if ((bundleOption != nullptr) &&
                 ((record->bundleOption->GetBundleName() != bundleOption->GetBundleName()) ||
                 (record->bundleOption->GetUid() != bundleOption->GetUid())) &&
@@ -1163,6 +1226,11 @@ AnsStatus AdvancedNotificationService::PrepareContinuousTaskNotificationRequest(
     }
 
     AnsStatus ansStatus = CheckPictureSize(request);
+    if (!ansStatus.Ok()) {
+        return ansStatus;
+    }
+    request->SetAppName(BundleManagerHelper::GetInstance()->GetBundleLabel(request->GetOwnerBundleName()));
+    request->SetAppIndex(BundleManagerHelper::GetInstance()->GetAppIndexByUid(uid));
     return ansStatus;
 }
 
@@ -1185,7 +1253,8 @@ void AdvancedNotificationService::TriggerRemoveWantAgent(const sptr<Notification
     NOTIFICATION_HITRACE(HITRACE_TAG_NOTIFICATION);
     ANS_LOGD("%{public}s %{public}d %{public}d", __FUNCTION__, isThirdParty, removeReason);
 
-    if ((request == nullptr) || (request->GetRemovalWantAgent() == nullptr)) {
+    if ((request == nullptr) || (request->GetRemovalWantAgent() == nullptr) ||
+        (removeReason == NotificationConstant::SNOOZE_REASON_DELETE)) {
         return;
     }
 
@@ -1207,12 +1276,20 @@ void AdvancedNotificationService::OnResourceRemove(int32_t userId)
         ANS_LOGD("ffrt enter!");
         NotificationPreferences::GetInstance()->RemoveSettings(userId);
     }));
+    notificationSvrQueue_.Submit([this, userId]() {
+        recoveredLiveViewUserIds_.erase(userId);
+        recoverReplayUserIds_.erase(userId);
+    });
     notificationSvrQueue_.Submit(std::bind([=]() {
         ANS_LOGI("Resource remove %{public}d", userId);
         std::vector<sptr<NotificationBundleOption>> bundles;
         NotificationPreferences::GetInstance()->GetAllAncoBundlesInfo(ZERO_USER_ID, userId, bundles);
         for (auto bundleOption : bundles) {
             OnBundleRemoved(bundleOption);
+#ifdef ANS_FEATURE_NOTIFICATION_STATISTICS
+            NotificationPreferences::GetInstance()->DeleteStatisticsByBundle(
+                userId, bundleOption->GetBundleName(), bundleOption->GetUid());
+#endif
         }
     }));
 }
@@ -1278,14 +1355,6 @@ bool AdvancedNotificationService::CheckApiCompatibility(const sptr<NotificationB
 
 void AdvancedNotificationService::OnUserRemoved(const int32_t &userId)
 {
-    bool isSubsystem = AccessTokenHelper::VerifyNativeToken(IPCSkeleton::GetCallingTokenID());
-    if (!isSubsystem && !AccessTokenHelper::IsSystemApp()) {
-        std::string message = "not system app.";
-        OHOS::Notification::HaMetaMessage haMetaMessage = HaMetaMessage(6, 5)
-            .ErrorCode(ERR_ANS_NON_SYSTEM_APP);
-        ReportDeleteFailedEventPush(haMetaMessage, NotificationConstant::USER_REMOVED_REASON_DELETE, message);
-        ANS_LOGE("%{public}s", message.c_str());
-    }
     DeleteAllByUserInner(userId, NotificationConstant::USER_REMOVED_REASON_DELETE, true);
 }
 
@@ -1301,6 +1370,10 @@ void AdvancedNotificationService::OnUserStopped(int32_t userId)
     notificationSvrQueue_.Submit(std::bind([=]() {
         DeleteAllByUserStopped(userId);
     }));
+    notificationSvrQueue_.Submit([this, userId]() {
+        recoveredLiveViewUserIds_.erase(userId);
+        recoverReplayUserIds_.erase(userId);
+    });
 }
 
 void AdvancedNotificationService::DeleteAllByUserStopped(int32_t userId)
@@ -1320,8 +1393,12 @@ void AdvancedNotificationService::DeleteAllByUserStopped(int32_t userId)
             if ((record->notification->GetKey() == key) &&
                 ((record->notification->GetRecvUserId() == userId) ||
                 (record->notification->GetRecvUserId() == ZERO_USER_ID))) {
-                ProcForDeleteLiveView(record);
+                ProcForDeleteNotificationFromDb(record);
                 notification = record->notification;
+                NotificationClassificationMgr::GetInstance().Remove(record->notification->GetKey());
+#ifdef ANS_FEATURE_PRIORITY_NOTIFICATION
+                PriorityNotificationDegradeManager::GetInstance()->Remove(record->notification->GetKey());
+#endif
                 notificationList_.remove(record);
                 break;
             }
@@ -1342,12 +1419,138 @@ void AdvancedNotificationService::DeleteAllByUserStopped(int32_t userId)
             SendNotificationsOnCanceled(notifications, nullptr, NotificationConstant::USER_LOGOUT_REASON_DELETE);
         }
     }
-
+    RemoveAllFromSnoozeDelayListByUser(userId);
     if (!notifications.empty()) {
         NotificationSubscriberManager::GetInstance()->BatchNotifyCanceled(
             notifications, nullptr, NotificationConstant::USER_LOGOUT_REASON_DELETE);
     }
     BatchCancelTimer(timerIds);
+}
+
+void AdvancedNotificationService::OnDistributedAccountLogout(int32_t userId)
+{
+    ANS_LOGI("Distributed account logout, userId[%{public}d].", userId);
+    auto submitResult = notificationSvrQueue_.Submit(std::bind([=]() {
+        DeleteNotificationsByAccountLogout(userId);
+    }));
+    ANS_COND_DO_ERR(submitResult != ERR_OK, return, "Delete notifications by account logout.");
+}
+
+bool AdvancedNotificationService::IsFromAccountNotification(const sptr<NotificationRequest> &request)
+{
+    if (request == nullptr) {
+        return false;
+    }
+    auto extendInfo = request->GetExtendInfo();
+    if (extendInfo == nullptr) {
+        return false;
+    }
+    auto param = extendInfo->GetParam(EXTENDINFO_IS_FROM_ACCOUNT);
+    auto boolean = AAFwk::IBoolean::Query(param);
+    return boolean != nullptr && AAFwk::Boolean::Unbox(boolean);
+}
+
+void AdvancedNotificationService::DeleteNotificationsByAccountLogout(int32_t userId)
+{
+    const int32_t reason = NotificationConstant::USER_ACCOUNT_LOGOUT_REASON_DELETE;
+    std::vector<sptr<Notification>> notifications;
+    std::vector<uint64_t> timerIds;
+    std::list<std::shared_ptr<NotificationRecord>> deleteRecords;
+    for (auto record : notificationList_) {
+        if (record == nullptr || record->notification == nullptr) {
+            continue;
+        }
+        if ((record->notification->GetRecvUserId() != userId) || !IsFromAccountNotification(record->request)) {
+            continue;
+        }
+#ifdef ANS_FEATURE_ORIGINAL_DISTRIBUTED
+        std::string deviceId;
+        std::string bundleName;
+        GetDistributedInfo(record->notification->GetKey(), deviceId, bundleName);
+#endif
+        ProcForDeleteNotificationFromDb(record);
+        UpdateRecentNotification(record->notification, true, reason);
+        notifications.emplace_back(record->notification);
+        timerIds.emplace_back(record->notification->GetAutoDeletedTimer());
+#ifdef ANS_FEATURE_ORIGINAL_DISTRIBUTED
+        DoDistributedDelete(deviceId, bundleName, record->notification);
+#endif
+        deleteRecords.push_back(record);
+        if (notifications.size() >= MAX_CANCELED_PARCELABLE_VECTOR_NUM) {
+            SendNotificationsOnCanceled(notifications, nullptr, reason);
+        }
+    }
+    for (auto deleteRecord : deleteRecords) {
+        NotificationClassificationMgr::GetInstance().Remove(deleteRecord->notification->GetKey());
+#ifdef ANS_FEATURE_PRIORITY_NOTIFICATION
+        PriorityNotificationDegradeManager::GetInstance()->Remove(deleteRecord->notification->GetKey());
+#endif
+        notificationList_.remove(deleteRecord);
+    }
+    RemoveFromTriggerNotificationListByAccountLogout(userId);
+    RemoveFromDelayNotificationListByAccountLogout(userId);
+    RemoveFromSnoozeDelayListByAccountLogout(userId);
+    if (!notifications.empty()) {
+        NotificationSubscriberManager::GetInstance()->BatchNotifyCanceled(notifications, nullptr, reason);
+    }
+    BatchCancelTimer(timerIds);
+    ANS_LOGI("Delete notifications by account logout finished, userId[%{public}d], deleted size[%{public}zu].",
+        userId, timerIds.size());
+}
+
+void AdvancedNotificationService::RemoveFromTriggerNotificationListByAccountLogout(int32_t userId)
+{
+    std::lock_guard<ffrt::mutex> lock(triggerNotificationMutex_);
+    for (auto it = triggerNotificationList_.begin(); it != triggerNotificationList_.end();) {
+        if (*it == nullptr || (*it)->notification == nullptr) {
+            ++it;
+            continue;
+        }
+        if (((*it)->notification->GetRecvUserId() == userId) && IsFromAccountNotification((*it)->request)) {
+            ProcForDeleteGeofenceLiveView(*it);
+            it = triggerNotificationList_.erase(it);
+        } else {
+            ++it;
+        }
+    }
+}
+
+void AdvancedNotificationService::RemoveFromDelayNotificationListByAccountLogout(int32_t userId)
+{
+    std::lock_guard<ffrt::mutex> lock(delayNotificationMutext_);
+    for (auto it = delayNotificationList_.begin(); it != delayNotificationList_.end();) {
+        auto record = (*it).first;
+        if (record == nullptr || record->notification == nullptr) {
+            ++it;
+            continue;
+        }
+        if ((record->notification->GetRecvUserId() == userId) && IsFromAccountNotification(record->request)) {
+            CancelTimer((*it).second);
+            it = delayNotificationList_.erase(it);
+        } else {
+            ++it;
+        }
+    }
+}
+
+void AdvancedNotificationService::RemoveFromSnoozeDelayListByAccountLogout(int32_t userId)
+{
+    {
+        std::lock_guard<ffrt::mutex> locker(snoozeNotificationMutex_);
+        for (auto it = snoozeDelayTimerList_.begin(); it != snoozeDelayTimerList_.end();) {
+            if ((*it) == nullptr || (*it)->notification == nullptr) {
+                ++it;
+                continue;
+            }
+            if (((*it)->notification->GetRecvUserId() == userId) && IsFromAccountNotification((*it)->request)) {
+                DeleteSnoozeNotificationFromDB(*it);
+                it = snoozeDelayTimerList_.erase(it);
+            } else {
+                ++it;
+            }
+        }
+    }
+    CheckSnoozeTimer();
 }
 
 ErrCode AdvancedNotificationService::DeleteAllByUser(int32_t userId)
@@ -1356,14 +1559,14 @@ ErrCode AdvancedNotificationService::DeleteAllByUser(int32_t userId)
     if (!isSubsystem && !AccessTokenHelper::IsSystemApp()) {
         std::string message = "not system app.";
         OHOS::Notification::HaMetaMessage haMetaMessage = HaMetaMessage(6, 5)
-            .ErrorCode(ERR_ANS_NON_SYSTEM_APP);
+            .ErrorCode(ERR_ANS_INNER_NON_SYSTEM_APP);
         ReportDeleteFailedEventPush(haMetaMessage, NotificationConstant::APP_REMOVE_ALL_USER_REASON_DELETE, message);
         ANS_LOGE("%{public}s", message.c_str());
-        return ERR_ANS_NON_SYSTEM_APP;
+        return ERR_ANS_INNER_NON_SYSTEM_APP;
     }
     if (!AccessTokenHelper::CheckPermission(OHOS_PERMISSION_NOTIFICATION_CONTROLLER)) {
         ANS_LOGE("No acl permission.");
-        return ERR_ANS_PERMISSION_DENIED;
+        return ERR_ANS_INNER_PERMISSION_DENIED;
     }
     return DeleteAllByUserInner(userId, NotificationConstant::APP_REMOVE_ALL_USER_REASON_DELETE);
 }
@@ -1376,10 +1579,10 @@ ErrCode AdvancedNotificationService::DeleteAllByUserInner(const int32_t &userId,
     if (userId <= SUBSCRIBE_USER_INIT) {
         std::string message = "userId is error.";
         OHOS::Notification::HaMetaMessage haMetaMessage = HaMetaMessage(6, 6)
-            .ErrorCode(ERR_ANS_INVALID_PARAM);
+            .ErrorCode(ERR_ANS_INNER_INVALID_PARAM);
         ReportDeleteFailedEventPush(haMetaMessage, deleteReason, message);
         ANS_LOGE("%{public}s", message.c_str());
-        return ERR_ANS_INVALID_PARAM;
+        return ERR_ANS_INNER_INVALID_PARAM;
     }
 
     std::shared_ptr<ErrCode> result = std::make_shared<ErrCode>(ERR_OK);
@@ -1413,7 +1616,7 @@ ErrCode AdvancedNotificationService::DeleteAllByUserInner(const int32_t &userId,
                 SendNotificationsOnCanceled(notifications, nullptr, deleteReason);
             }
         }
-
+        RemoveAllFromSnoozeDelayListByUser(userId);
         if (!notifications.empty()) {
             NotificationSubscriberManager::GetInstance()->BatchNotifyCanceled(
                 notifications, nullptr, deleteReason);
@@ -1440,10 +1643,10 @@ ErrCode AdvancedNotificationService::ShellDump(const std::string &cmd, const std
     auto callerToken = IPCSkeleton::GetCallingTokenID();
     if (!AccessTokenHelper::VerifyShellToken(callerToken) && !AccessTokenHelper::VerifyNativeToken(callerToken)) {
         ANS_LOGE("Not subsystem or shell request");
-        return ERR_ANS_PERMISSION_DENIED;
+        return ERR_ANS_INNER_PERMISSION_DENIED;
     }
 
-    ErrCode result = ERR_ANS_NOT_ALLOWED;
+    ErrCode result = ERR_ANS_INNER_NOT_ALLOWED;
     auto submitResult = notificationSvrQueue_.SyncSubmit(std::bind([&]() {
         ANS_LOGD("ffrt enter!");
         if (cmd == ACTIVE_NOTIFICATION_OPTION) {
@@ -1457,7 +1660,7 @@ ErrCode AdvancedNotificationService::ShellDump(const std::string &cmd, const std
         } else if (cmd.substr(0, cmd.find_first_of(" ", 0)) == SET_RECENT_COUNT_OPTION) {
             result = SetRecentNotificationCount(cmd.substr(cmd.find_first_of(" ", 0) + 1));
         } else {
-            result = ERR_ANS_INVALID_PARAM;
+            result = ERR_ANS_INNER_INVALID_PARAM;
         }
     }));
     ANS_COND_DO_ERR(submitResult != ERR_OK, return submitResult, "Shell dump");
@@ -1497,7 +1700,7 @@ int AdvancedNotificationService::Dump(int fd, const std::vector<std::u16string> 
     int ret = dprintf(fd, "%s\n", result.c_str());
     if (ret < 0) {
         ANS_LOGE("dprintf error");
-        return ERR_ANS_INVALID_PARAM;
+        return ERR_ANS_INNER_INVALID_PARAM;
     }
     return ERR_OK;
 }
@@ -1553,13 +1756,37 @@ ErrCode AdvancedNotificationService::SetRequestBundleInfo(const sptr<Notificatio
     return ERR_OK;
 }
 
+AnsStatus AdvancedNotificationService::ResolveCreatorUserId(const sptr<NotificationRequest> &request)
+{
+    if (request->GetCreatorUserId() != SUBSCRIBE_USER_INIT) {
+        return AnsStatus();
+    }
+    int32_t userId = SUBSCRIBE_USER_INIT;
+    if (request->GetCreatorUid() != 0) {
+        if (OHOS::AccountSA::OsAccountManager::GetOsAccountLocalIdFromUid(
+            request->GetCreatorUid(), userId) != ERR_OK || userId < 0) {
+            ANS_LOGE("Failed to get valid userId from uid, function: %{public}s, uid: %{public}d",
+                __FUNCTION__, request->GetCreatorUid());
+            return AnsStatus(ERR_ANS_INNER_GET_ACTIVE_USER_FAILED, "Failed to get valid userId from uid");
+        }
+    } else {
+        if (OHOS::AccountSA::OsAccountManager::GetOsAccountLocalIdFromUid(
+            IPCSkeleton::GetCallingAppUid(), userId) != ERR_OK || userId < 0) {
+            ANS_LOGE("Failed to get valid userId from uid, function: %{public}s", __FUNCTION__);
+            return AnsStatus(ERR_ANS_INNER_GET_ACTIVE_USER_FAILED, "Failed to get valid userId from uid");
+        }
+    }
+    request->SetCreatorUserId(userId);
+    return AnsStatus();
+}
+
 AnsStatus AdvancedNotificationService::PrePublishNotificationBySa(const sptr<NotificationRequest> &request,
     int32_t uid, std::string &bundle)
 {
     std::shared_ptr<BundleManagerHelper> bundleManager = BundleManagerHelper::GetInstance();
     if (bundleManager == nullptr) {
         ANS_LOGE("failed to get bundleManager!");
-        return AnsStatus(ERR_ANS_INVALID_BUNDLE, "failed to get bundleManager!");
+        return AnsStatus(ERR_ANS_INNER_INVALID_BUNDLE, "failed to get bundleManager!");
     }
     bundle = bundleManager->GetBundleNameByUid(uid);
     ErrCode result = SetRequestBundleInfo(request, uid, bundle);
@@ -1568,28 +1795,25 @@ AnsStatus AdvancedNotificationService::PrePublishNotificationBySa(const sptr<Not
     }
 
     request->SetCreatorPid(IPCSkeleton::GetCallingPid());
-    int32_t userId = SUBSCRIBE_USER_INIT;
-    if (request->GetCreatorUserId() == SUBSCRIBE_USER_INIT) {
-        if (request->GetCreatorUid() != 0) {
-            OHOS::AccountSA::OsAccountManager::GetOsAccountLocalIdFromUid(request->GetCreatorUid(), userId);
-        } else {
-            OHOS::AccountSA::OsAccountManager::GetOsAccountLocalIdFromUid(IPCSkeleton::GetCallingUid(), userId);
-        }
-        request->SetCreatorUserId(userId);
-    } else {
-        userId = request->GetCreatorUserId();
+    AnsStatus ansStatus = ResolveCreatorUserId(request);
+    if (!ansStatus.Ok()) {
+        return ansStatus;
     }
-
     if (request->GetOwnerUserId() == SUBSCRIBE_USER_INIT && request->GetOwnerUid() != DEFAULT_UID) {
         int32_t ownerUserId = SUBSCRIBE_USER_INIT;
-        OsAccountManagerHelper::GetInstance().GetOsAccountLocalIdFromUid(request->GetOwnerUid(), ownerUserId);
+        if (OsAccountManagerHelper::GetInstance().GetOsAccountLocalIdFromUid(
+            request->GetOwnerUid(), ownerUserId) != ERR_OK || ownerUserId < 0) {
+            ANS_LOGE("Failed to get valid userId from uid, function: %{public}s, uid: %{public}d",
+                __FUNCTION__, IPCSkeleton::GetCallingAppUid());
+            return AnsStatus(ERR_ANS_INNER_GET_ACTIVE_USER_FAILED, "Failed to get valid userId from uid");
+        }
         request->SetOwnerUserId(ownerUserId);
     }
 
     if (request->GetDeliveryTime() <= 0) {
         request->SetDeliveryTime(GetCurrentTime());
     }
-    AnsStatus ansStatus = CheckPictureSize(request);
+    ansStatus = CheckPictureSize(request);
     if (!ansStatus.Ok()) {
         ansStatus.AppendSceneBranch(EventSceneId::SCENE_4, EventBranchId::BRANCH_2, "Failed to check picture size");
         return ansStatus;
@@ -1608,10 +1832,11 @@ AnsStatus AdvancedNotificationService::PrePublishNotificationBySa(const sptr<Not
 AnsStatus AdvancedNotificationService::PrePublishRequest(const sptr<NotificationRequest> &request)
 {
     ErrCode result = ERR_OK;
-    if (!InitPublishProcess()) {
-        return AnsStatus(ERR_ANS_NO_MEMORY, "ERR_ANS_NO_MEMORY");
+    auto publishProcess = GetPublishProcess(request->GetSlotType());
+    if (publishProcess == nullptr) {
+        return AnsStatus(ERR_ANS_INNER_NO_MEMORY, "ERR_ANS_INNER_NO_MEMORY");
     }
-    AnsStatus ansStatus = publishProcess_[request->GetSlotType()]->PublishPreWork(request, false);
+    AnsStatus ansStatus = publishProcess->PublishPreWork(request, false);
     if (!ansStatus.Ok()) {
         ansStatus.AppendSceneBranch(EventSceneId::SCENE_9, EventBranchId::BRANCH_0, "publish prework failed");
         return ansStatus;
@@ -1623,18 +1848,23 @@ AnsStatus AdvancedNotificationService::PrePublishRequest(const sptr<Notification
     }
 
     if (request->GetCreatorUid() <= 0) {
-        return AnsStatus(ERR_ANS_INVALID_UID, "createUid failed" + std::to_string(request->GetCreatorUid()),
+        return AnsStatus(ERR_ANS_INNER_INVALID_UID, "createUid failed" + std::to_string(request->GetCreatorUid()),
             EventSceneId::SCENE_9, EventBranchId::BRANCH_2);
     }
     std::shared_ptr<BundleManagerHelper> bundleManager = BundleManagerHelper::GetInstance();
     if (bundleManager == nullptr) {
         ANS_LOGE("failed to get bundleManager!");
-        return AnsStatus(ERR_ANS_INVALID_BUNDLE, "failed to get bundleManager!");
+        return AnsStatus(ERR_ANS_INNER_INVALID_BUNDLE, "failed to get bundleManager!");
     }
     request->SetCreatorPid(IPCSkeleton::GetCallingPid());
     int32_t userId = SUBSCRIBE_USER_INIT;
     if (request->GetCreatorUserId() == SUBSCRIBE_USER_INIT) {
-        OHOS::AccountSA::OsAccountManager::GetOsAccountLocalIdFromUid(request->GetCreatorUid(), userId);
+        if (OHOS::AccountSA::OsAccountManager::GetOsAccountLocalIdFromUid(request->GetCreatorUid(), userId) != ERR_OK ||
+            userId < 0) {
+            ANS_LOGE("Failed to get valid userId from uid, function: %{public}s, uid: %{public}d",
+                __FUNCTION__, request->GetCreatorUid());
+            return AnsStatus(ERR_ANS_INNER_GET_ACTIVE_USER_FAILED, "Failed to get valid userId from uid");
+        }
         request->SetCreatorUserId(userId);
     }
 
@@ -1663,7 +1893,7 @@ uint64_t AdvancedNotificationService::StartAutoDelete(const std::shared_ptr<Noti
             }
         }
     };
-    std::shared_ptr<NotificationTimerInfo> notificationTimerInfo = std::make_shared<NotificationTimerInfo>();
+    std::shared_ptr<NotificationTimerInfo> notificationTimerInfo = std::make_shared<NotificationTimerInfo>(wThis);
     notificationTimerInfo->SetCallbackInfo(triggerFunc);
 
     sptr<MiscServices::TimeServiceClient> timer = MiscServices::TimeServiceClient::GetInstance();
@@ -1682,8 +1912,13 @@ void AdvancedNotificationService::CancelTimer(uint64_t timerId)
     if (timerId == NotificationConstant::INVALID_TIMER_ID) {
         return;
     }
-    MiscServices::TimeServiceClient::GetInstance()->StopTimer(timerId);
-    MiscServices::TimeServiceClient::GetInstance()->DestroyTimer(timerId);
+    auto timer = MiscServices::TimeServiceClient::GetInstance();
+    if (timer == nullptr) {
+        ANS_LOGE("Failed to cancel timer due to get TimeServiceClient is null.");
+        return;
+    }
+    timer->StopTimer(timerId);
+    timer->DestroyTimer(timerId);
 }
 
 void AdvancedNotificationService::BatchCancelTimer(std::vector<uint64_t> timerIds)
@@ -1724,80 +1959,120 @@ ErrCode AdvancedNotificationService::UpdateNotificationSwitchState(
     const sptr<NotificationBundleOption> &bundleOption, const AppExecFwk::BundleInfo &bundleInfo)
 {
     ANS_LOGD("called");
-    HaMetaMessage message = HaMetaMessage(EventSceneId::SCENE_7, EventBranchId::BRANCH_9);
-    NotificationConstant::SWITCH_STATE targetState = bundleInfo.applicationInfo.allowEnableNotification ?
+    // Silent auth locked bundles are always kept on during install/scan initialization, so that
+    // apps installed after the enterprise config also get the locked-on switch.
+    if (IsBundleSilentAuthLocked(bundleOption)) {
+        return ForceEnableSilentAuthBundle(bundleOption);
+    }
+    NotificationConstant::SWITCH_STATE currentState = NotificationConstant::SWITCH_STATE::SYSTEM_DEFAULT_OFF;
+    const bool hasRecord = NotificationPreferences::GetInstance()->GetNotificationsEnabledForBundle(
+        bundleOption, currentState) == ERR_OK;
+    return UpdateBundleSwitchStateInner(bundleOption, bundleInfo.applicationInfo.allowEnableNotification,
+        hasRecord, currentState);
+}
+
+ErrCode AdvancedNotificationService::UpdateBundleSwitchStateInner(const sptr<NotificationBundleOption> &bundleOption,
+    bool systemDefaultEnable, bool hasRecord, NotificationConstant::SWITCH_STATE currentState)
+{
+    const NotificationConstant::SWITCH_STATE targetState = systemDefaultEnable ?
         NotificationConstant::SWITCH_STATE::SYSTEM_DEFAULT_ON :
         NotificationConstant::SWITCH_STATE::SYSTEM_DEFAULT_OFF;
-    bool enable = false;
-    NotificationConstant::SWITCH_STATE currentState = NotificationConstant::SWITCH_STATE::SYSTEM_DEFAULT_OFF;
-    ErrCode result = NotificationPreferences::GetInstance()->GetNotificationsEnabledForBundle(
-        bundleOption, currentState);
-    if (result != ERR_OK) {
+    // The recorded state (user modified, or already matching the declared default) needs no change.
+    const bool needUpgrade = hasRecord && currentState == NotificationConstant::SWITCH_STATE::SYSTEM_DEFAULT_OFF &&
+        targetState == NotificationConstant::SWITCH_STATE::SYSTEM_DEFAULT_ON;
+    if (hasRecord && !needUpgrade) {
+        return ERR_OK;
+    }
+    HaMetaMessage message = HaMetaMessage(EventSceneId::SCENE_7, EventBranchId::BRANCH_9);
+    message.Message(bundleOption->GetBundleName() + "_" + std::to_string(bundleOption->GetUid())
+        + "_st" + std::to_string(static_cast<int32_t>(targetState)));
+    if (needUpgrade) {
+        ANS_LOGI("Updating system default state for %{public}s : %{public}d -> %{public}d",
+            bundleOption->GetBundleName().c_str(), static_cast<int32_t>(currentState),
+            static_cast<int32_t>(targetState));
+        message.BranchId(BRANCH_10);
+    } else {
         ANS_LOGI("Initialize %{public}s to %{public}s",
             bundleOption->GetBundleName().c_str(),
             (targetState == NotificationConstant::SWITCH_STATE::SYSTEM_DEFAULT_ON) ?
                 "SYSTEM_DEFAULT_ON" : "SYSTEM_DEFAULT_OFF");
-        message.Message(bundleOption->GetBundleName() + "_" +std::to_string(bundleOption->GetUid())
-            + "_st" + std::to_string(static_cast<int32_t>(targetState)));
-        NotificationAnalyticsUtil::ReportModifyEvent(message);
-        enable = (targetState == NotificationConstant::SWITCH_STATE::SYSTEM_DEFAULT_ON) ? true : false;
-        if (enable) {
-            return AdvancedNotificationService::GetInstance()->SetDefaultNotificationEnabled(
-                bundleOption, enable);
-        } else {
-            return NotificationPreferences::GetInstance()->SetNotificationsEnabledForBundle(
-                bundleOption, targetState);
+    }
+    NotificationAnalyticsUtil::ReportModifyEvent(message);
+    if (targetState == NotificationConstant::SWITCH_STATE::SYSTEM_DEFAULT_ON) {
+        return SetDefaultNotificationEnabled(bundleOption, true);
+    }
+    return NotificationPreferences::GetInstance()->SetNotificationsEnabledForBundle(bundleOption, targetState);
+}
+
+std::vector<sptr<NotificationBundleOption>> AdvancedNotificationService::CollectDefaultEnableBundles(
+    const std::vector<AppExecFwk::BundleInfo> &bundleInfos)
+{
+    std::vector<sptr<NotificationBundleOption>> defaultEnableOptions;
+    for (const auto &bundleInfo : bundleInfos) {
+        sptr<NotificationBundleOption> bundleOption = new (std::nothrow) NotificationBundleOption(
+            bundleInfo.applicationInfo.bundleName, bundleInfo.uid);
+        if (bundleOption == nullptr) {
+            ANS_LOGE("New bundle option obj error! bundlename:%{public}s",
+                bundleInfo.applicationInfo.bundleName.c_str());
+            continue;
         }
+        // Silent auth locked bundles are always kept on during install/scan initialization, so
+        // that apps installed after the enterprise config also get the locked-on switch.
+        if (IsBundleSilentAuthLocked(bundleOption)) {
+            ErrCode forceResult = ForceEnableSilentAuthBundle(bundleOption);
+            if (forceResult != ERR_OK) {
+                ANS_LOGE("Force enable silent auth bundle error. code: %{public}d", forceResult);
+            }
+            continue;
+        }
+        if (!bundleInfo.applicationInfo.allowEnableNotification) {
+            continue;
+        }
+        defaultEnableOptions.push_back(bundleOption);
+    }
+    return defaultEnableOptions;
+}
+
+void AdvancedNotificationService::InitDefaultEnableBundle(const sptr<NotificationBundleOption> &bundleOption,
+    const std::map<sptr<NotificationBundleOption>, NotificationConstant::SWITCH_STATE> &recordedStates)
+{
+    bool hasRecord = false;
+    NotificationConstant::SWITCH_STATE state = NotificationConstant::SWITCH_STATE::SYSTEM_DEFAULT_OFF;
+    auto iter = recordedStates.find(bundleOption);
+    if (iter != recordedStates.end()) {
+        hasRecord = true;
+        state = iter->second;
+    }
+    ErrCode result = UpdateBundleSwitchStateInner(bundleOption, true, hasRecord, state);
+    if (result != ERR_OK) {
+        ANS_LOGE("Update switch state error. code: %{public}d", result);
     }
 
-    bool isSystemDefaultState = (currentState == NotificationConstant::SWITCH_STATE::SYSTEM_DEFAULT_ON ||
-                            currentState == NotificationConstant::SWITCH_STATE::SYSTEM_DEFAULT_OFF);
-    if (isSystemDefaultState && (currentState != targetState)) {
-        ANS_LOGI("Updating system default state for %{public}s : %{public}d -> %{public}d",
-            bundleOption->GetBundleName().c_str(),
-            static_cast<int32_t>(currentState),
-            static_cast<int32_t>(targetState));
-        message.Message(bundleOption->GetBundleName() + "_" +std::to_string(bundleOption->GetUid())
-            + "_st" + std::to_string(static_cast<int32_t>(targetState))).BranchId(BRANCH_10);
-        NotificationAnalyticsUtil::ReportModifyEvent(message);
-        enable = (targetState == NotificationConstant::SWITCH_STATE::SYSTEM_DEFAULT_ON) ? true : false;
-        return AdvancedNotificationService::GetInstance()->SetDefaultNotificationEnabled(
-            bundleOption, enable);
+    if (!hasRecord) {
+        result = NotificationPreferences::GetInstance()->SetShowBadge(bundleOption, true);
+        if (result != ERR_OK) {
+            ANS_LOGE("Set badge enable error! code: %{public}d", result);
+        }
+        SetSlotFlagsTrustlistsAsBundle(bundleOption);
     }
-    return ERR_OK;
 }
 
 void AdvancedNotificationService::InitNotificationEnableList()
 {
     auto task = [&]() {
-        std::vector<AppExecFwk::BundleInfo> bundleInfos = GetBundlesOfActiveUser();
-        for (const auto &bundleInfo : bundleInfos) {
-            sptr<NotificationBundleOption> bundleOption = new (std::nothrow) NotificationBundleOption(
-                bundleInfo.applicationInfo.bundleName, bundleInfo.uid);
-            if (bundleOption == nullptr) {
-                ANS_LOGE("New bundle option obj error! bundlename:%{public}s",
-                    bundleInfo.applicationInfo.bundleName.c_str());
-                continue;
-            }
-            bool isExist = false;
-            NotificationConstant::SWITCH_STATE state = NotificationConstant::SWITCH_STATE::SYSTEM_DEFAULT_OFF;
-            ErrCode result = NotificationPreferences::GetInstance()->GetNotificationsEnabledForBundle(
-                bundleOption, state);
-            if (result == ERR_OK) {
-                isExist = true;
-            }
-            result = UpdateNotificationSwitchState(bundleOption, bundleInfo);
-            if (result != ERR_OK) {
-                ANS_LOGE("Update switch state error. code: %{public}d", result);
-            }
-
-            if (bundleInfo.applicationInfo.allowEnableNotification && !isExist) {
-                result = NotificationPreferences::GetInstance()->SetShowBadge(bundleOption, true);
-                if (result != ERR_OK) {
-                    ANS_LOGE("Set badge enable error! code: %{public}d", result);
-                }
-                SetSlotFlagsTrustlistsAsBundle(bundleOption);
-            }
+        // Restart stage: the preference cache is empty, and bundles not enabled by default need
+        // no switch record work, so only the default-enabled bundles are collected and batch
+        // queried below, instead of a DB query per bundle.
+        std::vector<sptr<NotificationBundleOption>> defaultEnableOptions =
+            CollectDefaultEnableBundles(GetBundlesOfActiveUser());
+        std::map<sptr<NotificationBundleOption>, NotificationConstant::SWITCH_STATE> recordedStates;
+        if (NotificationPreferences::GetInstance()->GetBatchBundleEnableStates(
+            defaultEnableOptions, recordedStates) != ERR_OK) {
+            ANS_LOGE("Batch query bundle enable states failed, skip switch state init this boot.");
+            return;
+        }
+        for (const auto &bundleOption : defaultEnableOptions) {
+            InitDefaultEnableBundle(bundleOption, recordedStates);
         }
     };
     notificationSvrQueue_.RunOnce(task);
@@ -1829,7 +2104,12 @@ bool AdvancedNotificationService::GetBundleInfoByNotificationBundleOption(
 {
     CHECK_BUNDLE_OPTION_IS_INVALID_WITH_RETURN(bundleOption, false)
     int32_t callingUserId = -1;
-    AccountSA::OsAccountManager::GetOsAccountLocalIdFromUid(bundleOption->GetUid(), callingUserId);
+    if (AccountSA::OsAccountManager::GetOsAccountLocalIdFromUid(bundleOption->GetUid(), callingUserId) != ERR_OK ||
+        callingUserId < 0) {
+        ANS_LOGE("Failed to get valid userId from uid, function: %{public}s, uid: %{public}d",
+            __FUNCTION__, bundleOption->GetUid());
+        return false;
+    }
     auto bundleMgr = BundleManagerHelper::GetInstance();
     if (bundleMgr == nullptr) {
         ANS_LOGE("bundleMgr instance error!");
@@ -1860,30 +2140,30 @@ ErrCode AdvancedNotificationService::CheckBundleOptionValid(sptr<NotificationBun
     HaMetaMessage message = HaMetaMessage(EventSceneId::SCENE_7, EventBranchId::BRANCH_8);
     if (bundleOption == nullptr || bundleOption->GetBundleName().empty()) {
         ANS_LOGE("Bundle option is invalid.");
-        return ERR_ANS_INVALID_PARAM;
+        return ERR_ANS_INNER_INVALID_PARAM;
     }
     message.Message(bundleOption->GetBundleName() + "_" +std::to_string(bundleOption->GetUid()));
     int32_t activeUserId = 0;
     if (OsAccountManagerHelper::GetInstance().GetCurrentActiveUserId(activeUserId) != ERR_OK) {
         ANS_LOGE("Failed to get active user id.");
-        return ERR_ANS_INVALID_BUNDLE;
+        return ERR_ANS_INNER_INVALID_BUNDLE;
     }
     std::shared_ptr<BundleManagerHelper> bundleManager = BundleManagerHelper::GetInstance();
     if (bundleManager == nullptr) {
-        message.ErrorCode(ERR_ANS_INVALID_BUNDLE).Append("Failed to get bundle manager.");
+        message.ErrorCode(ERR_ANS_INNER_INVALID_BUNDLE).Append("Failed to get bundle manager.");
         NotificationAnalyticsUtil::ReportModifyEvent(message);
         ANS_LOGE("Failed to get bundle manager.");
-        return ERR_ANS_INVALID_BUNDLE;
+        return ERR_ANS_INNER_INVALID_BUNDLE;
     }
     int32_t uid = bundleManager->GetDefaultUidByBundleName(bundleOption->GetBundleName(), activeUserId);
     if (uid == -1) {
         if (bundleOption->GetUid() > DEFAULT_UID) {
             uid = bundleOption->GetUid();
         } else {
-            message.ErrorCode(ERR_ANS_INVALID_BUNDLE).Append("Bundle name was not found.");
+            message.ErrorCode(ERR_ANS_INNER_INVALID_BUNDLE).Append("Bundle name was not found.");
             NotificationAnalyticsUtil::ReportModifyEvent(message);
             ANS_LOGE("The specified bundle name was not found.");
-            return ERR_ANS_INVALID_BUNDLE;
+            return ERR_ANS_INNER_INVALID_BUNDLE;
         }
     }
 
@@ -1910,13 +2190,19 @@ sptr<NotificationBundleOption> AdvancedNotificationService::GenerateValidBundleO
 
     int32_t activeUserId = -1;
     if (OsAccountManagerHelper::GetInstance().GetCurrentActiveUserId(activeUserId) != ERR_OK) {
-        ANS_LOGE("Failed to get active user id!");
+        ANS_LOGE("Failed to get active user id, function: %{public}s", __FUNCTION__);
         return nullptr;
     }
 
     sptr<NotificationBundleOption> validBundleOption = nullptr;
     if (bundleOption->GetUid() <= 0) {
-        int32_t actualUid = bundleManager->GetDefaultUidByBundleName(bundleOption->GetBundleName(), activeUserId);
+        int32_t actualUid = -1;
+        if (bundleOption->GetAppIndex() > 0) {
+            actualUid = bundleManager->GetDefaultUidByBundleName(
+                bundleOption->GetBundleName(), activeUserId, bundleOption->GetAppIndex());
+        } else {
+            actualUid = bundleManager->GetDefaultUidByBundleName(bundleOption->GetBundleName(), activeUserId);
+        }
         if (actualUid < 0) {
             ANS_LOGE("Bundle name %{public}s does not exist in userId %{public}d",
                 bundleOption->GetBundleName().c_str(), activeUserId);
@@ -1943,11 +2229,15 @@ sptr<NotificationBundleOption> AdvancedNotificationService::GenerateValidBundleO
 sptr<NotificationBundleOption> AdvancedNotificationService::GenerateValidBundleOptionV3(
     const sptr<NotificationBundleOption> &bundleOption)
 {
+    if (bundleOption == nullptr || bundleOption->GetBundleName().empty()) {
+        ANS_LOGE("bundleOption or bundle name is invalid!");
+        return nullptr;
+    }
     sptr<NotificationBundleOption> validBundle = GenerateValidBundleOptionV2(bundleOption);
     if (validBundle == nullptr) {
         int32_t activeUserId = -1;
         if (OsAccountManagerHelper::GetInstance().GetCurrentActiveUserId(activeUserId) != ERR_OK) {
-            ANS_LOGE("Failed to get active user id!");
+            ANS_LOGE("Failed to get active user id, function: %{public}s", __FUNCTION__);
             return nullptr;
         }
         int32_t flags = static_cast<int32_t>(AppExecFwk::GetBundleInfoFlag::GET_BUNDLE_INFO_DEFAULT);
@@ -1969,6 +2259,32 @@ sptr<NotificationBundleOption> AdvancedNotificationService::GenerateValidBundleO
 
     return validBundle;
 }
+
+ErrCode AdvancedNotificationService::GetBundleVersionCode(
+    const sptr<NotificationBundleOption> &bundleOption, uint32_t &versionCode)
+{
+    if (bundleOption == nullptr || bundleOption->GetBundleName().empty()) {
+        ANS_LOGE("Bundle option is invalid!");
+        return ERR_ANS_INNER_INVALID_BUNDLE;
+    }
+    versionCode = 0;
+    int32_t activeUserId = -1;
+    if (OsAccountManagerHelper::GetInstance().GetCurrentActiveUserId(activeUserId) != ERR_OK) {
+        ANS_LOGE("Failed to get active user id, function: %{public}s", __FUNCTION__);
+        return ERR_ANS_INNER_GET_ACTIVE_USER_FAILED;
+    }
+    int32_t flags = static_cast<int32_t>(AppExecFwk::GetBundleInfoFlag::GET_BUNDLE_INFO_DEFAULT);
+    AppExecFwk::BundleInfo bundleInfo = {};
+    if (!BundleManagerHelper::GetInstance()->GetBundleInfoV9(bundleOption->GetBundleName(),
+        flags, bundleInfo, activeUserId)) {
+        ANS_LOGE("Failed to get bundle info, name: %{public}s, userId: %{public}d",
+            bundleOption->GetBundleName().c_str(), activeUserId);
+        return ERR_ANS_INNER_INVALID_BUNDLE;
+    }
+    versionCode = bundleInfo.versionCode;
+    return ERR_OK;
+}
+
 #ifdef NOTIFICATION_EXTENSION_SUBSCRIPTION_SUPPORTED
 sptr<NotificationBundleOption> AdvancedNotificationService::GenerateCloneValidBundleOption(
     const sptr<NotificationBundleOption> &bundleOption)
@@ -1980,7 +2296,7 @@ sptr<NotificationBundleOption> AdvancedNotificationService::GenerateCloneValidBu
 
     int32_t activeUserId = -1;
     if (OsAccountManagerHelper::GetInstance().GetCurrentActiveUserId(activeUserId) != ERR_OK) {
-        ANS_LOGE("Failed to get active user id!");
+        ANS_LOGE("Failed to get active user id, function: %{public}s", __FUNCTION__);
         return nullptr;
     }
     int32_t flags = static_cast<int32_t>(AppExecFwk::GetBundleInfoFlag::GET_BUNDLE_INFO_DEFAULT);
@@ -2038,22 +2354,13 @@ std::vector<AppExecFwk::BundleInfo> AdvancedNotificationService::GetBundlesOfAct
     return bundleInfos;
 }
 
-void AdvancedNotificationService::CloseAlert(const std::shared_ptr<NotificationRecord> &record)
-{
-    record->notification->SetEnableLight(false);
-    record->notification->SetEnableSound(false);
-    record->notification->SetEnableVibration(false);
-    record->request->SetDistributedFlagBit(NotificationConstant::ReminderFlag::SOUND_FLAG, false);
-    record->request->SetDistributedFlagBit(NotificationConstant::ReminderFlag::LIGHTSCREEN_FLAG, false);
-    record->request->SetDistributedFlagBit(NotificationConstant::ReminderFlag::VIBRATION_FLAG, false);
-    record->request->SetDistributedFlagBit(NotificationConstant::ReminderFlag::BANNER_FLAG, false);
-    ANS_LOGI("SetFlags-CloseAlert, Key=%{public}s flags = %{public}d",
-        record->request->GetBaseKey("").c_str(),
-        record->request->GetFlags()->GetReminderFlags());
-}
-
 bool AdvancedNotificationService::AllowUseReminder(const std::string& bundleName)
 {
+    bool isSubSystem = AccessTokenHelper::VerifyNativeToken(IPCSkeleton::GetCallingTokenID());
+    if (!isSubSystem) {
+        ANS_LOGE("AllowUseReminder not nativeToken, bundleName = %{public}s", bundleName.c_str());
+        return false;
+    }
     int32_t userId = DEFAULT_UID;
     OsAccountManagerHelper::GetInstance().GetCurrentActiveUserId(userId);
     int32_t uid = BundleManagerHelper::GetInstance()->GetDefaultUidByBundleName(bundleName, userId);
@@ -2073,6 +2380,12 @@ bool AdvancedNotificationService::AllowUseReminder(const std::string& bundleName
 
 bool AdvancedNotificationService::AllowUseReminder(const std::string& bundleName, const int32_t userId)
 {
+    bool isSubSystem = AccessTokenHelper::VerifyNativeToken(IPCSkeleton::GetCallingTokenID());
+    if (!isSubSystem) {
+        ANS_LOGE("AllowUseReminder not nativeToken, bundleName = %{public}s userId = %{public}d",
+            bundleName.c_str(), userId);
+        return false;
+    }
     if (!OsAccountManagerHelper::GetInstance().CheckUserExists(userId)) {
         ANS_LOGE("Check user exists failed.");
         return false;
@@ -2214,18 +2527,18 @@ sptr<NotificationRingtoneInfo> GetRingtoneInfoForClone(NotificationRingtoneInfo 
 void AdvancedNotificationService::UpdateCloneBundleInfoForRingtone(NotificationRingtoneInfo ringtoneInfo,
     int32_t userId, const sptr<NotificationBundleOption> bundle, const NotificationCloneBundleInfo cloneBundleInfo)
 {
-    ANS_LOGI("Update ring %{public}s, %{public}d", ringtoneInfo.GetRingtoneUri().c_str(), userId);
+    ANS_LOGI("Update ring %{public}s, %{public}d", StringAnonymous(ringtoneInfo.GetRingtoneUri()).c_str(), userId);
     if (ringtoneInfo.GetRingtoneType() == NotificationConstant::RingtoneType::RINGTONE_TYPE_BUTT) {
         sptr<NotificationRingtoneInfo> oldRingtoneInfo = new (std::nothrow) NotificationRingtoneInfo();
         auto result = NotificationPreferences::GetInstance()->GetRingtoneInfoByBundle(bundle, oldRingtoneInfo);
         if (result == ERR_OK) {
             NotificationPreferences::GetInstance()->RemoveRingtoneInfoByBundle(bundle);
             ANSR_LOGI("Remove current ringtone %{public}s %{public}s.", bundle->GetBundleName().c_str(),
-                oldRingtoneInfo->GetRingtoneUri().c_str());
+                StringAnonymous(oldRingtoneInfo->GetRingtoneUri()).c_str());
         }
         return;
     }
- 
+
     // clear last clone save ringtone info by current clone ringtone info, that last info is not set.
     NotificationRingtoneInfo lastCloneRingtone;
     NotificationPreferences::GetInstance()->GetCloneRingtoneInfo(userId, cloneBundleInfo, lastCloneRingtone);
@@ -2238,7 +2551,7 @@ void AdvancedNotificationService::UpdateCloneBundleInfoForRingtone(NotificationR
         }
         NotificationPreferences::GetInstance()->DeleteCloneRingtoneInfo(userId, cloneBundleInfo);
     }
- 
+
     // if the application has ringtone before clone, clear the information.
     int64_t curTime = GetCurrentTime();
     int64_t cloneTime = NotificationPreferences::GetInstance()->GetCloneTimeStamp();
@@ -2253,13 +2566,13 @@ void AdvancedNotificationService::UpdateCloneBundleInfoForRingtone(NotificationR
                 oldRingtoneInfo->GetRingtoneUri() == ringtoneInfo.GetRingtoneUri() &&
                 oldRingtoneInfo->GetRingtoneTitle() == ringtoneInfo.GetRingtoneTitle()) {
                 ANS_LOGI("Same Clone : %{public}s %{public}s.", bundle->GetBundleName().c_str(),
-                    oldRingtoneInfo->GetRingtoneUri().c_str());
+                    StringAnonymous(oldRingtoneInfo->GetRingtoneUri()).c_str());
                 return;
             }
             SystemSoundHelper::GetInstance()->RemoveCustomizedTone(oldRingtoneInfo);
         }
- 
-        ANS_LOGW("Clone : %{public}d %{public}s", result, oldRingtoneInfo->GetRingtoneUri().c_str());
+
+        ANS_LOGW("Clone : %{public}d %{public}s", result, StringAnonymous(oldRingtoneInfo->GetRingtoneUri()).c_str());
         NotificationPreferences::GetInstance()->SetRingtoneInfoByBundle(bundle, ringtoneInfoPtr);
     }
 }
@@ -2267,7 +2580,8 @@ void AdvancedNotificationService::UpdateCloneBundleInfoForRingtone(NotificationR
 void AdvancedNotificationService::UpdateCloneBundleInfo(const NotificationCloneBundleInfo cloneBundleInfo,
     int32_t userId)
 {
-    ANS_LOGI("Event bundle update %{public}s.", cloneBundleInfo.Dump().c_str());
+    ANS_LOGI("Event bundle update %{public}s %{public}d %{public}d.", cloneBundleInfo.GetBundleName().c_str(),
+        cloneBundleInfo.GetUid(), cloneBundleInfo.GetAppIndex());
     NotificationRingtoneInfo ringtoneInfo;
     if (cloneBundleInfo.GetRingtoneInfo() != nullptr) {
         ringtoneInfo = (*cloneBundleInfo.GetRingtoneInfo());
@@ -2293,7 +2607,6 @@ void AdvancedNotificationService::UpdateCloneBundleInfo(const NotificationCloneB
             bundle, cloneBundleInfo.GetHasPoppedDialog()) != ERR_OK) {
             ANS_LOGW("Set hasPoped failed.");
         }
-        UpdateCloneBundleInfoForDistributedEnable(cloneBundleInfo);
 #ifdef NOTIFICATION_EXTENSION_SUBSCRIPTION_SUPPORTED
         UpdateCloneBundleInfoForExtensionSubscription(userId, cloneBundleInfo, bundle);
 #endif
@@ -2306,7 +2619,12 @@ void AdvancedNotificationService::DelNormalCloneBundleForExtensionSubscription(
     const sptr<NotificationBundleOption> &processBundle)
 {
     int32_t userId = -1;
-    OsAccountManagerHelper::GetInstance().GetOsAccountLocalIdFromUid(processBundle->GetUid(), userId);
+    if (OsAccountManagerHelper::GetInstance().GetOsAccountLocalIdFromUid(processBundle->GetUid(), userId) != ERR_OK ||
+        userId < 0) {
+        ANS_LOGE("Failed to get valid userId from uid, function: %{public}s, uid: %{public}d",
+            __FUNCTION__, processBundle->GetUid());
+        return;
+    }
     if (!OsAccountManagerHelper::IsSystemAccount(userId)) {
         userId = NotificationCloneUtil::GetActiveUserId();
     }
@@ -2334,6 +2652,7 @@ void AdvancedNotificationService::UpdateCloneBundleInfoForExtensionSubscription(
             bundle->GetBundleName().c_str());
         return;
     }
+    // Full infos (including the SYSTEM type entry with priorityStrategy) are persisted in one write.
     if (NotificationPreferences::GetInstance()->SetExtensionSubscriptionInfos(
         bundle, cloneBundleInfo.GetExtensionSubscriptionInfos()) != ERR_OK) {
         ANS_LOGW("Set subscription infos failed.");
@@ -2367,13 +2686,25 @@ void AdvancedNotificationService::UpdateCloneBundleInfoForExtensionSubscription(
         bundle, grantBundles) != ERR_OK) {
         ANS_LOGW("Set subscription bundles failed.");
     }
+    if (IsSystemTypeSubscriber(bundle)) {
+        EnsureBundlesCanSubscribePriority(bundle);
+    }
     EnsureBundlesCanSubscribeOrUnsubscribe(bundle);
 }
+
 #endif
 void AdvancedNotificationService::UpdateCloneBundleInfoForEnable(
     const NotificationCloneBundleInfo cloneBundleInfo, const sptr<NotificationBundleOption> bundle)
 {
     NotificationConstant::SWITCH_STATE state = cloneBundleInfo.GetEnableNotification();
+    if (IsBundleSilentAuthLocked(bundle) && state != NotificationConstant::SWITCH_STATE::USER_MODIFIED_ON) {
+        // Deterministically write the locked-on state for silent auth managed bundles during clone
+        // restore, so that historical data inheritance does not break enterprise management.
+        ANS_LOGI("bundle %{public}s is locked by silent auth, force switch on for clone restore",
+            bundle->GetBundleName().c_str());
+        ForceEnableSilentAuthBundle(bundle);
+        return;
+    }
     ErrCode result = NotificationPreferences::GetInstance()->SetNotificationsEnabledForBundle(bundle, state);
     if (result == ERR_OK) {
         SetSlotFlagsTrustlistsAsBundle(bundle);
@@ -2391,21 +2722,42 @@ void AdvancedNotificationService::UpdateCloneBundleInfoForEnable(
     }
 }
 
+ErrCode AdvancedNotificationService::SetSlotFlagsAndUpdateReminderMode(
+    const sptr<NotificationBundleOption> &bundle, uint32_t slotFlags, int32_t notificationType)
+{
+    std::string tag = (notificationType == static_cast<int32_t>(
+        NotificationConstant::SlotFlagsNotificationType::PRIORITY_NOTIFICATION))
+        ? "priority notification" : "notification";
+    ErrCode result = NotificationPreferences::GetInstance()->SetNotificationSlotFlagsForBundle(
+        bundle, slotFlags, notificationType);
+    if (result != ERR_OK) {
+        ANS_LOGW("Set %{public}s slot failed.", tag.c_str());
+        return result;
+    }
+    result = UpdateSlotReminderModeBySlotFlags(bundle, slotFlags, notificationType);
+    if (result != ERR_OK) {
+        ANS_LOGW("Set %{public}s reminder slot failed.", tag.c_str());
+        return result;
+    }
+    return ERR_OK;
+}
+
 void AdvancedNotificationService::UpdateCloneBundleInfoFoSlot(
     const NotificationCloneBundleInfo cloneBundleInfo, const sptr<NotificationBundleOption> bundle)
 {
     if (cloneBundleInfo.GetSlotInfo().empty()) {
         PublishSlotChangeCommonEvent(bundle);
     }
-    if (NotificationPreferences::GetInstance()->SetNotificationSlotFlagsForBundle(bundle,
-        cloneBundleInfo.GetSlotFlags()) != ERR_OK) {
-        ANS_LOGW("Set notification slot failed.");
+    if (SetSlotFlagsAndUpdateReminderMode(bundle, cloneBundleInfo.GetSlotFlags(),
+        static_cast<int32_t>(NotificationConstant::SlotFlagsNotificationType::NOTIFICATION)) != ERR_OK) {
         return;
     }
-    if (UpdateSlotReminderModeBySlotFlags(bundle, cloneBundleInfo.GetSlotFlags()) != ERR_OK) {
-        ANS_LOGW("Set notification reminder slot failed.");
+#ifdef ANS_FEATURE_PRIORITY_NOTIFICATION
+    if (SetSlotFlagsAndUpdateReminderMode(bundle, cloneBundleInfo.GetPrioritySlotFlags(),
+        static_cast<int32_t>(NotificationConstant::SlotFlagsNotificationType::PRIORITY_NOTIFICATION)) != ERR_OK) {
         return;
     }
+#endif
 
     for (auto& cloneSlot : cloneBundleInfo.GetSlotInfo()) {
         NotificationSlot slotInfo = NotificationSlot(cloneSlot.slotType_);
@@ -2438,7 +2790,7 @@ void AdvancedNotificationService::UpdateCloneBundleInfoForDistributedEnable(
     NotificationPreferences::GetInstance()->SetDistributedEnabledByBundle(bundleOption,
         NotificationConstant::PAD_DEVICE_TYPE, true, collaborationSwitch.tabletNotification_);
 }
- 
+
 void AdvancedNotificationService::UpdateCloneBundleInfoFoSilentReminder(
     const NotificationCloneBundleInfo cloneBundleInfo, const sptr<NotificationBundleOption> bundle)
 {
@@ -2456,12 +2808,12 @@ ErrCode AdvancedNotificationService::SystemPermissionCheck()
     bool isSubSystem = AccessTokenHelper::VerifyNativeToken(IPCSkeleton::GetCallingTokenID());
     if (!isSubSystem && !AccessTokenHelper::IsSystemApp()) {
         ANS_LOGE("Not system app or SA!");
-        return ERR_ANS_NON_SYSTEM_APP;
+        return ERR_ANS_INNER_NON_SYSTEM_APP;
     }
 
     if (!AccessTokenHelper::CheckPermission(OHOS_PERMISSION_NOTIFICATION_CONTROLLER)) {
         ANS_LOGE("no permission");
-        return ERR_ANS_PERMISSION_DENIED;
+        return ERR_ANS_INNER_PERMISSION_DENIED;
     }
     return ERR_OK;
 }
@@ -2496,6 +2848,18 @@ void AdvancedNotificationService::RemoveCommonLiveViewNotification(const int32_t
             return;
         }
 
+        for (auto it = recordList.begin(); it != recordList.end();) {
+            if (*it == nullptr || (*it)->notification == nullptr) {
+                ANS_LOGE("Invalid record in recordList");
+                it = recordList.erase(it);
+            } else {
+                ++it;
+            }
+        }
+        if (recordList.empty()) {
+            return;
+        }
+
         //Remove common live view notification
         ErrCode result = RemoveNotificationFromRecordList(recordList);
         if (result != ERR_OK) {
@@ -2512,12 +2876,18 @@ void AdvancedNotificationService::GetCommonLiveViewRecordList(const int32_t pid,
     std::vector<std::shared_ptr<NotificationRecord>>& recordList)
 {
     for (auto& notification : notificationList_) {
-        if (notification->request == nullptr || !notification->request->IsCommonLiveView()
+        if (notification == nullptr || notification->request == nullptr || !notification->request->IsCommonLiveView()
             || notification->request->GetContent() == nullptr) {
             continue;
         }
-        auto liveViewContent = std::static_pointer_cast<NotificationLiveViewContent>(
-            notification->request->GetContent()->GetNotificationContent());
+        auto content = notification->request->GetContent()->GetNotificationContent();
+        if (content == nullptr) {
+            continue;
+        }
+        auto liveViewContent = std::static_pointer_cast<NotificationLiveViewContent>(content);
+        if (liveViewContent == nullptr) {
+            continue;
+        }
         if (liveViewContent->GetCreatePid() == pid && liveViewContent->GetRemoveOnProcessExitState() ==
             NotificationLiveViewContent::LiveViewRemoveStatus::LIVE_VIEW_REMOVE) {
                 recordList.emplace_back(notification);
@@ -2535,7 +2905,7 @@ void AdvancedNotificationService::AddAppObserver(const sptr<NotificationRequest>
     auto liveViewContent = std::static_pointer_cast<NotificationLiveViewContent>(
         request->GetContent()->GetNotificationContent());
     int32_t pid = static_cast<int32_t>(request->GetCreatorPid());
-    
+
     if (liveViewContent->GetCreatePid() == INVAILD_PROCESS_ID) {
         liveViewContent->SetCreatePid(pid);
     }
@@ -2569,7 +2939,7 @@ void AdvancedNotificationService::AddAppObserver(const sptr<NotificationRequest>
         ANS_LOGE("appObserver RegisterApplicationStateObserver failed, ret=%{public}d.", ret);
         return;
     }
-    
+
     std::lock_guard<std::mutex> lock(appObserverLock_);
     appObserverMap_.insert(std::pair<int32_t, sptr<AppExecFwk::IApplicationStateObserver>>(pid,
         notificationAppObserver));
@@ -2598,7 +2968,7 @@ void AdvancedNotificationService::RemoveAppObserver(const int32_t pid)
     if (ret != ERR_OK) {
         ANS_LOGE("ANS UnRegisterApplicationStateObserver failed, ret=%{public}d.", ret);
     }
-    
+
     appObserverMap_.erase(pid);
 }
 

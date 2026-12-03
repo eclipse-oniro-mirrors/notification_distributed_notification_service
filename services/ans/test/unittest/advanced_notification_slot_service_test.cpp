@@ -14,28 +14,34 @@
  */
 
 #include <chrono>
+#include "singleton.h"
 #include <functional>
 #include <memory>
 #include <thread>
 
 #include "gtest/gtest.h"
+#include "nlohmann/json.hpp"
 
 #define private public
 #include "advanced_notification_service.h"
+#include "advanced_notification_reminder_flags_service.h"
 #include "ans_inner_errors.h"
+#include "ans_service_errors.h"
 #include "ans_log_wrapper.h"
-#include "ans_result_data_synchronizer.h"
 #include "accesstoken_kit.h"
 #include "notification_preferences.h"
 #include "notification_constant.h"
 #include "notification_config_parse.h"
 #include "ipc_skeleton.h"
 #include "os_account_manager.h"
+#include "notification_record.h"
 
 using namespace testing::ext;
 using namespace OHOS::Security::AccessToken;
 
 extern void MockIsOsAccountExists(bool mockRet);
+extern void MockQueryForgroundOsAccountId(bool mockRet, uint8_t mockCase = 0);
+extern void MockGetOsAccountLocalIdFromUid(bool mockRet, uint8_t mockCase = 0);
 
 namespace OHOS {
 namespace Notification {
@@ -69,12 +75,7 @@ void AnsSlotServiceTest::SetUp()
     GTEST_LOG_(INFO) << "SetUp start";
 
     advancedNotificationService_ = new (std::nothrow) AdvancedNotificationService();
-    sptr<AnsResultDataSynchronizerImpl> synchronizer = new (std::nothrow) AnsResultDataSynchronizerImpl();
-    auto ret = advancedNotificationService_->CancelAll("",
-        iface_cast<IAnsResultDataSynchronizer>(synchronizer->AsObject()));
-    if (ret == ERR_OK) {
-        synchronizer->Wait();
-    }
+    advancedNotificationService_->CancelAll("");
     MockGetTokenTypeFlag(Security::AccessToken::ATokenTypeEnum::TOKEN_NATIVE);
     MockIsSystemApp(true);
     GTEST_LOG_(INFO) << "SetUp end";
@@ -115,7 +116,7 @@ HWTEST_F(AnsSlotServiceTest, AddSlots_00001, Function | SmallTest | Level1)
     sptr<NotificationSlot> slot = new NotificationSlot(slotType);
     slots.push_back(slot);
     advancedNotificationService_->notificationSvrQueue_.Reset();
-    ASSERT_EQ(advancedNotificationService_->AddSlots(slots), (int)ERR_ANS_INVALID_PARAM);
+    ASSERT_EQ(advancedNotificationService_->AddSlots(slots), (int)ERR_ANS_INNER_INVALID_PARAM);
 }
 
 /**
@@ -128,7 +129,7 @@ HWTEST_F(AnsSlotServiceTest, GetSlots_00001, Function | SmallTest | Level1)
 {
     std::vector<sptr<NotificationSlot>> slots;
     advancedNotificationService_->notificationSvrQueue_.Reset();
-    ASSERT_EQ(advancedNotificationService_->GetSlots(slots), (int)ERR_ANS_INVALID_PARAM);
+    ASSERT_EQ(advancedNotificationService_->GetSlots(slots), (int)ERR_ANS_INNER_INVALID_PARAM);
 }
 
 /**
@@ -143,7 +144,7 @@ HWTEST_F(AnsSlotServiceTest, GetSlotsByBundle_00001, Function | SmallTest | Leve
     MockIsVerfyPermisson(true);
     std::vector<sptr<NotificationSlot>> slots;
     sptr<NotificationBundleOption> bundle = nullptr;
-    ASSERT_EQ(advancedNotificationService_->GetSlotsByBundle(bundle, slots), (int)ERR_ANS_INVALID_BUNDLE);
+    ASSERT_EQ(advancedNotificationService_->GetSlotsByBundle(bundle, slots), (int)ERR_ANS_INNER_INVALID_BUNDLE);
 }
 
 /**
@@ -159,7 +160,7 @@ HWTEST_F(AnsSlotServiceTest, GetSlotsByBundle_00002, Function | SmallTest | Leve
     std::vector<sptr<NotificationSlot>> slots;
     sptr<NotificationBundleOption> bundle = new NotificationBundleOption("test", 1);
     advancedNotificationService_->notificationSvrQueue_.Reset();
-    ASSERT_EQ(advancedNotificationService_->GetSlotsByBundle(bundle, slots), (int)ERR_ANS_INVALID_PARAM);
+    ASSERT_EQ(advancedNotificationService_->GetSlotsByBundle(bundle, slots), (int)ERR_ANS_INNER_INVALID_PARAM);
 }
 
 /**
@@ -194,11 +195,11 @@ HWTEST_F(AnsSlotServiceTest, UpdateSlots_00001, Function | SmallTest | Level1)
     MockIsVerfyPermisson(true);
     std::vector<sptr<NotificationSlot>> slots;
     sptr<NotificationBundleOption> bundle = nullptr;
-    ASSERT_EQ(advancedNotificationService_->UpdateSlots(bundle, slots), (int)ERR_ANS_INVALID_BUNDLE);
+    ASSERT_EQ(advancedNotificationService_->UpdateSlots(bundle, slots), (int)ERR_ANS_INNER_INVALID_BUNDLE);
 
     bundle = new NotificationBundleOption("test", 1);
     advancedNotificationService_->notificationSvrQueue_.Reset();
-    ASSERT_EQ(advancedNotificationService_->UpdateSlots(bundle, slots), (int)ERR_ANS_INVALID_PARAM);
+    ASSERT_EQ(advancedNotificationService_->UpdateSlots(bundle, slots), (int)ERR_ANS_INNER_INVALID_PARAM);
 }
 
 /**
@@ -218,7 +219,7 @@ HWTEST_F(AnsSlotServiceTest, UpdateSlots_00002, Function | SmallTest | Level1)
 
     sptr<NotificationBundleOption> bundle = new NotificationBundleOption("test", 1);
     auto ret = advancedNotificationService_->UpdateSlots(bundle, slots);
-    ASSERT_EQ(ret, (int)ERR_ANS_PREFERENCES_NOTIFICATION_SLOT_TYPE_NOT_EXIST);
+    ASSERT_EQ(ret, (int)ERR_ANS_INNER_PREFERENCES_NOTIFICATION_SLOT_TYPE_NOT_EXIST);
 }
 
 /**
@@ -231,7 +232,7 @@ HWTEST_F(AnsSlotServiceTest, RemoveAllSlots_00001, Function | SmallTest | Level1
 {
     advancedNotificationService_->notificationSvrQueue_.Reset();
     auto ret = advancedNotificationService_->RemoveAllSlots();
-    ASSERT_EQ(ret, (int)ERR_ANS_INVALID_PARAM);
+    ASSERT_EQ(ret, (int)ERR_ANS_INNER_INVALID_PARAM);
 }
 
 /**
@@ -266,7 +267,7 @@ HWTEST_F(AnsSlotServiceTest, GetEnabledForBundleSlotSelf_00001, Function | Small
     advancedNotificationService_->notificationSvrQueue_.Reset();
     enable = false;
     res = advancedNotificationService_->GetEnabledForBundleSlotSelf(slotType, enable);
-    ASSERT_EQ(res, (int)ERR_ANS_INVALID_PARAM);
+    ASSERT_EQ(res, (int)ERR_ANS_INNER_INVALID_PARAM);
     ASSERT_FALSE(enable);
 }
 
@@ -283,11 +284,11 @@ HWTEST_F(AnsSlotServiceTest, SetAdditionConfig_00001, Function | SmallTest | Lev
     std::string key = RING_TRUST_PKG_KEY;
     std::string value = "";
     auto ret = advancedNotificationService_->SetAdditionConfig(key, value);
-    ASSERT_EQ(ret, (int)ERR_ANS_NON_SYSTEM_APP);
- 
+    ASSERT_EQ(ret, (int)ERR_ANS_INNER_NON_SYSTEM_APP);
+
     MockIsSystemApp(true);
     ret = advancedNotificationService_->SetAdditionConfig(key, value);
-    ASSERT_EQ(ret, (int)ERR_ANS_PERMISSION_DENIED);
+    ASSERT_EQ(ret, (int)ERR_ANS_INNER_PERMISSION_DENIED);
 
     MockIsSystemApp(true);
     MockIsVerfyPermisson(true);
@@ -296,7 +297,7 @@ HWTEST_F(AnsSlotServiceTest, SetAdditionConfig_00001, Function | SmallTest | Lev
 
     advancedNotificationService_->notificationSvrQueue_.Reset();
     ret = advancedNotificationService_->SetAdditionConfig(key, value);
-    ASSERT_EQ(ret, (int)ERR_ANS_INVALID_PARAM);
+    ASSERT_EQ(ret, (int)ERR_ANS_INNER_INVALID_PARAM);
 }
 
 /**
@@ -328,7 +329,7 @@ HWTEST_F(AnsSlotServiceTest, SetAdditionConfig_00003, Function | SmallTest | Lev
     MockIsVerfyPermisson(true);
     std::string key = "";
     std::string value = "";
- 
+
     auto ret = advancedNotificationService_->SetAdditionConfig(key, value);
     ASSERT_EQ(ret, (int)ERR_OK);
 }
@@ -381,7 +382,7 @@ HWTEST_F(AnsSlotServiceTest, SetAdditionConfig_00006, Function | SmallTest | Lev
     std::string key = RESTRICTED_MODE_TRUST_LIST_KEY;
     std::string value = R"([{}])";
     auto ret = advancedNotificationService_->SetAdditionConfig(key, value);
-    ASSERT_EQ(ret, (int)ERR_ANS_INVALID_PARAM);
+    ASSERT_EQ(ret, (int)ERR_ANS_INNER_INVALID_PARAM);
 }
 
 /**
@@ -398,7 +399,7 @@ HWTEST_F(AnsSlotServiceTest, GetAllLiveViewEnabledBundles_00001, Function | Smal
     NotificationBundleOption bundleOption("GetAllLiveViewEnabledBundles_00001", 999);
     bundleOptions.push_back(bundleOption);
     auto ret = advancedNotificationService_->GetAllLiveViewEnabledBundles(bundleOptions);
-    ASSERT_EQ(ret, (int)ERR_ANS_PERMISSION_DENIED);
+    ASSERT_EQ(ret, (int)ERR_ANS_INNER_PERMISSION_DENIED);
 
     MockIsSystemApp(true);
     MockIsVerfyPermisson(true);
@@ -407,7 +408,47 @@ HWTEST_F(AnsSlotServiceTest, GetAllLiveViewEnabledBundles_00001, Function | Smal
 
     advancedNotificationService_->notificationSvrQueue_.Reset();
     ret = advancedNotificationService_->GetAllLiveViewEnabledBundles(bundleOptions);
-    ASSERT_EQ(ret, (int)ERR_ANS_INVALID_PARAM);
+    ASSERT_EQ(ret, (int)ERR_ANS_INNER_INVALID_PARAM);
+}
+
+/**
+ * @tc.name: GetAllLiveViewEnabledBundles_00003
+ * @tc.desc: Test GetAllLiveViewEnabledBundles when GetCurrentActiveUserId fails
+ * @tc.type: FUNC
+ */
+HWTEST_F(AnsSlotServiceTest, GetAllLiveViewEnabledBundles_00003, Function | SmallTest | Level1)
+{
+    MockGetTokenTypeFlag(Security::AccessToken::ATokenTypeEnum::TOKEN_HAP);
+    MockIsSystemApp(true);
+    MockIsVerfyPermisson(true);
+    std::vector<NotificationBundleOption> bundleOptions;
+    NotificationBundleOption bundleOption("GetAllLiveViewEnabledBundles_00003", 999);
+    bundleOptions.push_back(bundleOption);
+
+    MockQueryForgroundOsAccountId(false, 0);
+    auto ret = advancedNotificationService_->GetAllLiveViewEnabledBundles(bundleOptions);
+    EXPECT_EQ(ret, (int)ERR_ANS_INNER_GET_ACTIVE_USER_FAILED);
+    MockQueryForgroundOsAccountId(true, 0); // reset to default for subsequent tests
+}
+
+/**
+ * @tc.name: GetAllLiveViewEnabledBundles_00004
+ * @tc.desc: Test GetAllLiveViewEnabledBundles when active user id is invalid (< 0)
+ * @tc.type: FUNC
+ */
+HWTEST_F(AnsSlotServiceTest, GetAllLiveViewEnabledBundles_00004, Function | SmallTest | Level1)
+{
+    MockGetTokenTypeFlag(Security::AccessToken::ATokenTypeEnum::TOKEN_HAP);
+    MockIsSystemApp(true);
+    MockIsVerfyPermisson(true);
+    std::vector<NotificationBundleOption> bundleOptions;
+    NotificationBundleOption bundleOption("GetAllLiveViewEnabledBundles_00004", 999);
+    bundleOptions.push_back(bundleOption);
+
+    MockQueryForgroundOsAccountId(true, 3); // mock invalid id (-1)
+    auto ret = advancedNotificationService_->GetAllLiveViewEnabledBundles(bundleOptions);
+    EXPECT_EQ(ret, (int)ERR_ANS_INNER_GET_ACTIVE_USER_FAILED);
+    MockQueryForgroundOsAccountId(true, 0); // reset to default for subsequent tests
 }
 
 /**
@@ -425,7 +466,7 @@ HWTEST_F(AnsSlotServiceTest, GetAllLiveViewEnabledBundles_00002, Function | Smal
     bundleOptions.push_back(bundleOption);
     int32_t userId = 100;
     auto ret = advancedNotificationService_->GetAllLiveViewEnabledBundles(bundleOptions, userId);
-    EXPECT_EQ(ret, (int)ERR_ANS_PERMISSION_DENIED);
+    EXPECT_EQ(ret, (int)ERR_ANS_INNER_PERMISSION_DENIED);
 
     MockIsSystemApp(true);
     MockIsVerfyPermisson(true);
@@ -434,7 +475,7 @@ HWTEST_F(AnsSlotServiceTest, GetAllLiveViewEnabledBundles_00002, Function | Smal
 
     advancedNotificationService_->notificationSvrQueue_.Reset();
     ret = advancedNotificationService_->GetAllLiveViewEnabledBundles(bundleOptions, userId);
-    EXPECT_EQ(ret, (int)ERR_ANS_INVALID_PARAM);
+    EXPECT_EQ(ret, (int)ERR_ANS_INNER_INVALID_PARAM);
 
     MockIsSystemApp(true);
     MockIsVerfyPermisson(true);
@@ -442,7 +483,7 @@ HWTEST_F(AnsSlotServiceTest, GetAllLiveViewEnabledBundles_00002, Function | Smal
     OHOS::AccountSA::OsAccountManager::IsOsAccountExists(0, isOsAccountExists);
     MockIsOsAccountExists(false);
     ret = advancedNotificationService_->GetAllLiveViewEnabledBundles(bundleOptions, -99);
-    EXPECT_EQ(ret, (int)ERR_ANS_GET_ACTIVE_USER_FAILED);
+    EXPECT_EQ(ret, (int)ERR_ANS_INNER_GET_ACTIVE_USER_FAILED);
     MockIsOsAccountExists(isOsAccountExists);
 }
 
@@ -464,7 +505,7 @@ HWTEST_F(AnsSlotServiceTest, GetEnabledForBundleSlot_00001, Function | SmallTest
     advancedNotificationService_->notificationSvrQueue_.Reset();
     auto ret = advancedNotificationService_->GetEnabledForBundleSlot(
         bundleOption, slotType, enanle);
-    ASSERT_EQ(ret, (int)ERR_ANS_INVALID_PARAM);
+    ASSERT_EQ(ret, (int)ERR_ANS_INNER_INVALID_PARAM);
 }
 
 
@@ -479,12 +520,12 @@ HWTEST_F(AnsSlotServiceTest, GetSlotFlagsAsBundle_00001, Function | SmallTest | 
     sptr<NotificationBundleOption> bundle = new NotificationBundleOption("test", 1);
     MockGetTokenTypeFlag(Security::AccessToken::ATokenTypeEnum::TOKEN_HAP);
     MockIsSystemApp(false);
-    auto ret = advancedNotificationService_->SetSlotFlagsAsBundle(bundle, 1);
-    ASSERT_EQ(ret, (int)ERR_ANS_NON_SYSTEM_APP);
+    auto ret = advancedNotificationService_->SetSlotFlagsAsBundle(bundle, 1, 0);
+    ASSERT_EQ(ret, (int)ERR_ANS_INNER_NON_SYSTEM_APP);
 
     uint32_t flag = 0;
-    ret = advancedNotificationService_->GetSlotFlagsAsBundle(bundle, flag);
-    ASSERT_EQ(ret, (int)ERR_ANS_NON_SYSTEM_APP);
+    ret = advancedNotificationService_->GetSlotFlagsAsBundle(bundle, flag, 0);
+    ASSERT_EQ(ret, (int)ERR_ANS_INNER_NON_SYSTEM_APP);
 }
 
 /**
@@ -499,12 +540,12 @@ HWTEST_F(AnsSlotServiceTest, GetSlotFlagsAsBundle_00002, Function | SmallTest | 
     MockGetTokenTypeFlag(Security::AccessToken::ATokenTypeEnum::TOKEN_HAP);
     MockIsSystemApp(true);
     MockIsVerfyPermisson(false);
-    auto ret = advancedNotificationService_->SetSlotFlagsAsBundle(bundle, 1);
-    ASSERT_EQ(ret, (int)ERR_ANS_PERMISSION_DENIED);
+    auto ret = advancedNotificationService_->SetSlotFlagsAsBundle(bundle, 1, 0);
+    ASSERT_EQ(ret, (int)ERR_ANS_INNER_PERMISSION_DENIED);
 
     uint32_t flag = 0;
-    ret = advancedNotificationService_->GetSlotFlagsAsBundle(bundle, flag);
-    ASSERT_EQ(ret, (int)ERR_ANS_PERMISSION_DENIED);
+    ret = advancedNotificationService_->GetSlotFlagsAsBundle(bundle, flag, 0);
+    ASSERT_EQ(ret, (int)ERR_ANS_INNER_PERMISSION_DENIED);
 }
 
 /**
@@ -519,12 +560,12 @@ HWTEST_F(AnsSlotServiceTest, GetSlotFlagsAsBundle_00003, Function | SmallTest | 
     MockGetTokenTypeFlag(Security::AccessToken::ATokenTypeEnum::TOKEN_HAP);
     MockIsSystemApp(true);
     MockIsVerfyPermisson(true);
-    auto ret = advancedNotificationService_->SetSlotFlagsAsBundle(bundle, 1);
-    ASSERT_EQ(ret, (int)ERR_ANS_INVALID_BUNDLE);
+    auto ret = advancedNotificationService_->SetSlotFlagsAsBundle(bundle, 1, 0);
+    ASSERT_EQ(ret, (int)ERR_ANS_INNER_INVALID_BUNDLE);
 
     uint32_t flag = 0;
-    ret = advancedNotificationService_->GetSlotFlagsAsBundle(bundle, flag);
-    ASSERT_EQ(ret, (int)ERR_ANS_INVALID_BUNDLE);
+    ret = advancedNotificationService_->GetSlotFlagsAsBundle(bundle, flag, 0);
+    ASSERT_EQ(ret, (int)ERR_ANS_INNER_INVALID_BUNDLE);
 }
 
 /**
@@ -540,12 +581,12 @@ HWTEST_F(AnsSlotServiceTest, GetSlotFlagsAsBundle_00004, Function | SmallTest | 
     MockIsSystemApp(true);
     MockIsVerfyPermisson(true);
     advancedNotificationService_->notificationSvrQueue_.Reset();
-    auto ret = advancedNotificationService_->SetSlotFlagsAsBundle(bundle, 1);
-    ASSERT_EQ(ret, (int)ERR_ANS_INVALID_PARAM);
+    auto ret = advancedNotificationService_->SetSlotFlagsAsBundle(bundle, 1, 0);
+    ASSERT_EQ(ret, (int)ERR_ANS_INNER_INVALID_PARAM);
 
     uint32_t flag = 0;
-    ret = advancedNotificationService_->GetSlotFlagsAsBundle(bundle, flag);
-    ASSERT_EQ(ret, (int)ERR_ANS_INVALID_PARAM);
+    ret = advancedNotificationService_->GetSlotFlagsAsBundle(bundle, flag, 0);
+    ASSERT_EQ(ret, (int)ERR_ANS_INNER_INVALID_PARAM);
 }
 
 /**
@@ -559,15 +600,15 @@ HWTEST_F(AnsSlotServiceTest, AddSlotByType_00001, Function | SmallTest | Level1)
     MockGetTokenTypeFlag(Security::AccessToken::ATokenTypeEnum::TOKEN_HAP);
     MockIsSystemApp(false);
     MockIsVerfyPermisson(false);
-    
+
     auto ret = advancedNotificationService_->AddSlotByType(
         NotificationConstant::SlotType::EMERGENCY_INFORMATION);
-    ASSERT_EQ(ret, (int)ERR_ANS_INVALID_PARAM);
+    ASSERT_EQ(ret, (int)ERR_ANS_INNER_INVALID_PARAM);
 
     ret = advancedNotificationService_->AddSlotByType(
         NotificationConstant::SlotType::LIVE_VIEW);
     ASSERT_EQ(ret, (int)ERR_OK);
-    
+
     ret = advancedNotificationService_->AddSlotByType(
         NotificationConstant::SlotType::LIVE_VIEW);
     ASSERT_EQ(ret, (int)ERR_OK);
@@ -585,11 +626,11 @@ HWTEST_F(AnsSlotServiceTest, GetSlotFlagsAsBundle_00005, Function | SmallTest | 
     MockGetTokenTypeFlag(Security::AccessToken::ATokenTypeEnum::TOKEN_HAP);
     MockIsSystemApp(true);
     MockIsVerfyPermisson(true);
-    auto ret = advancedNotificationService_->SetSlotFlagsAsBundle(bundle, 40);
+    auto ret = advancedNotificationService_->SetSlotFlagsAsBundle(bundle, 40, 0);
     ASSERT_EQ(ret, (int)ERR_OK);
 
     uint32_t flag = 0;
-    ret = advancedNotificationService_->GetSlotFlagsAsBundle(bundle, flag);
+    ret = advancedNotificationService_->GetSlotFlagsAsBundle(bundle, flag, 0);
     ASSERT_EQ(ret, (int)ERR_OK);
     ASSERT_EQ(flag, 40);
 }
@@ -606,14 +647,14 @@ HWTEST_F(AnsSlotServiceTest, GetAndGetSlotFlagsAsBundle_00001, Function | SmallT
     MockGetTokenTypeFlag(Security::AccessToken::ATokenTypeEnum::TOKEN_HAP);
     MockIsSystemApp(true);
     MockIsVerfyPermisson(true);
-    ASSERT_EQ(advancedNotificationService_->SetSlotFlagsAsBundle(bundle, 63), (int)ERR_OK);
+    ASSERT_EQ(advancedNotificationService_->SetSlotFlagsAsBundle(bundle, 63, 0), (int)ERR_OK);
 
     uint32_t flag = 0;
-    ASSERT_EQ(advancedNotificationService_->GetSlotFlagsAsBundle(bundle, flag), (int)ERR_OK);
+    ASSERT_EQ(advancedNotificationService_->GetSlotFlagsAsBundle(bundle, flag, 0), (int)ERR_OK);
     ASSERT_EQ(flag, 63);
 
-    ASSERT_EQ(advancedNotificationService_->SetSlotFlagsAsBundle(bundle, 1), (int)ERR_OK);
-    ASSERT_EQ(advancedNotificationService_->GetSlotFlagsAsBundle(bundle, flag), (int)ERR_OK);
+    ASSERT_EQ(advancedNotificationService_->SetSlotFlagsAsBundle(bundle, 1, 0), (int)ERR_OK);
+    ASSERT_EQ(advancedNotificationService_->GetSlotFlagsAsBundle(bundle, flag, 0), (int)ERR_OK);
     // light screen and status bar not support modify.
     ASSERT_EQ(flag, 41);
 }
@@ -632,10 +673,86 @@ HWTEST_F(AnsSlotServiceTest, GetSlotFlagsAsBundle_00006, Function | SmallTest | 
     MockIsVerfyPermisson(true);
 
     uint32_t flag = 0;
-    auto ret = advancedNotificationService_->GetSlotFlagsAsBundle(bundle, flag);
+    auto ret = advancedNotificationService_->GetSlotFlagsAsBundle(bundle, flag, 0);
     ASSERT_EQ(ret, (int)ERR_OK);
     ASSERT_EQ(flag, DEFAULT_SLOT_FLAGS);
 }
+
+#ifdef ANS_FEATURE_PRIORITY_NOTIFICATION
+/**
+ * @tc.name: GetSlotFlagsAsBundle_00007
+ * @tc.desc: Test Set/GetSlotFlagsAsBundle with priority notification type
+ * @tc.type: FUNC
+ * @tc.require: issue
+ */
+HWTEST_F(AnsSlotServiceTest, GetSlotFlagsAsBundle_00007, Function | SmallTest | Level1)
+{
+    sptr<NotificationBundleOption> bundle = new NotificationBundleOption("testPrio", 700);
+    MockGetTokenTypeFlag(Security::AccessToken::ATokenTypeEnum::TOKEN_HAP);
+    MockIsSystemApp(true);
+    MockIsVerfyPermisson(true);
+
+    const int32_t priorityType =
+        static_cast<int32_t>(NotificationConstant::SlotFlagsNotificationType::PRIORITY_NOTIFICATION);
+    auto ret = advancedNotificationService_->SetSlotFlagsAsBundle(bundle, 40, priorityType);
+    ASSERT_EQ(ret, (int)ERR_OK);
+    uint32_t flag = 0;
+    ret = advancedNotificationService_->GetSlotFlagsAsBundle(bundle, flag, priorityType);
+    ASSERT_EQ(ret, (int)ERR_OK);
+    ASSERT_EQ(flag, 40);
+}
+
+/**
+ * @tc.name: GetSlotFlagsAsBundle_00008
+ * @tc.desc: Test Set/GetSlotFlagsAsBundle with invalid notification type
+ * @tc.type: FUNC
+ * @tc.require: issue
+ */
+HWTEST_F(AnsSlotServiceTest, GetSlotFlagsAsBundle_00008, Function | SmallTest | Level1)
+{
+    sptr<NotificationBundleOption> bundle = new NotificationBundleOption("testPrio", 701);
+    MockGetTokenTypeFlag(Security::AccessToken::ATokenTypeEnum::TOKEN_HAP);
+    MockIsSystemApp(true);
+    MockIsVerfyPermisson(true);
+
+    auto ret = advancedNotificationService_->SetSlotFlagsAsBundle(bundle, 40, -1);
+    ASSERT_EQ(ret, (int)ERR_ANS_INNER_INVALID_PARAM);
+    uint32_t flag = 0;
+    const int32_t invalidType =
+        static_cast<int32_t>(NotificationConstant::SlotFlagsNotificationType::PRIORITY_NOTIFICATION) + 1;
+    ret = advancedNotificationService_->GetSlotFlagsAsBundle(bundle, flag, invalidType);
+    ASSERT_EQ(ret, (int)ERR_ANS_INNER_INVALID_PARAM);
+}
+
+/**
+ * @tc.name: GetSlotFlagsAsBundle_00009
+ * @tc.desc: Test normal and priority slot flags are stored and queried independently
+ * @tc.type: FUNC
+ * @tc.require: issue
+ */
+HWTEST_F(AnsSlotServiceTest, GetSlotFlagsAsBundle_00009, Function | SmallTest | Level1)
+{
+    sptr<NotificationBundleOption> bundle = new NotificationBundleOption("testPrio", 702);
+    MockGetTokenTypeFlag(Security::AccessToken::ATokenTypeEnum::TOKEN_HAP);
+    MockIsSystemApp(true);
+    MockIsVerfyPermisson(true);
+
+    const int32_t normalType =
+        static_cast<int32_t>(NotificationConstant::SlotFlagsNotificationType::NOTIFICATION);
+    const int32_t priorityType =
+        static_cast<int32_t>(NotificationConstant::SlotFlagsNotificationType::PRIORITY_NOTIFICATION);
+    ASSERT_EQ(advancedNotificationService_->SetSlotFlagsAsBundle(bundle, 1, normalType), (int)ERR_OK);
+    ASSERT_EQ(advancedNotificationService_->SetSlotFlagsAsBundle(bundle, 40, priorityType), (int)ERR_OK);
+
+    uint32_t normalFlag = 0;
+    uint32_t priorityFlag = 0;
+    ASSERT_EQ(advancedNotificationService_->GetSlotFlagsAsBundle(bundle, normalFlag, normalType), (int)ERR_OK);
+    ASSERT_EQ(advancedNotificationService_->GetSlotFlagsAsBundle(bundle, priorityFlag, priorityType), (int)ERR_OK);
+    // normal type: 1 with light screen and status bar auto-enabled; priority type keeps 40
+    ASSERT_EQ(normalFlag, 41);
+    ASSERT_EQ(priorityFlag, 40);
+}
+#endif
 
 /**
  * @tc.name: SetRequestBySlotType_00001
@@ -648,8 +765,48 @@ HWTEST_F(AnsSlotServiceTest, SetRequestBySlotType_00001, Function | SmallTest | 
     sptr<NotificationRequest> request = new NotificationRequest();
     request->SetSlotType(NotificationConstant::SlotType::CUSTOMER_SERVICE);
     sptr<NotificationBundleOption> bundle = nullptr;
-    advancedNotificationService_->SetRequestBySlotType(request, bundle);
+    sptr<NotificationSlot> slot = advancedNotificationService_->PrepareNotificationSlot(request, bundle);
+    AdvancedNotificationReminderFlagsService::GetInstance()->SetRequestBySlotType(request, bundle, slot);
     EXPECT_NE(request->GetFlags(), nullptr);
+}
+
+/**
+ * @tc.name: SetRequestBySlotType_00004
+ * @tc.desc: Test SetRequestBySlotType returns early when GetOsAccountLocalIdFromUid fails
+ * @tc.type: FUNC
+ * @tc.require: issue
+ */
+HWTEST_F(AnsSlotServiceTest, SetRequestBySlotType_00004, Function | SmallTest | Level1)
+{
+    sptr<NotificationRequest> request = new NotificationRequest();
+    request->SetSlotType(NotificationConstant::SlotType::CUSTOMER_SERVICE);
+    sptr<NotificationBundleOption> bundle = new NotificationBundleOption("testBundle", 100);
+
+    MockGetOsAccountLocalIdFromUid(false, 0);
+    sptr<NotificationSlot> slot = advancedNotificationService_->PrepareNotificationSlot(request, bundle);
+    AdvancedNotificationReminderFlagsService::GetInstance()->SetRequestBySlotType(request, bundle, slot);
+    // early return at line 768: sound flag keeps the default NONE (never opened)
+    EXPECT_EQ(request->GetFlags()->IsSoundEnabled(), NotificationConstant::FlagStatus::NONE);
+    MockGetOsAccountLocalIdFromUid(true, 0); // reset to default for subsequent tests
+}
+
+/**
+ * @tc.name: SetRequestBySlotType_00005
+ * @tc.desc: Test SetRequestBySlotType returns early when resolved userId is invalid (< 0)
+ * @tc.type: FUNC
+ * @tc.require: issue
+ */
+HWTEST_F(AnsSlotServiceTest, SetRequestBySlotType_00005, Function | SmallTest | Level1)
+{
+    sptr<NotificationRequest> request = new NotificationRequest();
+    request->SetSlotType(NotificationConstant::SlotType::CUSTOMER_SERVICE);
+    sptr<NotificationBundleOption> bundle = new NotificationBundleOption("testBundle", 100);
+
+    MockGetOsAccountLocalIdFromUid(true, 1); // mock invalid userId (-2)
+    sptr<NotificationSlot> slot = advancedNotificationService_->PrepareNotificationSlot(request, bundle);
+    AdvancedNotificationReminderFlagsService::GetInstance()->SetRequestBySlotType(request, bundle, slot);
+    EXPECT_EQ(request->GetFlags()->IsSoundEnabled(), NotificationConstant::FlagStatus::NONE);
+    MockGetOsAccountLocalIdFromUid(true, 0); // reset to default for subsequent tests
 }
 
 /**
@@ -671,7 +828,8 @@ HWTEST_F(AnsSlotServiceTest, SetRequestBySlotType_00002, Function | SmallTest | 
 
     sptr<NotificationRequest> request = new NotificationRequest();
     request->SetSlotType(NotificationConstant::SlotType::SERVICE_REMINDER);
-    advancedNotificationService_->SetRequestBySlotType(request, bundle);
+    sptr<NotificationSlot> preparedSlot = advancedNotificationService_->PrepareNotificationSlot(request, bundle);
+    AdvancedNotificationReminderFlagsService::GetInstance()->SetRequestBySlotType(request, bundle, preparedSlot);
 
     auto flagSptr = request->GetFlags();
     ASSERT_NE(flagSptr, nullptr);
@@ -691,10 +849,10 @@ HWTEST_F(AnsSlotServiceTest, GetSlotByType_00001, Function | SmallTest | Level1)
     NotificationConstant::SlotType slotType = NotificationConstant::SlotType::CUSTOMER_SERVICE;
     advancedNotificationService_->notificationSvrQueue_.Reset();
     auto ret = advancedNotificationService_->AddSlotByType(slotType);
-    ASSERT_EQ(ret, (int)ERR_ANS_INVALID_PARAM);
+    ASSERT_EQ(ret, (int)ERR_ANS_INNER_INVALID_PARAM);
 
     ret = advancedNotificationService_->GetSlotByType(slotType, slot);
-    ASSERT_EQ(ret, (int)ERR_ANS_INVALID_PARAM);
+    ASSERT_EQ(ret, (int)ERR_ANS_INNER_INVALID_PARAM);
 }
 
 /**
@@ -708,7 +866,7 @@ HWTEST_F(AnsSlotServiceTest, RemoveSlotByType_00001, Function | SmallTest | Leve
     NotificationConstant::SlotType slotType = NotificationConstant::SlotType::CUSTOMER_SERVICE;
     advancedNotificationService_->notificationSvrQueue_.Reset();
     auto ret = advancedNotificationService_->RemoveSlotByType(slotType);
-    ASSERT_EQ(ret, (int)ERR_ANS_INVALID_PARAM);
+    ASSERT_EQ(ret, (int)ERR_ANS_INNER_INVALID_PARAM);
 }
 
 /**
@@ -731,7 +889,7 @@ HWTEST_F(AnsSlotServiceTest, RemoveSlotByType_00002, Function | SmallTest | Leve
 
     MockIsSystemApp(false);
     auto ret = advancedNotificationService_->RemoveSlotByType(slotType);
-    ASSERT_EQ(ret, (int)ERR_ANS_NON_SYSTEM_APP);
+    ASSERT_EQ(ret, (int)ERR_ANS_INNER_NON_SYSTEM_APP);
 }
 
 /**
@@ -749,7 +907,7 @@ HWTEST_F(AnsSlotServiceTest, GetSlotNumAsBundle_00001, Function | SmallTest | Le
     advancedNotificationService_->notificationSvrQueue_.Reset();
     uint64_t num = 0;
     auto ret = advancedNotificationService_->GetSlotNumAsBundle(bundle, num);
-    ASSERT_EQ(ret, (int)ERR_ANS_INVALID_PARAM);
+    ASSERT_EQ(ret, (int)ERR_ANS_INNER_INVALID_PARAM);
 }
 
 /**
@@ -766,7 +924,7 @@ HWTEST_F(AnsSlotServiceTest, GetSlotByBundle_00001, Function | SmallTest | Level
     MockGetTokenTypeFlag(Security::AccessToken::ATokenTypeEnum::TOKEN_HAP);
     MockIsSystemApp(false);
     auto ret = advancedNotificationService_->GetSlotByBundle(bundle, slotType, slot);
-    ASSERT_EQ(ret, (int)ERR_ANS_NON_SYSTEM_APP);
+    ASSERT_EQ(ret, (int)ERR_ANS_INNER_NON_SYSTEM_APP);
 }
 
 /**
@@ -785,15 +943,15 @@ HWTEST_F(AnsSlotServiceTest, GetSlotByBundle_00002, Function | SmallTest | Level
     MockIsVerfyPermisson(false);
 
     auto ret = advancedNotificationService_->GetSlotByBundle(bundle, slotType, slot);
-    ASSERT_EQ(ret, (int)ERR_ANS_PERMISSION_DENIED);
+    ASSERT_EQ(ret, (int)ERR_ANS_INNER_PERMISSION_DENIED);
 
     MockIsVerfyPermisson(true);
     ret = advancedNotificationService_->GetSlotByBundle(bundle, slotType, slot);
-    ASSERT_EQ(ret, (int)ERR_ANS_INVALID_BUNDLE);
+    ASSERT_EQ(ret, (int)ERR_ANS_INNER_INVALID_BUNDLE);
 
     bundle = new NotificationBundleOption("test", 1);
     ret = advancedNotificationService_->GetSlotByBundle(bundle, slotType, slot);
-    ASSERT_EQ(ret, (int)ERR_ANS_PREFERENCES_NOTIFICATION_SLOT_TYPE_NOT_EXIST);
+    ASSERT_EQ(ret, (int)ERR_ANS_INNER_PREFERENCES_NOTIFICATION_SLOT_TYPE_NOT_EXIST);
 }
 
 /**
@@ -819,12 +977,12 @@ HWTEST_F(AnsSlotServiceTest, GetSlotByBundle_00003, Function | SmallTest | Level
     sptr<NotificationSlot> slotOut;
     NotificationConstant::SlotType slotTypeTemp = NotificationConstant::SlotType::ILLEGAL_TYPE;
     ret = advancedNotificationService_->GetSlotByBundle(bundle, slotTypeTemp, slotOut);
-    ASSERT_EQ(ret, (int)ERR_ANS_PREFERENCES_NOTIFICATION_SLOT_TYPE_NOT_EXIST);
+    ASSERT_EQ(ret, (int)ERR_ANS_INNER_INVALID_PARAM);
     ASSERT_EQ(slotOut, nullptr);
 
     advancedNotificationService_->notificationSvrQueue_.Reset();
     ret = advancedNotificationService_->GetSlotByBundle(bundle, slotTypeTemp, slot);
-    ASSERT_EQ(ret, (int)ERR_ANS_INVALID_PARAM);
+    ASSERT_EQ(ret, (int)ERR_ANS_INNER_INVALID_PARAM);
 }
 
 
@@ -841,7 +999,7 @@ HWTEST_F(AnsSlotServiceTest, UpdateSlotReminderModeBySlotFlags_00001, Function |
     MockGetTokenTypeFlag(Security::AccessToken::ATokenTypeEnum::TOKEN_HAP);
     MockIsSystemApp(false);
     auto ret = advancedNotificationService_->UpdateSlotReminderModeBySlotFlags(bundle, slotFlags);
-    ASSERT_EQ(ret, (int)ERR_ANS_INVALID_PARAM);
+    ASSERT_EQ(ret, (int)ERR_ANS_INNER_INVALID_PARAM);
 }
 
 /**
@@ -880,7 +1038,7 @@ HWTEST_F(AnsSlotServiceTest, UpdateSlotReminderModeBySlotFlags_00003, Function |
     sptr<NotificationBundleOption> bundle = new NotificationBundleOption("test555", 555);
 
     auto ret = advancedNotificationService_->UpdateSlotReminderModeBySlotFlags(bundle, slotFlags);
-    ASSERT_EQ(ret, (int)ERR_ANS_PREFERENCES_NOTIFICATION_BUNDLE_NOT_EXIST);
+    ASSERT_EQ(ret, (int)ERR_ANS_INNER_PREFERENCES_NOTIFICATION_BUNDLE_NOT_EXIST);
 }
 
 /**
@@ -894,7 +1052,7 @@ HWTEST_F(AnsSlotServiceTest, GetDefaultSlotFlags_00001, Function | SmallTest | L
     sptr<NotificationRequest> request(new NotificationRequest(1));
     uint32_t notificationControlFlags = NotificationConstant::ReminderFlag::SA_SELF_BANNER_FLAG;
     request->SetNotificationControlFlags(notificationControlFlags);
-    request->SetCreatorUid(IPCSkeleton::GetCallingUid());
+    request->SetCreatorUid(IPCSkeleton::GetCallingAppUid());
     auto ret = advancedNotificationService_->GetDefaultSlotFlags(request);
     ASSERT_EQ(ret, 63);
 }
@@ -974,7 +1132,7 @@ HWTEST_F(AnsSlotServiceTest, GetNotificationSettings_00002, Function | SmallTest
     ASSERT_NE(bundleOption, nullptr);
 
     uint32_t flag = 0xff;
-    auto ret = advancedNotificationService_->SetSlotFlagsAsBundle(bundleOption, flag);
+    auto ret = advancedNotificationService_->SetSlotFlagsAsBundle(bundleOption, flag, 0);
     ASSERT_EQ(ret, ERR_OK);
     ret = advancedNotificationService_->SetShowBadgeEnabledForBundle(bundleOption, false);
     ASSERT_EQ(ret, ERR_OK);
@@ -1001,7 +1159,7 @@ HWTEST_F(AnsSlotServiceTest, GetNotificationSettings_00003, Function | SmallTest
     auto ret = advancedNotificationService->GetNotificationSettings(flag);
     MockIsSystemApp(true);
     MockIsVerfyPermisson(true);
-    EXPECT_EQ(ret, ERR_ANS_INVALID_PARAM);
+    EXPECT_EQ(ret, ERR_ANS_INNER_INVALID_PARAM);
 }
 
 /**
@@ -1017,7 +1175,7 @@ HWTEST_F(AnsSlotServiceTest, GetNotificationSettings_00004, Function | SmallTest
     auto ret = advancedNotificationService_->GetNotificationSettings(flag);
     MockGetTokenTypeFlag(Security::AccessToken::ATokenTypeEnum::TOKEN_HAP);
     MockIsNonBundleName(false);
-    EXPECT_EQ(ret, ERR_ANS_INVALID_BUNDLE);
+    EXPECT_EQ(ret, ERR_ANS_INNER_INVALID_BUNDLE);
 }
 
 /**
@@ -1035,7 +1193,7 @@ HWTEST_F(AnsSlotServiceTest, GetNotificationSettings_00005, Function | SmallTest
 
     std::string deviceId = "";
     uint32_t flag = 0xff;
-    auto ret = advancedNotificationService_->SetSlotFlagsAsBundle(bundleOption, flag);
+    auto ret = advancedNotificationService_->SetSlotFlagsAsBundle(bundleOption, flag, 0);
     ASSERT_EQ(ret, ERR_OK);
     ret = advancedNotificationService_->SetShowBadgeEnabledForBundle(bundleOption, true);
     ASSERT_EQ(ret, ERR_OK);
@@ -1062,7 +1220,7 @@ HWTEST_F(AnsSlotServiceTest, GetNotificationSettings_00006, Function | SmallTest
 
     std::string deviceId = "";
     uint32_t flag = 0xff;
-    auto ret = advancedNotificationService_->SetSlotFlagsAsBundle(bundleOption, flag);
+    auto ret = advancedNotificationService_->SetSlotFlagsAsBundle(bundleOption, flag, 0);
     ASSERT_EQ(ret, ERR_OK);
     ret = advancedNotificationService_->SetShowBadgeEnabledForBundle(bundleOption, true);
     ASSERT_EQ(ret, ERR_OK);
@@ -1171,10 +1329,10 @@ HWTEST_F(AnsSlotServiceTest, GetReminderInfoByBundles_0100, Function | SmallTest
     MockGetTokenTypeFlag(Security::AccessToken::ATokenTypeEnum::TOKEN_HAP);
     MockIsSystemApp(false);
     auto ret = advancedNotificationService_->GetReminderInfoByBundles(bundles, reminders);
-    ASSERT_EQ(ret, (int)ERR_ANS_NON_SYSTEM_APP);
+    ASSERT_EQ(ret, (int)ERR_ANS_INNER_NON_SYSTEM_APP);
 
     ret = advancedNotificationService_->SetReminderInfoByBundles(reminderInfo);
-    ASSERT_EQ(ret, (int)ERR_ANS_NON_SYSTEM_APP);
+    ASSERT_EQ(ret, (int)ERR_ANS_INNER_NON_SYSTEM_APP);
 }
 
 /**
@@ -1196,10 +1354,10 @@ HWTEST_F(AnsSlotServiceTest, GetReminderInfoByBundles_0200, Function | SmallTest
     MockIsVerfyPermisson(false);
 
     auto ret = advancedNotificationService_->GetReminderInfoByBundles(bundles, reminders);
-    ASSERT_EQ(ret, (int)ERR_ANS_PERMISSION_DENIED);
+    ASSERT_EQ(ret, (int)ERR_ANS_INNER_PERMISSION_DENIED);
 
     ret = advancedNotificationService_->SetReminderInfoByBundles(reminderInfo);
-    ASSERT_EQ(ret, (int)ERR_ANS_PERMISSION_DENIED);
+    ASSERT_EQ(ret, (int)ERR_ANS_INNER_PERMISSION_DENIED);
 }
 
 /**
@@ -1222,10 +1380,10 @@ HWTEST_F(AnsSlotServiceTest, GetReminderInfoByBundles_0300, Function | SmallTest
     advancedNotificationService_->notificationSvrQueue_.Reset();
 
     auto ret = advancedNotificationService_->GetReminderInfoByBundles(bundles, reminders);
-    ASSERT_EQ(ret, (int)ERR_ANS_INVALID_PARAM);
+    ASSERT_EQ(ret, (int)ERR_ANS_INNER_INVALID_PARAM);
 
     ret = advancedNotificationService_->SetReminderInfoByBundles(reminderInfo);
-    ASSERT_EQ(ret, (int)ERR_ANS_INVALID_PARAM);
+    ASSERT_EQ(ret, (int)ERR_ANS_INNER_INVALID_PARAM);
 }
 
 /**
@@ -1252,5 +1410,496 @@ HWTEST_F(AnsSlotServiceTest, GetReminderInfoByBundles_0400, Function | SmallTest
     ret = advancedNotificationService_->SetReminderInfoByBundles(reminderInfo);
     ASSERT_EQ(ret, (int)ERR_OK);
 }
+
+/**
+ * @tc.name: UpdateInnerConfig_00001
+ * @tc.desc: Test UpdateInnerConfig permission and param check
+ * @tc.type: FUNC
+ * @tc.require: issue
+ */
+HWTEST_F(AnsSlotServiceTest, UpdateInnerConfig_00001, Function | SmallTest | Level1)
+{
+    MockGetTokenTypeFlag(Security::AccessToken::ATokenTypeEnum::TOKEN_HAP);
+    MockIsSystemApp(false);
+    MockIsVerfyPermisson(false);
+
+    std::string configKey = "add_voice_summary_count";
+    std::string configValue = "";
+    auto ret = advancedNotificationService_->UpdateInnerConfig(configKey, configValue);
+    ASSERT_EQ(ret, (int)ERR_ANS_INNER_NON_SYSTEM_APP);
+
+    MockGetTokenTypeFlag(Security::AccessToken::ATokenTypeEnum::TOKEN_NATIVE);
+    MockIsSystemApp(true);
+    MockIsVerfyPermisson(false);
+    ret = advancedNotificationService_->UpdateInnerConfig(configKey, configValue);
+    ASSERT_EQ(ret, (int)ERR_ANS_INNER_PERMISSION_DENIED);
+
+    MockIsVerfyPermisson(true);
+    ret = advancedNotificationService_->UpdateInnerConfig("", configValue);
+    ASSERT_EQ(ret, (int)ERR_ANS_INNER_INVALID_PARAM);
+
+    configKey = "invalid_key";
+    ret = advancedNotificationService_->UpdateInnerConfig(configKey, configValue);
+    ASSERT_EQ(ret, (int)ERR_ANS_INNER_INVALID_PARAM);
+}
+
+/**
+ * @tc.name: UpdateInnerConfig_00002
+ * @tc.desc: Test UpdateInnerConfig normal call flow
+ * @tc.type: FUNC
+ * @tc.require: issue
+ */
+HWTEST_F(AnsSlotServiceTest, UpdateInnerConfig_00002, Function | SmallTest | Level1)
+{
+    MockGetTokenTypeFlag(Security::AccessToken::ATokenTypeEnum::TOKEN_NATIVE);
+    MockIsSystemApp(true);
+    MockIsVerfyPermisson(true);
+
+    NotificationPreferences::GetInstance()->SetKvToDb(
+        "notification_voice_summary_count", "", 100);
+
+    std::string configKey = "add_voice_summary_count";
+    std::string configValue = "";
+    auto ret = advancedNotificationService_->UpdateInnerConfig(configKey, configValue);
+    ASSERT_EQ(ret, (int)ERR_OK);
+}
+
+/**
+ * @tc.name: UpdateVoiceUpdate_00001
+ * @tc.desc: Test UpdateVoiceUpdate param check and abnormal data handling
+ * @tc.type: FUNC
+ * @tc.require: issue
+ */
+HWTEST_F(AnsSlotServiceTest, UpdateVoiceUpdate_00001, Function | SmallTest | Level1)
+{
+    MockGetTokenTypeFlag(Security::AccessToken::ATokenTypeEnum::TOKEN_NATIVE);
+    MockIsSystemApp(true);
+    MockIsVerfyPermisson(true);
+
+    std::string configKey = "add_voice_summary_count";
+    NotificationPreferences::GetInstance()->SetKvToDb(
+        "notification_voice_summary_count", "", 100);
+    auto ret = advancedNotificationService_->UpdateVoiceUpdate(configKey);
+    ASSERT_EQ(ret, (int)ERR_OK);
+
+    std::string invalidJson = "invalid_json";
+    NotificationPreferences::GetInstance()->SetKvToDb(
+        "notification_voice_summary_count", invalidJson, 100);
+    ret = advancedNotificationService_->UpdateVoiceUpdate(configKey);
+    ASSERT_EQ(ret, (int)ERR_OK);
+
+    nlohmann::json jsonData;
+    jsonData["invalid_field"] = "test";
+    NotificationPreferences::GetInstance()->SetKvToDb(
+        "notification_voice_summary_count", jsonData.dump(), 100);
+    ret = advancedNotificationService_->UpdateVoiceUpdate(configKey);
+    ASSERT_EQ(ret, (int)ERR_OK);
+
+    jsonData.clear();
+    jsonData["date"] = "string_value";
+    jsonData["count"] = "string_value";
+    NotificationPreferences::GetInstance()->SetKvToDb(
+        "notification_voice_summary_count", jsonData.dump(), 100);
+    ret = advancedNotificationService_->UpdateVoiceUpdate(configKey);
+    ASSERT_EQ(ret, (int)ERR_OK);
+}
+
+/**
+ * @tc.name: UpdateVoiceUpdate_00002
+ * @tc.desc: Test UpdateVoiceUpdate normal count increment
+ * @tc.type: FUNC
+ * @tc.require: issue
+ */
+HWTEST_F(AnsSlotServiceTest, UpdateVoiceUpdate_00002, Function | SmallTest | Level1)
+{
+    MockGetTokenTypeFlag(Security::AccessToken::ATokenTypeEnum::TOKEN_NATIVE);
+    MockIsSystemApp(true);
+    MockIsVerfyPermisson(true);
+
+    std::string configKey = "add_voice_summary_count";
+    auto now = std::chrono::system_clock::now();
+    time_t nowTime = std::chrono::system_clock::to_time_t(now);
+    struct tm localTime = {0};
+    localtime_r(&nowTime, &localTime);
+    int64_t currentDate = (localTime.tm_year + 1900) * 10000 + (localTime.tm_mon + 1) * 100 + localTime.tm_mday;
+
+    nlohmann::json jsonData;
+    jsonData["date"] = currentDate;
+    jsonData["count"] = 10;
+
+    NotificationPreferences::GetInstance()->SetKvToDb(
+        "notification_voice_summary_count", jsonData.dump(), 100);
+
+    auto ret = advancedNotificationService_->UpdateVoiceUpdate(configKey);
+    ASSERT_EQ(ret, (int)ERR_OK);
+}
+
+/**
+ * @tc.name: UpdateVoiceUpdate_00003
+ * @tc.desc: Test UpdateVoiceUpdate exceed limit and cross-day reset
+ * @tc.type: FUNC
+ * @tc.require: issue
+ */
+HWTEST_F(AnsSlotServiceTest, UpdateVoiceUpdate_00003, Function | SmallTest | Level1)
+{
+    MockGetTokenTypeFlag(Security::AccessToken::ATokenTypeEnum::TOKEN_NATIVE);
+    MockIsSystemApp(true);
+    MockIsVerfyPermisson(true);
+
+    std::string configKey = "add_voice_summary_count";
+    auto now = std::chrono::system_clock::now();
+    time_t nowTime = std::chrono::system_clock::to_time_t(now);
+    struct tm localTime = {0};
+    localtime_r(&nowTime, &localTime);
+    int64_t currentDate = (localTime.tm_year + 1900) * 10000 + (localTime.tm_mon + 1) * 100 + localTime.tm_mday;
+
+    nlohmann::json jsonData;
+    jsonData["date"] = currentDate;
+    jsonData["count"] = 30;
+
+    NotificationPreferences::GetInstance()->SetKvToDb(
+        "notification_voice_summary_count", jsonData.dump(), 100);
+
+    auto ret = advancedNotificationService_->UpdateVoiceUpdate(configKey);
+    ASSERT_EQ(ret, (int)ERR_ANS_INNER_VOICE_SUMMARY_COUNT_EXCEEDED);
+
+    int64_t oldDate = 20200101;
+    jsonData["date"] = oldDate;
+    jsonData["count"] = 30;
+
+    NotificationPreferences::GetInstance()->SetKvToDb(
+        "notification_voice_summary_count", jsonData.dump(), 100);
+
+    ret = advancedNotificationService_->UpdateVoiceUpdate(configKey);
+    ASSERT_EQ(ret, (int)ERR_OK);
+}
+
+/**
+ * @tc.name: GetEnabledForBundleSlots_00001
+ * @tc.desc: Test GetEnabledForBundleSlots normal scenario: permission OK + batch query returns correct results.
+ * @tc.type: FUNC
+ * @tc.require: issue
+ */
+HWTEST_F(AnsSlotServiceTest, GetEnabledForBundleSlots_00001, Function | SmallTest | Level1)
+{
+    MockGetTokenTypeFlag(Security::AccessToken::ATokenTypeEnum::TOKEN_NATIVE);
+    MockIsSystemApp(true);
+    MockIsVerfyPermisson(true);
+
+    const std::string bundleNameEnabled = "SlotsEnabledBundle_00001";
+    const int32_t bundleUidEnabled = 10001;
+    const std::string bundleNameDisabled = "SlotsDisabledBundle_00001";
+    const int32_t bundleUidDisabled = 10002;
+    const NotificationConstant::SlotType slotType = NotificationConstant::SlotType::SERVICE_REMINDER;
+    const int32_t slotTypeInt = static_cast<int32_t>(slotType);
+
+    sptr<NotificationBundleOption> bundleEnabled =
+        new NotificationBundleOption(bundleNameEnabled, bundleUidEnabled);
+    sptr<NotificationSlot> slotEnabled = new NotificationSlot(slotType);
+    slotEnabled->SetEnable(true);
+    std::vector<sptr<NotificationSlot>> slotsEnabled;
+    slotsEnabled.push_back(slotEnabled);
+    ASSERT_EQ(NotificationPreferences::GetInstance()->AddNotificationSlots(bundleEnabled, slotsEnabled),
+        (int)ERR_OK);
+
+    sptr<NotificationBundleOption> bundleDisabled =
+        new NotificationBundleOption(bundleNameDisabled, bundleUidDisabled);
+    sptr<NotificationSlot> slotDisabled = new NotificationSlot(slotType);
+    slotDisabled->SetEnable(false);
+    std::vector<sptr<NotificationSlot>> slotsDisabled;
+    slotsDisabled.push_back(slotDisabled);
+    ASSERT_EQ(NotificationPreferences::GetInstance()->AddNotificationSlots(bundleDisabled, slotsDisabled),
+        (int)ERR_OK);
+
+    std::vector<sptr<NotificationBundleOption>> bundleOptions;
+    bundleOptions.push_back(bundleEnabled);
+    bundleOptions.push_back(bundleDisabled);
+    std::map<sptr<NotificationBundleOption>, bool> slotEnabledMap;
+    auto ret = advancedNotificationService_->GetEnabledForBundleSlots(
+        bundleOptions, slotTypeInt, slotEnabledMap);
+    ASSERT_EQ(ret, (int)ERR_OK);
+    ASSERT_EQ(slotEnabledMap.size(), 2u);
+
+    bool foundEnabled = false;
+    bool foundDisabled = false;
+    for (const auto &entry : slotEnabledMap) {
+        const NotificationBundleOption &opt = *entry.first;
+        int32_t entrySlotType = slotTypeInt;
+        if (opt.GetBundleName() == bundleNameEnabled && opt.GetUid() == bundleUidEnabled &&
+            entrySlotType == slotTypeInt) {
+            EXPECT_TRUE(entry.second);
+            foundEnabled = true;
+        } else if (opt.GetBundleName() == bundleNameDisabled && opt.GetUid() == bundleUidDisabled &&
+            entrySlotType == slotTypeInt) {
+            EXPECT_FALSE(entry.second);
+            foundDisabled = true;
+        }
+    }
+    EXPECT_TRUE(foundEnabled);
+    EXPECT_TRUE(foundDisabled);
+}
+
+/**
+ * @tc.name: GetEnabledForBundleSlots_00002
+ * @tc.desc: Test GetEnabledForBundleSlots permission denied: non-system app returns ERR_ANS_NON_SYSTEM_APP.
+ * @tc.type: FUNC
+ * @tc.require: issue
+ */
+HWTEST_F(AnsSlotServiceTest, GetEnabledForBundleSlots_00002, Function | SmallTest | Level1)
+{
+    MockGetTokenTypeFlag(Security::AccessToken::ATokenTypeEnum::TOKEN_HAP);
+    MockIsSystemApp(false);
+    MockIsVerfyPermisson(false);
+
+    std::vector<sptr<NotificationBundleOption>> bundleOptions;
+    bundleOptions.push_back(new NotificationBundleOption("SlotsNonSystemApp_00002", 20001));
+    int32_t slotType = static_cast<int32_t>(NotificationConstant::SlotType::SOCIAL_COMMUNICATION);
+    std::map<sptr<NotificationBundleOption>, bool> slotEnabled;
+    auto ret = advancedNotificationService_->GetEnabledForBundleSlots(
+        bundleOptions, slotType, slotEnabled);
+    ASSERT_EQ(ret, (int)ERR_ANS_INNER_NON_SYSTEM_APP);
+    EXPECT_EQ(slotEnabled.size(), 0u);
+}
+
+/**
+ * @tc.name: GetEnabledForBundleSlots_00003
+ * @tc.desc: Test GetEnabledForBundleSlots permission denied: missing NOTIFICATION_CONTROLLER
+ *           returns ERR_ANS_PERMISSION_DENIED.
+ * @tc.type: FUNC
+ * @tc.require: issue
+ */
+HWTEST_F(AnsSlotServiceTest, GetEnabledForBundleSlots_00003, Function | SmallTest | Level1)
+{
+    MockGetTokenTypeFlag(Security::AccessToken::ATokenTypeEnum::TOKEN_HAP);
+    MockIsSystemApp(true);
+    MockIsVerfyPermisson(false);
+
+    std::vector<sptr<NotificationBundleOption>> bundleOptions;
+    bundleOptions.push_back(new NotificationBundleOption("SlotsNoPermission_00003", 30001));
+    int32_t slotType = static_cast<int32_t>(NotificationConstant::SlotType::SOCIAL_COMMUNICATION);
+    std::map<sptr<NotificationBundleOption>, bool> slotEnabled;
+    auto ret = advancedNotificationService_->GetEnabledForBundleSlots(
+        bundleOptions, slotType, slotEnabled);
+    ASSERT_EQ(ret, (int)ERR_ANS_INNER_PERMISSION_DENIED);
+    EXPECT_EQ(slotEnabled.size(), 0u);
+}
+
+/**
+ * @tc.name: GetEnabledForBundleSlots_00004
+ * @tc.desc: Test GetEnabledForBundleSlots invalid param: empty bundleOptions returns ERR_ANS_INVALID_PARAM.
+ * @tc.type: FUNC
+ * @tc.require: issue
+ */
+HWTEST_F(AnsSlotServiceTest, GetEnabledForBundleSlots_00004, Function | SmallTest | Level1)
+{
+    MockGetTokenTypeFlag(Security::AccessToken::ATokenTypeEnum::TOKEN_NATIVE);
+    MockIsSystemApp(true);
+    MockIsVerfyPermisson(true);
+
+    std::vector<sptr<NotificationBundleOption>> bundleOptions;
+    int32_t slotType = static_cast<int32_t>(NotificationConstant::SlotType::SOCIAL_COMMUNICATION);
+    std::map<sptr<NotificationBundleOption>, bool> slotEnabled;
+    auto ret = advancedNotificationService_->GetEnabledForBundleSlots(
+        bundleOptions, slotType, slotEnabled);
+    ASSERT_EQ(ret, (int)ERR_ANS_INNER_INVALID_PARAM);
+    EXPECT_EQ(slotEnabled.size(), 0u);
+}
+
+/**
+ * @tc.name: GetEnabledForBundleSlots_00005
+ * @tc.desc: Test GetEnabledForBundleSlots with null bundle option in vector, skipped and returns ERR_OK.
+ * @tc.type: FUNC
+ * @tc.require: issue
+ */
+HWTEST_F(AnsSlotServiceTest, GetEnabledForBundleSlots_00005, Function | SmallTest | Level1)
+{
+    MockGetTokenTypeFlag(Security::AccessToken::ATokenTypeEnum::TOKEN_NATIVE);
+    MockIsSystemApp(true);
+    MockIsVerfyPermisson(true);
+
+    std::vector<sptr<NotificationBundleOption>> bundleOptions;
+    bundleOptions.push_back(nullptr);
+    int32_t slotType = static_cast<int32_t>(NotificationConstant::SlotType::SOCIAL_COMMUNICATION);
+    std::map<sptr<NotificationBundleOption>, bool> slotEnabled;
+    auto ret = advancedNotificationService_->GetEnabledForBundleSlots(
+        bundleOptions, slotType, slotEnabled);
+    ASSERT_EQ(ret, (int)ERR_OK);
+    EXPECT_EQ(slotEnabled.size(), 0u);
+}
+
+/**
+ * @tc.name: GetEnabledForBundleSlots_00006
+ * @tc.desc: Test GetEnabledForBundleSlots with bundle option whose uid is not filled (uid<=0).
+ *           The unresolvable bundle is skipped and returns ERR_OK with empty map.
+ * @tc.type: FUNC
+ * @tc.require: issue
+ */
+HWTEST_F(AnsSlotServiceTest, GetEnabledForBundleSlots_00006, Function | SmallTest | Level1)
+{
+    MockGetTokenTypeFlag(Security::AccessToken::ATokenTypeEnum::TOKEN_NATIVE);
+    MockIsSystemApp(true);
+    MockIsVerfyPermisson(true);
+
+    std::vector<sptr<NotificationBundleOption>> bundleOptions;
+    bundleOptions.push_back(new NotificationBundleOption("SlotsUidNotFilled_00006", 0));
+    int32_t slotType = static_cast<int32_t>(NotificationConstant::SlotType::SOCIAL_COMMUNICATION);
+    std::map<sptr<NotificationBundleOption>, bool> slotEnabled;
+    auto ret = advancedNotificationService_->GetEnabledForBundleSlots(
+        bundleOptions, slotType, slotEnabled);
+    ASSERT_EQ(ret, (int)ERR_OK);
+    EXPECT_EQ(slotEnabled.size(), 0u);
+}
+
+/**
+ * @tc.name: GetEnabledForBundleSlots_00007
+ * @tc.desc: Test GetEnabledForBundleSlots with a valid-uid bundle and a uid-not-filled bundle.
+ *           The valid bundle is queried and returned; the unresolvable one is skipped.
+ * @tc.type: FUNC
+ * @tc.require: issue
+ */
+HWTEST_F(AnsSlotServiceTest, GetEnabledForBundleSlots_00007, Function | SmallTest | Level1)
+{
+    MockGetTokenTypeFlag(Security::AccessToken::ATokenTypeEnum::TOKEN_NATIVE);
+    MockIsSystemApp(true);
+    MockIsVerfyPermisson(true);
+
+    const std::string bundleNameValid = "SlotsValidBundle_00007";
+    const int32_t bundleUidValid = 10007;
+    const NotificationConstant::SlotType slotType = NotificationConstant::SlotType::SERVICE_REMINDER;
+    const int32_t slotTypeInt = static_cast<int32_t>(slotType);
+
+    sptr<NotificationBundleOption> bundleValid =
+        new NotificationBundleOption(bundleNameValid, bundleUidValid);
+    sptr<NotificationSlot> slot = new NotificationSlot(slotType);
+    slot->SetEnable(true);
+    std::vector<sptr<NotificationSlot>> slots;
+    slots.push_back(slot);
+    ASSERT_EQ(NotificationPreferences::GetInstance()->AddNotificationSlots(bundleValid, slots),
+        (int)ERR_OK);
+
+    std::vector<sptr<NotificationBundleOption>> bundleOptions;
+    bundleOptions.push_back(bundleValid);
+    bundleOptions.push_back(new NotificationBundleOption("SlotsUidNotFilled_00007", 0));
+    std::map<sptr<NotificationBundleOption>, bool> slotEnabled;
+    auto ret = advancedNotificationService_->GetEnabledForBundleSlots(
+        bundleOptions, slotTypeInt, slotEnabled);
+    ASSERT_EQ(ret, (int)ERR_OK);
+    ASSERT_EQ(slotEnabled.size(), 1u);
+
+    bool foundValid = false;
+    for (const auto &entry : slotEnabled) {
+        if (entry.first != nullptr && entry.first->GetBundleName() == bundleNameValid &&
+            entry.first->GetUid() == bundleUidValid) {
+            EXPECT_TRUE(entry.second);
+            foundValid = true;
+        }
+    }
+    EXPECT_TRUE(foundValid);
+}
+
+/**
+ * @tc.name: AddSlotByType_InvalidSlotType_001
+ * @tc.desc: Test AddSlotByType with invalid slotTypeInt (-1) returns ERR_ANS_INVALID_PARAM.
+ * @tc.type: FUNC
+ */
+HWTEST_F(AnsSlotServiceTest, AddSlotByType_InvalidSlotType_001, Function | SmallTest | Level1)
+{
+    MockGetTokenTypeFlag(Security::AccessToken::ATokenTypeEnum::TOKEN_HAP);
+    MockIsSystemApp(true);
+    MockIsVerfyPermisson(true);
+    auto ret = advancedNotificationService_->AddSlotByType(-1);
+    ASSERT_EQ(ret, (int)ERR_ANS_INNER_INVALID_PARAM);
+}
+
+/**
+ * @tc.name: AddSlotByType_InvalidSlotType_002
+ * @tc.desc: Test AddSlotByType with ILLEGAL_TYPE returns ERR_ANS_INVALID_PARAM.
+ * @tc.type: FUNC
+ */
+HWTEST_F(AnsSlotServiceTest, AddSlotByType_InvalidSlotType_002, Function | SmallTest | Level1)
+{
+    MockGetTokenTypeFlag(Security::AccessToken::ATokenTypeEnum::TOKEN_HAP);
+    MockIsSystemApp(true);
+    MockIsVerfyPermisson(true);
+    auto ret = advancedNotificationService_->AddSlotByType(
+        static_cast<int32_t>(NotificationConstant::SlotType::ILLEGAL_TYPE));
+    ASSERT_EQ(ret, (int)ERR_ANS_INNER_INVALID_PARAM);
+}
+
+/**
+ * @tc.name: GetEnabledForBundleSlotSelf_InvalidSlotType_001
+ * @tc.desc: Test GetEnabledForBundleSlotSelf with invalid slotTypeInt (-1) returns ERR_ANS_INVALID_PARAM.
+ * @tc.type: FUNC
+ */
+HWTEST_F(AnsSlotServiceTest, GetEnabledForBundleSlotSelf_InvalidSlotType_001, Function | SmallTest | Level1)
+{
+    MockGetTokenTypeFlag(Security::AccessToken::ATokenTypeEnum::TOKEN_HAP);
+    MockIsSystemApp(true);
+    MockIsVerfyPermisson(true);
+    bool enabled = false;
+    auto ret = advancedNotificationService_->GetEnabledForBundleSlotSelf(-1, enabled);
+    ASSERT_EQ(ret, (int)ERR_ANS_INNER_INVALID_PARAM);
+}
+
+/**
+ * @tc.name: GetEnabledForBundleSlotSelf_InvalidSlotType_002
+ * @tc.desc: Test GetEnabledForBundleSlotSelf with ILLEGAL_TYPE returns ERR_ANS_INVALID_PARAM.
+ * @tc.type: FUNC
+ */
+HWTEST_F(AnsSlotServiceTest, GetEnabledForBundleSlotSelf_InvalidSlotType_002, Function | SmallTest | Level1)
+{
+    MockGetTokenTypeFlag(Security::AccessToken::ATokenTypeEnum::TOKEN_HAP);
+    MockIsSystemApp(true);
+    MockIsVerfyPermisson(true);
+    bool enabled = false;
+    auto ret = advancedNotificationService_->GetEnabledForBundleSlotSelf(
+        static_cast<int32_t>(NotificationConstant::SlotType::ILLEGAL_TYPE), enabled);
+    ASSERT_EQ(ret, (int)ERR_ANS_INNER_INVALID_PARAM);
+}
+
+/**
+ * @tc.name: AssignValidNotificationSlot_NullBundleOption_00001
+ * @tc.desc: Test AssignValidNotificationSlot with nullptr bundleOption
+ * @tc.type: FUNC
+ * @tc.require: issue4281
+ */
+HWTEST_F(AnsSlotServiceTest, AssignValidNotificationSlot_NullBundleOption_00001, Function | SmallTest | Level1)
+{
+    auto record = std::make_shared<NotificationRecord>();
+    ASSERT_NE(record, nullptr);
+    record->request = new NotificationRequest();
+    sptr<NotificationBundleOption> bundleOption = nullptr;
+    auto ansStatus = advancedNotificationService_->AssignValidNotificationSlot(record, bundleOption);
+    ASSERT_EQ(ansStatus.GetErrCode(), (int)ERR_ANS_INNER_INVALID_BUNDLE);
+}
+
+/**
+ * @tc.name: GenerateSlotReminderMode_NullSlot_00001
+ * @tc.desc: Test GenerateSlotReminderMode with nullptr slot
+ * @tc.type: FUNC
+ * @tc.require: issue4281
+ */
+HWTEST_F(AnsSlotServiceTest, GenerateSlotReminderMode_NullSlot_00001, Function | SmallTest | Level1)
+{
+    sptr<NotificationSlot> slot = nullptr;
+    sptr<NotificationBundleOption> bundle = new NotificationBundleOption("testBundle", 100);
+    advancedNotificationService_->GenerateSlotReminderMode(slot, bundle, false, 0);
+    EXPECT_EQ(slot, nullptr);
+}
+
+/**
+ * @tc.name: GenerateSlotReminderMode_NullSlot_Specified_00001
+ * @tc.desc: Test GenerateSlotReminderMode with nullptr slot and isSpecifiedSlot true
+ * @tc.type: FUNC
+ * @tc.require: issue4281
+ */
+HWTEST_F(AnsSlotServiceTest, GenerateSlotReminderMode_NullSlot_Specified_00001, Function | SmallTest | Level1)
+{
+    sptr<NotificationSlot> slot = nullptr;
+    sptr<NotificationBundleOption> bundle = new NotificationBundleOption("testBundle", 100);
+    advancedNotificationService_->GenerateSlotReminderMode(slot, bundle, true, 1);
+    EXPECT_EQ(slot, nullptr);
+}
+
 }  // namespace Notification
 }  // namespace OHOS

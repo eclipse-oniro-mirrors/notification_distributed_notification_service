@@ -19,6 +19,7 @@
 #include "os_account_constants.h"
 #include "os_account_info.h"
 #include "os_account_manager.h"
+#include <limits>
 
 namespace OHOS {
 namespace NotificationSts {
@@ -28,8 +29,16 @@ constexpr const char* CLASSNAME_INT = "std.core.Int";
 constexpr const char* CLASSNAME_LONG = "std.core.Long";
 ani_object GetNullObject(ani_env *env)
 {
+    if (env == nullptr) {
+        ANS_LOGE("GetNullObject failed, env is nullptr");
+        return nullptr;
+    }
     ani_ref nullRef;
-    env->GetNull(&nullRef);
+    ani_status status = env->GetNull(&nullRef);
+    if (status != ANI_OK) {
+        ANS_LOGE("GetNull failed, status: %{public}d", status);
+        return nullptr;
+    }
     return static_cast<ani_object>(nullRef);
 }
 std::string GetResizeStr(std::string instr, int32_t length)
@@ -112,7 +121,11 @@ ani_status GetStringByAniString(ani_env *env, ani_string str, std::string &res)
         ANS_LOGE("status : %{public}d", status);
         return status;
     }
-    res.resize(sz + 1);
+    if (sz >= std::numeric_limits<ani_size>::max()) {
+        ANS_LOGE("str size %{public}zu exceeds ani_size max, resize would overflow", sz);
+        return ANI_INVALID_ARGS;
+    }
+    res.resize(static_cast<size_t>(sz) + 1);
     if ((status = env->String_GetUTF8SubString(str, 0, sz, res.data(), res.size(), &sz)) != ANI_OK) {
         ANS_LOGE("status : %{public}d", status);
         return status;
@@ -1104,8 +1117,16 @@ void ParseRecord(ani_env *env, ani_object recordRef, std::map<std::string, ani_r
 
 ani_object CreateAniUndefined(ani_env *env)
 {
+    if (env == nullptr) {
+        ANS_LOGE("CreateAniUndefined failed, env is nullptr");
+        return nullptr;
+    }
     ani_ref aniRef;
-    env->GetUndefined(&aniRef);
+    ani_status status = env->GetUndefined(&aniRef);
+    if (status != ANI_OK) {
+        ANS_LOGE("GetUndefined failed, status: %{public}d", status);
+        return nullptr;
+    }
     return reinterpret_cast<ani_object>(aniRef);
 }
 
@@ -1137,6 +1158,10 @@ ani_object CreateMapObject(ani_env *env, const std::string name, const char *sig
 
 ani_status GetMapIterator(ani_env *env, ani_object &mapObj, const char *method, ani_ref *it)
 {
+    if (env == nullptr || mapObj == nullptr || it == nullptr) {
+        ANS_LOGE("GetMapIterator fail, has nullptr");
+        return ANI_INVALID_ARGS;
+    }
     ani_status status = env->Object_CallMethodByName_Ref(mapObj, method, nullptr, it);
     if (status != ANI_OK) {
         ANS_LOGD("Failed to get %{public}s iterator, status: %{public}d", method, status);
@@ -1146,6 +1171,10 @@ ani_status GetMapIterator(ani_env *env, ani_object &mapObj, const char *method, 
 
 ani_status GetMapIteratorNext(ani_env *env, ani_ref &it, ani_ref *next)
 {
+    if (env == nullptr || next == nullptr) {
+        ANS_LOGE("GetMapIteratorNext fail, env or next is nullptr");
+        return ANI_INVALID_ARGS;
+    }
     ani_status status = env->Object_CallMethodByName_Ref(reinterpret_cast<ani_object>(it), "next", nullptr, next);
     if (status != ANI_OK) {
         ANS_LOGD("Failed to get next, status: %{public}d", status);
@@ -1155,10 +1184,15 @@ ani_status GetMapIteratorNext(ani_env *env, ani_ref &it, ani_ref *next)
 
 ani_status GetMapIteratorStringValue(ani_env *env, ani_ref &next, std::string &str)
 {
-    ani_ref val;
+    if (env == nullptr || next == nullptr) {
+        ANS_LOGE("GetMapIteratorStringValue fail, env or next is nullptr");
+        return ANI_INVALID_ARGS;
+    }
+    ani_ref val = nullptr;
     ani_status status = env->Object_GetFieldByName_Ref(reinterpret_cast<ani_object>(next), "value", &val);
-    if (status != ANI_OK) {
-        ANS_LOGD("Failed to get value, status: %{public}d", status);
+    if (status != ANI_OK || val == nullptr) {
+        ANS_LOGE("Failed to get value, status: %{public}d", status);
+        return status == ANI_OK ? ANI_ERROR : status;
     }
     status = GetStringByAniString(env, reinterpret_cast<ani_string>(val), str);
     if (status == ANI_OK && str.size() > STRUCTURED_TEXT_SIZE) {

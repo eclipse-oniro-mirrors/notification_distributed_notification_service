@@ -18,7 +18,6 @@
 
 namespace OHOS {
 namespace Notification {
-void MockHandsFreeAudioGatewayGetDeviceStateEnabled(bool enabled);
 void MockBluetoothRemoteDeviceGetPairStateEnabled(bool enabled);
 }
 }

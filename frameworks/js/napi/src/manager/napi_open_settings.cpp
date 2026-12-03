@@ -14,16 +14,23 @@
  */
 
 #include "napi_open_settings.h"
+#include <memory>
+#include <mutex>
 #include <uv.h>
 #include "napi_base_context.h"
 #include "ans_inner_errors.h"
+#include "ans_service_errors.h"
+#include "ans_notification.h"
+#include "ws_common.h"
 
 namespace OHOS {
 namespace NotificationNapi {
+using OHOS::Notification::AnsNotification;
 const int OPEN_NOTIFICATION_SETTINGS_MAX_PARA = 1;
 static napi_env env_ = nullptr;
-static AsyncCallbackInfoOpenSettings* callbackInfo_ = nullptr;
+static std::unique_ptr<AsyncCallbackInfoOpenSettings> callbackInfo_ = nullptr;
 static JsAnsCallbackComplete* complete_ = nullptr;
+static std::mutex openSettingsMutex_;
 static std::atomic<bool> isExist = false;
 
 napi_value NapiNotificationSettingResult(napi_env env, void *data)
@@ -33,14 +40,14 @@ napi_value NapiNotificationSettingResult(napi_env env, void *data)
     if (!asynccallbackinfo) {
         return result;
     }
-    uint32_t slotFlags = 0;
-    asynccallbackinfo->info.errorCode = NotificationHelper::GetNotificationSettings(slotFlags);
+    uint32_t slotFlags = 0;    asynccallbackinfo->info.errorCode =
+        AnsNotification::GetInstance()->GetNotificationSettings(slotFlags);
     if (asynccallbackinfo->info.errorCode != ERR_OK) {
         return result;
     }
     napi_create_object(env, &result);
     if (!Common::SetNotificationSettings(env, slotFlags, result)) {
-        asynccallbackinfo->info.errorCode = ERROR_INTERNAL_ERROR;
+        asynccallbackinfo->info.errorCode = ERR_ANS_INNER_TASK_ERR;
     }
 
     return result;
@@ -58,25 +65,19 @@ void NapiAsyncCompleteCallbackOpenSettings(napi_env env, void *data)
     napi_handle_scope scope;
     auto status = napi_open_handle_scope(env, &scope);
     if (status != napi_ok || scope == nullptr) {
-        ANS_LOGE("status: %{public}d", status);
-        if (asynccallbackinfo->info.callback != nullptr) {
-            napi_delete_reference(env, asynccallbackinfo->info.callback);
-        }
-        napi_delete_async_work(env, asynccallbackinfo->asyncWork);
+        // The env is being destroyed: any napi call on it is undefined behaviour. Skip
+        // the settlement and the napi resource release (both are owned by the env and
+        // freed with it), only free the C++ callback info.
+        ANS_LOGW("env unavailable, skip settle, status: %{public}d", status);
         delete asynccallbackinfo;
+        asynccallbackinfo = nullptr;
         return;
     }
     napi_get_undefined(env, &result);
     if (asynccallbackinfo->info.errorCode == ERR_OK && asynccallbackinfo->isWithResult) {
         result = NapiNotificationSettingResult(env, data);
     }
-    int32_t errorCode = ERR_OK;
-    if (asynccallbackinfo->info.errorCode == ERROR_SETTING_WINDOW_EXIST) {
-        errorCode = ERROR_SETTING_WINDOW_EXIST;
-    } else {
-        errorCode = asynccallbackinfo->info.errorCode ==
-            ERR_OK ? ERR_OK : OHOS::Notification::ErrorToExternal(asynccallbackinfo->info.errorCode);
-    }
+    int32_t errorCode = asynccallbackinfo->info.errorCode;
     if (asynccallbackinfo->info.isCallback) {
         Common::SetCallback(env, asynccallbackinfo->info.callback, errorCode, result, true);
     } else {
@@ -88,6 +89,7 @@ void NapiAsyncCompleteCallbackOpenSettings(napi_env env, void *data)
     }
     napi_delete_async_work(env, asynccallbackinfo->asyncWork);
     delete asynccallbackinfo;
+    asynccallbackinfo = nullptr;
 }
 
 napi_value NapiOpenNotificationSettings(napi_env env, napi_callback_info info)
@@ -95,13 +97,15 @@ napi_value NapiOpenNotificationSettings(napi_env env, napi_callback_info info)
     ANS_LOGD("start");
     OpenSettingsParams params {};
     if (ParseOpenSettingsParameters(env, info, params) == nullptr) {
-        Common::NapiThrow(env, ERROR_PARAM_INVALID);
+        Common::HistogramBoolReport("NotificationKit.APICall.openNotificationSettings", false);
+        Common::NapiThrow(env, ERR_ANS_INNER_INVALID_PARAM);
         return Common::NapiGetUndefined(env);
     }
 
     AsyncCallbackInfoOpenSettings *asynccallbackinfo = new (std::nothrow) AsyncCallbackInfoOpenSettings {
             .env = env, .params = params};
     if (!asynccallbackinfo) {
+        Common::HistogramBoolReport("NotificationKit.APICall.openNotificationSettings", false);
         return Common::JSParaError(env, nullptr);
     }
     napi_value promise = nullptr;
@@ -116,38 +120,60 @@ napi_value NapiOpenNotificationSettings(napi_env env, napi_callback_info info)
         ANS_LOGD("called");
         if (data == nullptr) {
             ANS_LOGE("null data");
+            Common::HistogramBoolReport("NotificationKit.APICall.openNotificationSettings", false);
             return;
         }
         auto* asynccallbackinfo = static_cast<AsyncCallbackInfoOpenSettings*>(data);
         CreateExtension(asynccallbackinfo);
         ErrCode errCode = asynccallbackinfo->info.errorCode;
-        if (errCode != ERR_ANS_DIALOG_POP_SUCCEEDED) {
+        if (asynccallbackinfo->info.errorCode != ERR_ANS_INNER_DIALOG_POP_SUCCEEDED) {
             ANS_LOGE("errCode: %{public}d.", errCode);
             NapiAsyncCompleteCallbackOpenSettings(env, static_cast<void*>(asynccallbackinfo));
-            if (errCode != ERROR_SETTING_WINDOW_EXIST) {
+            if (errCode != ERR_ANS_INNER_SETTING_WINDOW_EXIST) {
                 isExist.store(false);
             }
+            Common::HistogramBoolReport("NotificationKit.APICall.openNotificationSettings", false);
             return;
         }
         if (!Init(env, asynccallbackinfo, NapiAsyncCompleteCallbackOpenSettings)) {
             ANS_LOGE("error");
-            asynccallbackinfo->info.errorCode = ERROR_INTERNAL_ERROR;
+
+            asynccallbackinfo->info.errorCode = ERR_ANS_INNER_TASK_ERR;
             NapiAsyncCompleteCallbackOpenSettings(env, static_cast<void*>(asynccallbackinfo));
+            Common::HistogramBoolReport("NotificationKit.APICall.openNotificationSettings", false);
             return;
         }
+        Common::HistogramBoolReport("NotificationKit.APICall.openNotificationSettings", true);
         ANS_LOGD("jsCb end");
     };
 
     // Asynchronous function call
-    napi_create_async_work(env,
+    napi_status status = napi_create_async_work(env,
         nullptr,
         resourceName,
         createExtension,
         jsCb,
         static_cast<void*>(asynccallbackinfo),
         &asynccallbackinfo->asyncWork);
+    if (status != napi_ok) {
+        ANS_LOGE("Create openNotificationSettings async work failed.");
+        asynccallbackinfo->info.errorCode = ERR_ANS_INNER_TASK_ERR;
+        Common::CreateReturnValue(env, asynccallbackinfo->info, Common::NapiGetNull(env));
+        delete asynccallbackinfo;
+        asynccallbackinfo = nullptr;
+        return promise;
+    }
 
-    napi_queue_async_work_with_qos(env, asynccallbackinfo->asyncWork, napi_qos_user_initiated);
+    status = napi_queue_async_work_with_qos(env, asynccallbackinfo->asyncWork, napi_qos_user_initiated);
+    if (status != napi_ok) {
+        ANS_LOGE("Queue openNotificationSettings async work failed.");
+        asynccallbackinfo->info.errorCode = ERR_ANS_INNER_TASK_ERR;
+        Common::CreateReturnValue(env, asynccallbackinfo->info, Common::NapiGetNull(env));
+        napi_delete_async_work(env, asynccallbackinfo->asyncWork);
+        delete asynccallbackinfo;
+        asynccallbackinfo = nullptr;
+        return promise;
+    }
     ANS_LOGD("end");
     return promise;
 }
@@ -157,13 +183,13 @@ napi_value NapiOpenNotificationSettings(napi_env env, napi_callback_info info)
     ANS_LOGD("start");
     OpenSettingsParams params {};
     if (ParseOpenSettingsParameters(env, info, params) == nullptr) {
-        Common::NapiThrow(env, ERROR_PARAM_INVALID);
-        return Common::NapiGetUndefined(env);
+        Common::NapiThrow(env, ERR_ANS_INNER_INVALID_PARAM);
+        return Common::NapiRejectError(env, ERR_ANS_INNER_INVALID_PARAM);
     }
     AsyncCallbackInfoOpenSettings *asynccallbackinfo = new (std::nothrow) AsyncCallbackInfoOpenSettings {
             .env = env, .params = params};
     if (!asynccallbackinfo) {
-        return Common::JSParaError(env, nullptr);
+        return Common::NapiRejectError(env, ERROR_INTERNAL_ERROR);
     }
     napi_value promise = nullptr;
     Common::PaddingCallbackPromiseInfo(env, nullptr, asynccallbackinfo->info, promise);
@@ -180,24 +206,42 @@ napi_value NapiOpenNotificationSettings(napi_env env, napi_callback_info info)
         auto* asynccallbackinfo = static_cast<AsyncCallbackInfoOpenSettings*>(data);
         CreateExtension(asynccallbackinfo);
         ErrCode errCode = asynccallbackinfo->info.errorCode;
-        if (errCode != ERR_ANS_DIALOG_POP_SUCCEEDED) {
+        if (asynccallbackinfo->info.errorCode != ERR_ANS_INNER_DIALOG_POP_SUCCEEDED) {
             ANS_LOGE("errCode: %{public}d.", errCode);
             NapiAsyncCompleteCallbackOpenSettings(env, static_cast<void*>(asynccallbackinfo));
-            if (errCode != ERROR_SETTING_WINDOW_EXIST) {
+            if (errCode != ERR_ANS_INNER_SETTING_WINDOW_EXIST) {
                 isExist.store(false);
             }
             return;
         }
         if (!Init(env, asynccallbackinfo, NapiAsyncCompleteCallbackOpenSettings)) {
             ANS_LOGE("error");
-            asynccallbackinfo->info.errorCode = ERROR_INTERNAL_ERROR;
+
+            asynccallbackinfo->info.errorCode = ERR_ANS_INNER_TASK_ERR;
             NapiAsyncCompleteCallbackOpenSettings(env, static_cast<void*>(asynccallbackinfo));
             return;
         }
     };
-    napi_create_async_work(env, nullptr, resourceName, createExtension, jsCb,
+    napi_status status = napi_create_async_work(env, nullptr, resourceName, createExtension, jsCb,
         static_cast<void*>(asynccallbackinfo), &asynccallbackinfo->asyncWork);
-    napi_queue_async_work_with_qos(env, asynccallbackinfo->asyncWork, napi_qos_user_initiated);
+    if (status != napi_ok) {
+        ANS_LOGE("Create openNotificationSettingsWithResult async work failed.");
+        asynccallbackinfo->info.errorCode = ERR_ANS_INNER_TASK_ERR;
+        Common::CreateReturnValue(env, asynccallbackinfo->info, Common::NapiGetNull(env));
+        delete asynccallbackinfo;
+        asynccallbackinfo = nullptr;
+        return promise;
+    }
+    status = napi_queue_async_work_with_qos(env, asynccallbackinfo->asyncWork, napi_qos_user_initiated);
+    if (status != napi_ok) {
+        ANS_LOGE("Queue openNotificationSettingsWithResult async work failed.");
+        asynccallbackinfo->info.errorCode = ERR_ANS_INNER_TASK_ERR;
+        Common::CreateReturnValue(env, asynccallbackinfo->info, Common::NapiGetNull(env));
+        napi_delete_async_work(env, asynccallbackinfo->asyncWork);
+        delete asynccallbackinfo;
+        asynccallbackinfo = nullptr;
+        return promise;
+    }
     return promise;
 }
 
@@ -226,12 +270,16 @@ napi_value ParseOpenSettingsParameters(const napi_env &env, const napi_callback_
         napi_status status = OHOS::AbilityRuntime::IsStageContext(env, argv[PARAM0], stageMode);
         if (status == napi_ok && stageMode) {
             auto context = OHOS::AbilityRuntime::GetStageModeContext(env, argv[PARAM0]);
+            if (context == nullptr) {
+                ANS_LOGE("Context is null");
+                return nullptr;
+            }
             sptr<IRemoteObject> callerToken = context->GetToken();
             params.context = context;
         } else {
             ANS_LOGE("Only support stage mode");
             std::string msg = "Incorrect parameter types.Only support stage mode.";
-            Common::NapiThrow(env, ERROR_PARAM_INVALID, msg);
+            Common::NapiThrow(env, ERR_ANS_INNER_INVALID_PARAM, msg);
             return nullptr;
         }
     }
@@ -317,8 +365,9 @@ bool Init(napi_env env, AsyncCallbackInfoOpenSettings* callbackInfo,
         ANS_LOGE("invalid data");
         return false;
     }
+    std::lock_guard<std::mutex> lock(openSettingsMutex_);
     env_ = env;
-    callbackInfo_ = callbackInfo;
+    callbackInfo_.reset(callbackInfo);
     complete_ = complete;
     return true;
 }
@@ -326,31 +375,41 @@ bool Init(napi_env env, AsyncCallbackInfoOpenSettings* callbackInfo,
 void ProcessStatusChanged(int32_t code)
 {
     ANS_LOGD("called");
-    std::unique_ptr<AsyncCallbackInfoOpenSettings> callbackInfo(callbackInfo_);
-    if (env_ == nullptr || callbackInfo == nullptr || complete_ == nullptr) {
+    AsyncCallbackInfoOpenSettings* callbackInfo = nullptr;
+    napi_env env = nullptr;
+    JsAnsCallbackComplete* complete = nullptr;
+    {
+        std::lock_guard<std::mutex> lock(openSettingsMutex_);
+        env = env_;
+        complete = complete_;
+        callbackInfo = callbackInfo_.release();
+    }
+    if (env == nullptr || callbackInfo == nullptr || complete == nullptr) {
         ANS_LOGE("invalid data");
+        delete callbackInfo;
         return;
     }
 
     callbackInfo->info.errorCode = code;
 
     uv_loop_s* loop = nullptr;
-    napi_get_uv_event_loop(env_, &loop);
+    napi_get_uv_event_loop(env, &loop);
     if (loop == nullptr) {
         ANS_LOGE("null loop");
+        delete callbackInfo;
         return;
     }
 
     auto work = std::make_unique<uv_work_t>();
     struct WorkData {
-        decltype(env_) env = nullptr;
-        decltype(callbackInfo_) callbackInfo = nullptr;
-        decltype(complete_) complete = nullptr;
+        napi_env env = nullptr;
+        std::unique_ptr<AsyncCallbackInfoOpenSettings> callbackInfo = nullptr;
+        JsAnsCallbackComplete* complete = nullptr;
     };
     auto workData = std::make_unique<WorkData>();
-    workData->env = env_;
-    workData->callbackInfo = callbackInfo_;
-    workData->complete = complete_;
+    workData->env = env;
+    workData->callbackInfo.reset(callbackInfo);
+    workData->complete = complete;
 
     work->data = static_cast<void*>(workData.get());
     auto jsCb = [](uv_work_t* work, int status) {
@@ -362,13 +421,13 @@ void ProcessStatusChanged(int32_t code)
         }
         auto* data = static_cast<WorkData*>(work->data);
         std::unique_ptr<WorkData> dataSP(data);
-        std::unique_ptr<AsyncCallbackInfoOpenSettings> callbackInfoSP(data->callbackInfo);
-        if (data->env == nullptr ||
-            data->callbackInfo == nullptr ||
-            data->complete == nullptr) {
+        if (data->env == nullptr || data->complete == nullptr) {
             return;
         }
-        auto* callbackInfoPtr = callbackInfoSP.release();
+        AsyncCallbackInfoOpenSettings* callbackInfoPtr = data->callbackInfo.release();
+        if (callbackInfoPtr == nullptr) {
+            return;
+        }
         data->complete(data->env, static_cast<void*>(callbackInfoPtr));
     };
 
@@ -381,7 +440,6 @@ void ProcessStatusChanged(int32_t code)
         ANS_LOGE("uv_queue_work failed");
         return;
     }
-    callbackInfo.release();
     workData.release();
     work.release();
 }
@@ -393,15 +451,16 @@ void CreateExtension(AsyncCallbackInfoOpenSettings* asynccallbackinfo)
         std::string bundleName {""};
         if (isExist.exchange(true)) {
             ANS_LOGE("SettingsUIExtension existed");
-            asynccallbackinfo->info.errorCode = ERROR_SETTING_WINDOW_EXIST;
+
+            asynccallbackinfo->info.errorCode = ERR_ANS_INNER_SETTING_WINDOW_EXIST;
             return;
         }
         bool success = CreateSettingsUIExtension(asynccallbackinfo->params.context, bundleName,
             asynccallbackinfo->isWithResult);
         if (success) {
-            asynccallbackinfo->info.errorCode = ERR_ANS_DIALOG_POP_SUCCEEDED;
+            asynccallbackinfo->info.errorCode = ERR_ANS_INNER_DIALOG_POP_SUCCEEDED;
         } else {
-            asynccallbackinfo->info.errorCode = ERROR_INTERNAL_ERROR;
+            asynccallbackinfo->info.errorCode = ERR_ANS_INNER_TASK_ERR;
         }
     } else {
         ANS_LOGD("un stage mode");
@@ -414,7 +473,6 @@ SettingsModalExtensionCallback::SettingsModalExtensionCallback()
 
 SettingsModalExtensionCallback::~SettingsModalExtensionCallback()
 {}
-
 
 /*
  * when UIExtensionAbility use terminateSelfWithResult
@@ -453,13 +511,17 @@ void SettingsModalExtensionCallback::OnReleaseNew(int32_t releaseCode)
     ProcessStatusChanged(releaseCode);
 }
 
-
 /*
  * when UIExtensionComponent init or turn to background or destroy UIExtensionAbility occur error
  */
 void SettingsModalExtensionCallback::OnError(int32_t code, const std::string& name, const std::string& message)
 {
     ANS_LOGD("called, code = %{public}d,name = %{public}s, message = %{public}s", code, name.c_str(), message.c_str());
+    if (code == static_cast<int32_t>(OHOS::Rosen::WSError::WS_ERROR_START_UI_EXTENSION_ABILITY_FAILED)) {
+        ReleaseOrErrorHandle(ERROR_SYSTEM_CAP_ERROR);
+        ProcessStatusChanged(ERROR_SYSTEM_CAP_ERROR);
+        return;
+    }
     ReleaseOrErrorHandle(code);
     ProcessStatusChanged(code);
 }
@@ -491,7 +553,6 @@ void SettingsModalExtensionCallback::OnDestroy()
     ANS_LOGD("called");
     isExist.store(false);
 }
-
 
 void SettingsModalExtensionCallback::SetSessionId(int32_t sessionId)
 {

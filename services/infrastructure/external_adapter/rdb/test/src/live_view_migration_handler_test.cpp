@@ -311,4 +311,256 @@ HWTEST_F(LiveViewMigrationHandlerTest, GetHandlerName_100, Function | SmallTest 
     std::string name = handler.GetHandlerName();
     EXPECT_EQ(name, "LiveViewMigrationHandler");
 }
+
+/**
+ * @tc.name: OnUpgrade_MigrationFail_DeletesCorruptRow
+ * @tc.desc: Verify OnUpgrade deletes corrupt row when migration callback returns false.
+ * @tc.type: FUNC
+ * @tc.require: issue#4249
+ */
+HWTEST_F(LiveViewMigrationHandlerTest, OnUpgrade_MigrationFail_DeletesCorruptRow, Function | SmallTest | Level1)
+{
+    NtfRdbHook hooks;
+    hooks.OnRdbUpgradeLiveviewMigrate = [](const std::string &oldValue, std::string &newValue) {
+        return false;
+    };
+    auto hookMgr = std::make_shared<NtfRdbHookMgr>(hooks);
+    LiveViewMigrationHandler handler(hookMgr);
+    MockRdbStore rdbStore;
+    auto mockResultSet = std::make_shared<MockAbsSharedResultSet>();
+    SetMockQuerySqlResults({mockResultSet});
+    SetMockGoToFirstRowErrCodes({NativeRdb::E_OK, NativeRdb::E_OK});
+    SetMockGetStringValuesAndErrCodes(
+        {"testKey", "testValue"},
+        {NativeRdb::E_OK, NativeRdb::E_OK}
+    );
+    SetMockGoToNextRowErrCodes({NativeRdb::E_ERROR});
+    SetMockQueryResults({mockResultSet});
+    SetMockDeleteErrCodes({NativeRdb::E_OK});
+    int32_t ret = handler.OnUpgrade(rdbStore, 1, 2);
+    EXPECT_EQ(ret, NativeRdb::E_OK);
+}
+
+/**
+ * @tc.name: OnUpgrade_MigrationFail_DeleteAlsoFails
+ * @tc.desc: Verify OnUpgrade handles delete failure gracefully when corrupt row deletion fails.
+ * @tc.type: FUNC
+ * @tc.require: issue#4249
+ */
+HWTEST_F(LiveViewMigrationHandlerTest, OnUpgrade_MigrationFail_DeleteAlsoFails, Function | SmallTest | Level1)
+{
+    NtfRdbHook hooks;
+    hooks.OnRdbUpgradeLiveviewMigrate = [](const std::string &oldValue, std::string &newValue) {
+        return false;
+    };
+    auto hookMgr = std::make_shared<NtfRdbHookMgr>(hooks);
+    LiveViewMigrationHandler handler(hookMgr);
+    MockRdbStore rdbStore;
+    auto mockResultSet = std::make_shared<MockAbsSharedResultSet>();
+    SetMockQuerySqlResults({mockResultSet});
+    SetMockGoToFirstRowErrCodes({NativeRdb::E_OK, NativeRdb::E_OK});
+    SetMockGetStringValuesAndErrCodes(
+        {"testKey", "testValue"},
+        {NativeRdb::E_OK, NativeRdb::E_OK}
+    );
+    SetMockGoToNextRowErrCodes({NativeRdb::E_ERROR});
+    SetMockQueryResults({mockResultSet});
+    SetMockDeleteErrCodes({NativeRdb::E_ERROR});
+    int32_t ret = handler.OnUpgrade(rdbStore, 1, 2);
+    EXPECT_EQ(ret, NativeRdb::E_OK);
+}
+
+/**
+ * @tc.name: OnUpgrade_MigrationSuccess_KeepsRowWithoutDelete
+ * @tc.desc: Verify OnUpgrade keeps the row by re-inserting it and never deletes it when
+ *           migration succeeds, e.g. a button-less live view that needs no transformation.
+ * @tc.type: FUNC
+ * @tc.require: issue#4249
+ */
+HWTEST_F(LiveViewMigrationHandlerTest, OnUpgrade_MigrationSuccess_KeepsRowWithoutDelete,
+    Function | SmallTest | Level1)
+{
+    NtfRdbHook hooks;
+    hooks.OnRdbUpgradeLiveviewMigrate = [](const std::string &oldValue, std::string &newValue) {
+        newValue = oldValue;
+        return true;
+    };
+    auto hookMgr = std::make_shared<NtfRdbHookMgr>(hooks);
+    LiveViewMigrationHandler handler(hookMgr);
+    MockRdbStore rdbStore;
+    auto mockResultSet = std::make_shared<MockAbsSharedResultSet>();
+    SetMockQuerySqlResults({mockResultSet});
+    SetMockGoToFirstRowErrCodes({NativeRdb::E_OK, NativeRdb::E_OK});
+    SetMockGetStringValuesAndErrCodes(
+        {"testTable", "secure_live_view_key", "buttonless_value"},
+        {NativeRdb::E_OK, NativeRdb::E_OK, NativeRdb::E_OK}
+    );
+    SetMockGoToNextRowErrCodes({NativeRdb::E_ERROR});
+    SetMockQueryResults({mockResultSet});
+    SetMockInsertWithConflictResolutionErrCodes({NativeRdb::E_OK});
+
+    int32_t ret = handler.OnUpgrade(rdbStore, 1, 2);
+    EXPECT_EQ(ret, NativeRdb::E_OK);
+    EXPECT_EQ(GetMockInsertWithConflictResolutionExecuteTimes(), 1);
+    EXPECT_EQ(GetMockDeleteExecuteTimes(), 0);
+}
+
+/**
+ * @tc.name: OnUpgrade_MigrationFail_ContinuesRemainingRows
+ * @tc.desc: Verify OnUpgrade continues migrating the remaining rows after one corrupt row
+ *           fails instead of aborting the whole table.
+ * @tc.type: FUNC
+ * @tc.require: issue#4249
+ */
+HWTEST_F(LiveViewMigrationHandlerTest, OnUpgrade_MigrationFail_ContinuesRemainingRows,
+    Function | SmallTest | Level1)
+{
+    NtfRdbHook hooks;
+    int32_t hookCallCount = 0;
+    hooks.OnRdbUpgradeLiveviewMigrate = [&hookCallCount](const std::string &oldValue, std::string &newValue) {
+        hookCallCount++;
+        if (hookCallCount == 1) {
+            return false;
+        }
+        newValue = oldValue;
+        return true;
+    };
+    auto hookMgr = std::make_shared<NtfRdbHookMgr>(hooks);
+    LiveViewMigrationHandler handler(hookMgr);
+    MockRdbStore rdbStore;
+    auto mockResultSet = std::make_shared<MockAbsSharedResultSet>();
+    SetMockQuerySqlResults({mockResultSet});
+    SetMockGoToFirstRowErrCodes({NativeRdb::E_OK, NativeRdb::E_OK});
+    SetMockGetStringValuesAndErrCodes(
+        {"testTable", "secure_live_view_corrupt", "corrupt_value", "secure_live_view_valid", "valid_value"},
+        {NativeRdb::E_OK, NativeRdb::E_OK, NativeRdb::E_OK, NativeRdb::E_OK, NativeRdb::E_OK}
+    );
+    SetMockGoToNextRowErrCodes({NativeRdb::E_ERROR, NativeRdb::E_OK, NativeRdb::E_ERROR});
+    SetMockQueryResults({mockResultSet});
+    SetMockInsertWithConflictResolutionErrCodes({NativeRdb::E_OK});
+    SetMockDeleteErrCodes({NativeRdb::E_OK});
+
+    int32_t ret = handler.OnUpgrade(rdbStore, 1, 2);
+    EXPECT_EQ(ret, NativeRdb::E_OK);
+    EXPECT_EQ(hookCallCount, 2);
+    EXPECT_EQ(GetMockDeleteExecuteTimes(), 1);
+    EXPECT_EQ(GetMockInsertWithConflictResolutionExecuteTimes(), 1);
+}
+
+/**
+ * @tc.name: OnUpgradeFailure_100
+ * @tc.desc: Verify OnUpgradeFailure returns an error when table enumeration fails (QuerySql null).
+ * @tc.type: FUNC
+ */
+HWTEST_F(LiveViewMigrationHandlerTest, OnUpgradeFailure_100, Function | SmallTest | Level1)
+{
+    NtfRdbHook hooks;
+    auto hookMgr = std::make_shared<NtfRdbHookMgr>(hooks);
+    LiveViewMigrationHandler handler(hookMgr);
+    MockRdbStore rdbStore;
+    SetMockQuerySqlResults({nullptr});
+    EXPECT_EQ(handler.OnUpgradeFailure(rdbStore), NativeRdb::E_ERROR);
+}
+
+/**
+ * @tc.name: OnUpgradeFailure_200
+ * @tc.desc: Verify OnUpgradeFailure returns an error when table enumeration fails (GoToFirstRow fails).
+ * @tc.type: FUNC
+ */
+HWTEST_F(LiveViewMigrationHandlerTest, OnUpgradeFailure_200, Function | SmallTest | Level1)
+{
+    NtfRdbHook hooks;
+    auto hookMgr = std::make_shared<NtfRdbHookMgr>(hooks);
+    LiveViewMigrationHandler handler(hookMgr);
+    MockRdbStore rdbStore;
+    auto mockResultSet = std::make_shared<MockAbsSharedResultSet>();
+    SetMockQuerySqlResults({mockResultSet});
+    SetMockGoToFirstRowErrCodes({NativeRdb::E_ERROR});
+    EXPECT_EQ(handler.OnUpgradeFailure(rdbStore), NativeRdb::E_ERROR);
+}
+
+/**
+ * @tc.name: OnUpgradeFailure_300
+ * @tc.desc: Verify OnUpgradeFailure deletes KV table rows and returns E_OK on success.
+ * @tc.type: FUNC
+ */
+HWTEST_F(LiveViewMigrationHandlerTest, OnUpgradeFailure_300, Function | SmallTest | Level1)
+{
+    NtfRdbHook hooks;
+    auto hookMgr = std::make_shared<NtfRdbHookMgr>(hooks);
+    LiveViewMigrationHandler handler(hookMgr);
+    MockRdbStore rdbStore;
+    auto mockResultSet = std::make_shared<MockAbsSharedResultSet>();
+    SetMockQuerySqlResults({mockResultSet});
+    SetMockGoToFirstRowErrCodes({NativeRdb::E_OK});
+    SetMockGetStringValuesAndErrCodes(
+        {"notification_statistics_100", "notification_table", "notification_table_100"},
+        {NativeRdb::E_OK, NativeRdb::E_OK, NativeRdb::E_OK});
+    SetMockGoToNextRowErrCodes({NativeRdb::E_OK, NativeRdb::E_OK, NativeRdb::E_ERROR});
+    SetMockDeleteErrCodes({NativeRdb::E_OK, NativeRdb::E_OK});
+    EXPECT_EQ(handler.OnUpgradeFailure(rdbStore), NativeRdb::E_OK);
+    EXPECT_EQ(GetMockDeleteExecuteTimes(), 2);
+}
+
+/**
+ * @tc.name: OnUpgradeFailure_400
+ * @tc.desc: Verify OnUpgradeFailure rolls back and returns the error when Delete fails on a table.
+ * @tc.type: FUNC
+ */
+HWTEST_F(LiveViewMigrationHandlerTest, OnUpgradeFailure_400, Function | SmallTest | Level1)
+{
+    NtfRdbHook hooks;
+    auto hookMgr = std::make_shared<NtfRdbHookMgr>(hooks);
+    LiveViewMigrationHandler handler(hookMgr);
+    MockRdbStore rdbStore;
+    auto mockResultSet = std::make_shared<MockAbsSharedResultSet>();
+    SetMockQuerySqlResults({mockResultSet});
+    SetMockGoToFirstRowErrCodes({NativeRdb::E_OK});
+    SetMockGetStringValuesAndErrCodes({"notification_table", "notification_table_100"},
+        {NativeRdb::E_OK, NativeRdb::E_OK});
+    SetMockGoToNextRowErrCodes({NativeRdb::E_OK, NativeRdb::E_ERROR});
+    SetMockDeleteErrCodes({NativeRdb::E_ERROR});
+    EXPECT_EQ(handler.OnUpgradeFailure(rdbStore), NativeRdb::E_ERROR);
+}
+
+/**
+ * @tc.name: OnUpgradeFailure_500
+ * @tc.desc: Verify OnUpgradeFailure returns the error when BeginTransaction fails.
+ * @tc.type: FUNC
+ */
+HWTEST_F(LiveViewMigrationHandlerTest, OnUpgradeFailure_500, Function | SmallTest | Level1)
+{
+    NtfRdbHook hooks;
+    auto hookMgr = std::make_shared<NtfRdbHookMgr>(hooks);
+    LiveViewMigrationHandler handler(hookMgr);
+    MockRdbStore rdbStore;
+    auto mockResultSet = std::make_shared<MockAbsSharedResultSet>();
+    SetMockQuerySqlResults({mockResultSet});
+    SetMockGoToFirstRowErrCodes({NativeRdb::E_OK});
+    SetMockGetStringValuesAndErrCodes({"notification_table"}, {NativeRdb::E_OK});
+    SetMockGoToNextRowErrCodes({NativeRdb::E_ERROR});
+    SetMockBeginTransactionErrCodes({NativeRdb::E_ERROR});
+    EXPECT_EQ(handler.OnUpgradeFailure(rdbStore), NativeRdb::E_ERROR);
+}
+
+/**
+ * @tc.name: OnUpgradeFailure_600
+ * @tc.desc: Verify OnUpgradeFailure rolls back and returns the error when Commit fails.
+ * @tc.type: FUNC
+ */
+HWTEST_F(LiveViewMigrationHandlerTest, OnUpgradeFailure_600, Function | SmallTest | Level1)
+{
+    NtfRdbHook hooks;
+    auto hookMgr = std::make_shared<NtfRdbHookMgr>(hooks);
+    LiveViewMigrationHandler handler(hookMgr);
+    MockRdbStore rdbStore;
+    auto mockResultSet = std::make_shared<MockAbsSharedResultSet>();
+    SetMockQuerySqlResults({mockResultSet});
+    SetMockGoToFirstRowErrCodes({NativeRdb::E_OK});
+    SetMockGetStringValuesAndErrCodes({"notification_table"}, {NativeRdb::E_OK});
+    SetMockGoToNextRowErrCodes({NativeRdb::E_ERROR});
+    SetMockDeleteErrCodes({NativeRdb::E_OK});
+    SetMockCommitErrCodes({NativeRdb::E_ERROR});
+    EXPECT_EQ(handler.OnUpgradeFailure(rdbStore), NativeRdb::E_ERROR);
+}
 } // namespace OHOS::Notification::Infra

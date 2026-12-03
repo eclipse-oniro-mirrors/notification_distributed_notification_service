@@ -17,10 +17,16 @@
 #define BASE_NOTIFICATION_DISTRIBUTED_NOTIFICATION_SERVICE_SERVICES_ANS_INCLUDE_ADVANCED_NOTIFICATION_SERVICE_H
 
 #include <ctime>
+#include "nocopyable.h"
+#include <atomic>
 #include <list>
+#include <map>
 #include <memory>
 #include <mutex>
 #include <set>
+#include <utility>
+#include <vector>
+#include "ans_service_errors.h"
 
 #include "event_handler.h"
 #include "event_runner.h"
@@ -29,7 +35,6 @@
 
 #include "ans_const_define.h"
 #include "ans_manager_stub.h"
-#include "bluetooth_hfp_ag.h"
 #include "bluetooth_host.h"
 #include "common_notification_publish_process.h"
 #include "distributed_kv_data_manager.h"
@@ -37,12 +42,14 @@
 #include "live_publish_process.h"
 #include "notification.h"
 #include "notification_bundle_option.h"
+#include "notification_bundle_icon_info.h"
 #include "distributed_bundle_option.h"
 #include "notification_dialog_manager.h"
 #include "notification_do_not_disturb_profile.h"
 #include "notification_load_utils.h"
 #include "notification_parameters.h"
 #include "notification_record.h"
+#include "notification_silent_auth.h"
 #include "notification_slot_filter.h"
 #include "notification_sorting_map.h"
 #include "permission_filter.h"
@@ -56,12 +63,15 @@
 #include "notification_clone_bundle_info.h"
 #include "ibadge_query_callback.h"
 #include "ffrt_queue_impl.h"
+#include "timer_impl.h"
 #include "notification_app_state_observer.h"
 
 namespace OHOS {
 namespace Notification {
+class HaMetaMessage;
 
 static const uint32_t DEFAULT_SLOT_FLAGS = 59; // 0b111011
+static const uint32_t PRIORITY_DEFAULT_SLOT_FLAGS = 63; // 0b111111
 static const uint32_t SILENT_REMINDER__SLOT_FLAGS = 32; // 0b100000
 constexpr char REMINDER_CAPABILITY[] = "reminder_capability";
 constexpr char SOUND_CAPABILITY[] = "sound_capability";
@@ -111,7 +121,16 @@ public:
 
     static std::map<std::string, uint32_t>& GetDefaultSlotConfig();
 
-    void SelfClean();
+    /**
+     * @brief Clean up service state for test/fuzz processes.
+     *
+     * Destroys the system event observer (one-way, not re-created) to stop
+     * common-event dispatch, then drains or resets the internal FFRT queues.
+     * Only test/fuzz code calls this; production never does.
+     *
+     * @param resetQueues True to reset queues entirely, false to drain only.
+     */
+    void SelfClean(bool resetQueues = false);
 
     /**
      * @brief Get notification_svr_queue of service.
@@ -157,18 +176,6 @@ public:
      * @param notificationId Indicates the ID of the notification to cancel.
      * @param label Indicates the label of the notification to cancel.
      * @param instanceKey Indicates the application instance key.
-     * @param synchronizer Inter-process data synchronization object.
-     * @return Returns cancel notification result.
-     */
-    ErrCode Cancel(int32_t notificationId, const std::string &label, const std::string &instanceKey,
-        const sptr<IAnsResultDataSynchronizer> &synchronizer) override;
-
-    /**
-     * @brief Cancels a published notification matching the specified label and notificationId.
-     *
-     * @param notificationId Indicates the ID of the notification to cancel.
-     * @param label Indicates the label of the notification to cancel.
-     * @param instanceKey Indicates the application instance key.
      * @return Returns cancel notification result.
      */
     ErrCode Cancel(int32_t notificationId, const std::string &label, const std::string &instanceKey) override;
@@ -177,32 +184,9 @@ public:
      * @brief Cancels all the published notifications.
      *
      * @param instanceKey Indicates the application instance key.
-     * @param synchronizer Inter-process data synchronization object.
-     * @return Returns ERR_OK on success, others on failure.
-     */
-    ErrCode CancelAll(const std::string &instanceKey, const sptr<IAnsResultDataSynchronizer> &synchronizer) override;
-
-    /**
-     * @brief Cancels all the published notifications.
-     *
-     * @param instanceKey Indicates the application instance key.
      * @return Returns ERR_OK on success, others on failure.
      */
     ErrCode CancelAll(const std::string &instanceKey) override;
-
-    /**
-     * @brief Cancels a published agent notification.
-     *
-     * @param notificationId Indicates the unique notification ID in the application.
-     *                       The value must be the ID of a published notification.
-     *                       Otherwise, this method does not take effect.
-     * @param representativeBundle Indicates the name of application bundle your application is representing.
-     * @param userId Indicates the specific user.
-     * @param synchronizer Inter-process data synchronization object.
-     * @return Returns cancel notification result.
-     */
-    ErrCode CancelAsBundle(int32_t notificationId, const std::string &representativeBundle, int32_t userId,
-        const sptr<IAnsResultDataSynchronizer> &synchronizer) override;
 
     /**
      * @brief Cancels a published agent notification.
@@ -224,36 +208,9 @@ public:
      * @param notificationId Indicates the unique notification ID in the application.
      *                       The value must be the ID of a published notification.
      *                       Otherwise, this method does not take effect.
-     * @param synchronizer Inter-process data synchronization object.
-     * @return Returns cancel notification result.
-     */
-    ErrCode CancelAsBundle(const sptr<NotificationBundleOption> &bundleOption, int32_t notificationId,
-        const sptr<IAnsResultDataSynchronizer> &synchronizer) override;
-
-    /**
-     * @brief Cancels a published agent notification.
-     *
-     * @param bundleOption Indicates the bundle of application bundle your application is representing.
-     * @param notificationId Indicates the unique notification ID in the application.
-     *                       The value must be the ID of a published notification.
-     *                       Otherwise, this method does not take effect.
      * @return Returns cancel notification result.
      */
     ErrCode CancelAsBundle(const sptr<NotificationBundleOption> &bundleOption, int32_t notificationId) override;
-
-    /**
-     * @brief Cancels a published agent notification.
-     *
-     * @param bundleOption Indicates the bundle of application bundle your application is representing.
-     * @param notificationId Indicates the unique notification ID in the application.
-     *                       The value must be the ID of a published notification.
-     *                       Otherwise, this method does not take effect.
-     * @param userId Indicates the specific user.
-     * @param synchronizer Inter-process data synchronization object.
-     * @return Returns cancel notification result.
-     */
-    ErrCode CancelAsBundle(const sptr<NotificationBundleOption> &bundleOption, int32_t notificationId, int32_t userId,
-        const sptr<IAnsResultDataSynchronizer> &synchronizer) override;
 
     /**
      * @brief Cancels a published agent notification.
@@ -330,16 +287,6 @@ public:
     /**
      * @brief Obtains active notifications of the current application in the system.
      *
-     * @param instanceKey Indicates the application instance key.
-     * @param synchronizer Inter-process data synchronization object.
-     * @return Returns ERR_OK on success, others on failure.
-     */
-    ErrCode GetActiveNotifications(const std::string &instanceKey,
-        const sptr<IAnsResultDataSynchronizer> &synchronizer) override;
-
-    /**
-     * @brief Obtains active notifications of the current application in the system.
-     *
      * @param notifications Indicates active NotificationRequest objects of the current application.
      * @param instanceKey Indicates the application instance key.
      * @return Returns ERR_OK on success, others on failure.
@@ -366,15 +313,6 @@ public:
         int32_t slotTypeInt) override;
     ErrCode GetAllNotificationsBySlotType(std::vector<sptr<Notification>> &notifications,
         int32_t slotTypeInt, int32_t userId) override;
-
-    /**
-     * @brief Obtains all active notifications in the current system. The caller must have system permissions to
-     * call this method.
-     *
-     * @param synchronizer Inter-process data synchronization object.
-     * @return Returns ERR_OK on success, others on failure.
-     */
-    ErrCode GetAllActiveNotifications(const sptr<IAnsResultDataSynchronizer> &synchronizer) override;
 
     /**
      * @brief Obtains all active notifications in the current system. The caller must have system permissions to
@@ -500,6 +438,24 @@ public:
     ErrCode RemoveAllNotifications(const sptr<NotificationBundleOption> &bundleOption) override;
 
     ErrCode RemoveAllNotificationsForDisable(const sptr<NotificationBundleOption> &bundleOption);
+
+    /**
+     * @brief Remove a specified notification as admin (MDM). System live view notifications
+     *        and user-deletable-only notifications are protected.
+     *
+     * @param hashCode Indicates the hash code of the notification, which is the key of the notification.
+     * @return Returns ERR_OK on success, others on failure.
+     */
+    ErrCode RemoveNotificationAsAdmin(const std::string &hashCode) override;
+
+    /**
+     * @brief Remove all notifications of a specified user as admin (MDM).
+     *        System live view notifications and user-deletable-only notifications are kept.
+     *
+     * @param userId Indicates the user whose notifications are to be removed.
+     * @return Returns ERR_OK on success, others on failure.
+     */
+    ErrCode RemoveAllNotificationsAsAdmin(int32_t userId) override;
 
     ErrCode RemoveNotifications(const std::vector<std::string> &keys, int32_t removeReason) override;
 
@@ -659,17 +615,6 @@ public:
      *
      * @param bundleOption Indicates the NotificationBundleOption object.
      * @param enabled Indicates the flag that allows badge to be shown.
-     * @param synchronizer Inter-process data synchronization object.
-     * @return Returns ERR_OK on success, others on failure.
-     */
-    ErrCode GetShowBadgeEnabledForBundle(const sptr<NotificationBundleOption> &bundleOption,
-        const sptr<IAnsResultDataSynchronizer> &synchronizer) override;
-
-    /**
-     * @brief Gets whether the bundle allows the badge to display the status of notifications.
-     *
-     * @param bundleOption Indicates the NotificationBundleOption object.
-     * @param enabled Indicates the flag that allows badge to be shown.
 
      * @return Returns ERR_OK on success, others on failure.
      */
@@ -684,14 +629,6 @@ public:
      */
     ErrCode GetShowBadgeEnabledForBundles(const std::vector<sptr<NotificationBundleOption>> &bundleOptions,
         std::map<sptr<NotificationBundleOption>, bool> &bundleEnable) override;
-
-    /**
-     * @brief Gets whether allows the badge to display the status of notifications.
-     *
-     * * @param synchronizer Inter-process data synchronization object.
-     * @return Returns ERR_OK on success, others on failure.
-     */
-    ErrCode GetShowBadgeEnabled(const sptr<IAnsResultDataSynchronizer> &synchronizer) override;
 
     /**
      * @brief Gets whether allows the badge to display the status of notifications.
@@ -846,6 +783,15 @@ public:
      */
     ErrCode GetStatisticsByBundle(const std::vector<sptr<NotificationBundleOption>> &bundles,
     std::vector<NotificationStatistics> &statistics) override;
+
+    /**
+     * @brief Delays a notification to remind again after a specified time interval
+     *
+     * @param hashCode The hashCode of the notification to snooze.
+     * @param delayTime  The time interval in seconds to delay the reminder.
+     * @return Returns set result.
+     */
+    ErrCode SnoozeNotification(const std::string &hashCode, const int64_t delayTime) override;
 
     /**
      * @brief Add Do Not Disturb profiles.
@@ -1039,6 +985,18 @@ public:
     ErrCode GetEnabledForBundleSlot(const sptr<NotificationBundleOption> &bundleOption,
         int32_t slotTypeInt, bool &enabled) override;
 
+    /**
+     * @brief Batch queries the enabled state of the specified slot type for multiple bundles.
+     *
+     * @param bundleOptions Indicates the bundle options to query.
+     * @param slotType Indicates the slot type.
+     * @param slotEnabled Indicates the output map from bundle option to enabled state.
+     * @return Returns ERR_OK on success, others on failure.
+     */
+    ErrCode GetEnabledForBundleSlots(const std::vector<sptr<NotificationBundleOption>> &bundleOptions,
+        int32_t slotType,
+        std::map<sptr<NotificationBundleOption>, bool> &slotEnabled) override;
+
     ErrCode GetEnabledForBundleSlotSelf(int32_t slotTypeInt, bool &enabled) override;
 
     // SystemEvent
@@ -1091,8 +1049,16 @@ public:
      * @param slotFlags Indicates the slogFlags of slot.
      * @return Returns ERR_OK on success, others on failure.
      */
+    /**
+     * @brief Obtains the slotFlags of slot for a specified notification type.
+     *
+     * @param bundleOption Indicates the bundle name and uid of the application.
+     * @param slotFlags Indicates the slogFlags of slot obtained.
+     * @param notificationType Indicates the notification type the slotFlags apply to.
+     * @return Returns ERR_OK on success, others on failure.
+     */
     virtual ErrCode GetSlotFlagsAsBundle(const sptr<NotificationBundleOption>& bundleOption,
-        uint32_t &slotFlags) override;
+        uint32_t &slotFlags, int32_t notificationType) override;
 
     /**
      * @brief Obtains the number of slotFlags.
@@ -1103,15 +1069,16 @@ public:
     virtual ErrCode GetNotificationSettings(uint32_t &slotFlags) override;
 
     /**
-     * @brief Set the slotFlags of slot.
+     * @brief Set the slotFlags of slot for a specified notification type.
      *
      * @param bundleOption Indicates the bundle name and uid of the application.
      * @param slot      Indicates the specified slot object
      * @param slotFlags Indicates the slogFlags of slot to set.
+     * @param notificationType Indicates the notification type the slotFlags apply to.
      * @return Returns ERR_OK on success, others on failure.
      */
     virtual ErrCode SetSlotFlagsAsBundle(const sptr<NotificationBundleOption>& bundleOption,
-        uint32_t slotFlags) override;
+        uint32_t slotFlags, int32_t notificationType) override;
 
 #ifdef ANS_FEATURE_ORIGINAL_DISTRIBUTED
     /**
@@ -1128,6 +1095,8 @@ public:
     void OnUserStopped(int32_t userId);
     void OnBundleDataCleared(const sptr<NotificationBundleOption> &bundleOption);
     void DeleteAllByUserStopped(int32_t userId);
+    void OnDistributedAccountLogout(int32_t userId);
+    void DeleteNotificationsByAccountLogout(int32_t userId);
 
     /**
      * @brief Obtains the event of bundle install.
@@ -1154,10 +1123,6 @@ public:
      * @brief Obtains the death event of the Distributed KvStore service.
      */
     void OnDistributedKvStoreDeathRecipient();
-
-    ErrCode CancelPreparedNotification(int32_t notificationId, const std::string &label,
-        const sptr<NotificationBundleOption> &bundleOption, const int32_t reason,
-        const sptr<IAnsResultDataSynchronizer> &synchronizer);
 
     AnsStatus CancelPreparedNotification(int32_t notificationId, const std::string &label,
         const sptr<NotificationBundleOption> &bundleOption, const int32_t reason);
@@ -1533,9 +1498,9 @@ public:
 
     ErrCode SetDeviceDistributedBundleList(int32_t type,
         const std::vector<NotificationDistributedBundle>& bundles) override;
- 
+
     ErrCode SetTargetDeviceAbility(const std::string& deviceType, const int32_t ability) override;
- 
+
     ErrCode GetLocalDistributedBundleList(const std::string& deviceType,
         std::vector<NotificationDistributedBundle>& bundles) override;
 
@@ -1582,15 +1547,6 @@ public:
      */
     ErrCode RemoveSystemLiveViewNotificationsOfSa(int32_t uid);
 
-    /**
-     * @brief Set the notification flags by soltType.
-     */
-    void SetRequestBySlotType(const sptr<NotificationRequest> &request,
-        const sptr<NotificationBundleOption> &bundleOption);
-
-    void HandleFlagsWithRequest(const sptr<NotificationRequest> &request,
-        const sptr<NotificationBundleOption> &bundleOption);
-
     // Might fail if ces subscribe failed, if failed, dialogManager_ will be set nullptr
     bool CreateDialogManager();
 
@@ -1602,6 +1558,26 @@ public:
      * @return Returns set result.
      */
     ErrCode SetAdditionConfig(const std::string &key, const std::string &value) override;
+
+    /**
+     * @brief Update inner config.
+     *        Requires caller to be native process and have OHOS_PERMISSION_NOTIFICATION_AGENT_CONTROLLER permission.
+     *
+     * @param configKey Indicates the config key.
+     * @param configValue Indicates the config value.
+     * @return Returns update result.
+     */
+    ErrCode UpdateInnerConfig(const std::string &configKey, const std::string &configValue) override;
+
+    /**
+     * @brief Update voice summary count with daily limit check.
+     *        Limit frequency to 30 times per day for add_voice_summary_count key.
+     *        Uses current foreground active user's userId for database operations.
+     *
+     * @param configKey Indicates the config key, should be "add_voice_summary_count".
+     * @return Returns ERR_OK if within limit, ERR_ANS_INNER_VOICE_SUMMARY_COUNT_EXCEEDED if exceeds limit.
+     */
+    ErrCode UpdateVoiceUpdate(const std::string &configKey);
 
     /**
      * @brief Set priority config of bundle for intelligent identification.
@@ -1720,15 +1696,19 @@ public:
     ErrCode TriggerUpdatePriorityType(const sptr<NotificationRequest> &request) override;
 
     /**
-     * @brief Cancels a published agent notification.
+     * @brief Triggers asynchronous update of AI extension notification result.
      *
-     * @param bundleOption Indicates the bundle name and uid of the application.
-     * @param id Indicates the unique notification ID in the application.
-     * @param synchronizer Inter-process data synchronization object.
-     * @return Returns cancel result.
+     * This method is called by the closed-source AI library when the classification
+     * result is ready after timeout. It asynchronously updates the notification with
+     * the extension result and notifies subscribers.
+     *
+     * @param request Indicates the NotificationRequest object for setting the notification content.
+     *                This parameter must be specified.
+     * @param notificationClassification Indicates the AI extension result containing aggregation type.
+     * @return Returns ERR_OK on success, others on failure.
      */
-    ErrCode CancelAsBundleWithAgent(const sptr<NotificationBundleOption> &bundleOption, const int32_t id,
-        const sptr<IAnsResultDataSynchronizer> &synchronizer) override;
+    ErrCode TriggerUpdateAiExtNotification(const sptr<NotificationRequest> &request,
+        const sptr<NotificationClassification> &notificationClassification) override;
 
     /**
      * @brief Cancels a published agent notification.
@@ -1740,16 +1720,43 @@ public:
     ErrCode CancelAsBundleWithAgent(const sptr<NotificationBundleOption> &bundleOption, const int32_t id) override;
 
     /**
+     * @brief Resolve the uid of the agent bundle for cancel-as-bundle-with-agent.
+     *
+     * @param bundleOption Indicates the bundle name and uid of the application.
+     * @param id Indicates the unique notification ID in the application.
+     * @param reason Indicates the cancel reason.
+     * @param outUid Indicates the resolved uid.
+     * @return Returns resolve result.
+     */
+    ErrCode ResolveAgentUid(const sptr<NotificationBundleOption> &bundleOption, int32_t id,
+        int32_t reason, int32_t &outUid);
+
+    /**
      * @brief Init publish process.
      */
     bool InitPublishProcess();
+
+    /**
+     * @brief Get publish process by slot type, with lazy initialization.
+     */
+    std::shared_ptr<BasePublishProcess> GetPublishProcess(NotificationConstant::SlotType slotType);
 
     /**
     * @brief Recover LiveView from DB.
     */
     void RecoverLiveViewFromDb(int32_t userId = -1);
 
-   /**
+    /**
+     * @brief Recover the live views of userId on USER_SWITCHED. A full boot delivers USER_SWITCHED,
+     *        so the system live views recovered here were persisted before the boot: their db rows
+     *        are dropped once they are recovered, while the in-memory records are kept, so a later
+     *        service start does not recover them again. Nothing is dropped when the recovery of
+     *        userId was already done in this process, or on a subfoundation crash/restart (no
+     *        USER_SWITCHED), where RecoverLiveViewFromDb keeps the rows.
+     */
+    void RecoverLiveViewFromDbOnUserSwitch(int32_t userId);
+
+    /**
     * @brief Recover anco application userid.
     */
     void RecoverAncoApplicationUserId(int32_t userId);
@@ -1844,6 +1851,9 @@ public:
     void UpdateCloneBundleInfoFoSlot(
         const NotificationCloneBundleInfo cloneBundleInfo, const sptr<NotificationBundleOption> bundle);
 
+    ErrCode SetSlotFlagsAndUpdateReminderMode(
+        const sptr<NotificationBundleOption> &bundle, uint32_t slotFlags, int32_t notificationType);
+
     void UpdateCloneBundleInfoFoSilentReminder(
         const NotificationCloneBundleInfo cloneBundleInfo, const sptr<NotificationBundleOption> bundle);
 
@@ -1890,24 +1900,85 @@ public:
 
     ErrCode DisableNotificationFeature(const sptr<NotificationDisable> &notificationDisable) override;
 
+    ErrCode SetSilentAuthNotificationInfo(const sptr<NotificationSilentAuth> &silentAuthInfo) override;
+
+    ErrCode GetNotificationSwitchLimitedBundles(
+        int32_t userId, std::map<std::string, bool> &switchLimited) override;
+
+    ErrCode GetSilentAuthNotificationBundles(
+        int32_t userId, std::vector<std::string> &bundleList) override;
+
     bool IsDisableNotification(const std::string &bundleName);
 
     bool IsDisableNotification(const sptr<NotificationBundleOption> &bundleOption);
 
     bool IsDisableNotification(const std::string &bundleName, const int32_t userId);
 
-    bool IsDisableNotificationByRestrictedMode(const std::string &bundleName, const int32_t &userId);
+    bool IsDisableNotificationByRestrictedMode(const std::string &bundleName, const int32_t &userId,
+        int32_t ownerUid = DEFAULT_UID);
 
     bool IsDisableNotificationForSaByRestrictedMode(const std::string &bundleName,
-        const int32_t &userId, bool directAgency);
+        const int32_t &userId, bool directAgency, int32_t ownerUid = DEFAULT_UID);
+
+    bool IsThirdpartyForSafeMode(int32_t ownerUid);
 
     bool IsNeedToControllerByDisableNotification(const sptr<NotificationRequest> &request);
+    
+    bool IsBundleSilentAuthLocked(const sptr<NotificationBundleOption> &bundleOption);
+
+    bool IsAncoBundleSilentAuthLocked(const sptr<NotificationBundleOption> &bundleOption, int32_t userId);
+
+    /**
+     * @brief Single policy point: silent auth locked bundles are exempt from the user-level global switch.
+     *
+     * @param bundleOption Indicates the target bundle.
+     * @param allowed Indicates the current global switch state, set to true when the bundle is locked.
+     */
+    void ApplySilentAuthGlobalSwitchExemption(const sptr<NotificationBundleOption> &bundleOption, bool &allowed);
+
+    /**
+     * @brief Single policy point: for a bundle without a switch record, silent auth locked ones are
+     *        allowed to publish and the locked-on record is lazily written.
+     *
+     * @param bundleOption Indicates the target bundle.
+     * @param allowed Indicates the resolved publish permission.
+     * @return Returns true when the silent auth policy handled the case, false otherwise.
+     */
+    bool ResolveSilentAuthBundleNotExist(const sptr<NotificationBundleOption> &bundleOption, bool &allowed);
+
+    static ErrCode CheckSpecialCallerAndResolveTarget(
+        const sptr<NotificationBundleOption> &bundleOption, sptr<NotificationBundleOption> &targetBundle);
+
+    ErrCode CheckSpecialBundleSwitchAllowed(const sptr<NotificationBundleOption> &bundleOption,
+        const sptr<NotificationBundleOption> &targetBundle, int32_t userId, bool &allowed);
+
+    void ForceEnableSilentAuthBundles(const std::vector<std::string> &bundleList, int32_t userId);
+
+    void ForceEnableSilentAuthBundleInstance(
+        const std::string &bundleName, int32_t uid, int32_t appIndex);
+
+    ErrCode ForceEnableSilentAuthBundle(const sptr<NotificationBundleOption> &bundleOption);
+
+    void PublishSilentAuthChangeEvent(int32_t userId);
+
+    ErrCode GetNotificationSwitchLimitedBundlesInner(
+        int32_t userId, std::map<std::string, bool> &switchLimited);
+
+    void CollectSilentAuthSwitchLimited(const NotificationSilentAuth &silentAuthInfo,
+        int32_t userId, std::map<std::string, bool> &switchLimited);
+
+    void CollectDisabledBundles(int32_t userId, std::map<std::string, bool> &switchLimited);
+
+    void CollectSilentAuthBundleNames(int32_t userId, std::vector<std::string> &bundleList);
+
+    bool GetSilentAuthBundleSwitchEnabled(const std::string &bundleName, int32_t userId);
 
     void SetAndPublishSubscriberExistFlag(const std::string& deviceType, bool existFlag);
-    ErrCode RemoveAllNotificationsByBundleName(const std::string &bundleName, int32_t reason, int32_t userId = -1);
     static sptr<NotificationBundleOption> GenerateBundleOption();
     static sptr<NotificationBundleOption> GenerateValidBundleOption(
         const sptr<NotificationBundleOption> &bundleOption);
+    static std::vector<sptr<NotificationBundleOption>> ResolveBundleOptionUids(
+        const std::vector<sptr<NotificationBundleOption>> &bundleOptions);
     void UpdateCloneBundleInfoForRingtone(NotificationRingtoneInfo ringtoneInfo, int32_t userId,
         const sptr<NotificationBundleOption> bundle, const NotificationCloneBundleInfo cloneBundleInfo);
 
@@ -1941,6 +2012,8 @@ public:
     ErrCode NotificationExtensionSubscribe(
         const std::vector<sptr<NotificationExtensionSubscriptionInfo>>& infos) override;
 
+    ErrCode NotificationExtensionSubscribe(int32_t priorityStrategy) override;
+
     ErrCode NotificationExtensionUnsubscribe() override;
 
     ErrCode GetSubscribeInfo(std::vector<sptr<NotificationExtensionSubscriptionInfo>>& infos) override;
@@ -1961,6 +2034,12 @@ public:
     ErrCode SetUserGrantedBundleState(const sptr<NotificationBundleOption>& targetBundle,
         const std::vector<sptr<NotificationBundleOption>>& enabledBundles, bool enabled) override;
 
+    ErrCode GetUserGrantedBundleIcon(
+        const std::string& bundleName, sptr<NotificationBundleIconInfo>& bundleIcon) override;
+
+    ErrCode DisableUserGrantedByBundle(const sptr<NotificationBundleOption>& bundle) override;
+
+    ErrCode ValidateExtensionBundleOption(sptr<NotificationBundleOption> &bundleOption);
     ErrCode CanOpenSubscribeSettings() override;
 
     void SendDialogClickHiSysEvent(const sptr<NotificationBundleOption> &bundleOption,
@@ -1975,6 +2054,20 @@ public:
      * @param pid Process id.
      */
     void RemoveCommonLiveViewNotification(const int32_t pid);
+    void SnoozeNotificationConsumed(const std::shared_ptr<NotificationRecord> &record);
+    bool IsCanRecoverSnooze(const std::shared_ptr<NotificationRecord> &record);
+    void DeleteSnoozeNotificationFromDB(const std::shared_ptr<NotificationRecord> &record);
+    bool SetEncryptToDB(const NotificationRequestDb &requestDb);
+    void TriggerSnoozeDelay();
+    void InsertsnoozeDelayTimer(const std::shared_ptr<NotificationRecord> &record);
+    void CreateSnoozeTimer();
+    bool StartSnoozeTimer();
+    int64_t GetEarliestTriggerTime();
+    void CheckSnoozeTimer();
+    void SetNextSnoozeTimer(int64_t currentTime);
+    void RemoveAllFromSnoozeDelayList(const sptr<NotificationBundleOption> &bundle);
+    void RemoveAllFromSnoozeDelayListByUser(int32_t userId);
+    bool IsSetSnooze(const std::string &key);
 protected:
     /**
      * @brief Query whether there is a agent relationship between the two apps.
@@ -2003,10 +2096,15 @@ public:
 #endif
 #ifdef NOTIFICATION_EXTENSION_SUBSCRIPTION_SUPPORTED
     bool TryStartExtensionSubscribeService();
+    void RecoverPrioritySubscriptions(const std::vector<sptr<NotificationBundleOption>> &bundles);
+    void ClassifyExtensionBundles(
+        const std::vector<sptr<NotificationBundleOption>> &bundles,
+        std::vector<sptr<NotificationBundleOption>> &priorityBundles,
+        std::vector<sptr<NotificationBundleOption>> &normalBundles);
+    bool IsPriorityBundle(const sptr<NotificationBundleOption> &bundle);
     void HandleBundleInstall(const sptr<NotificationBundleOption> &bundleOption);
     void HandleBundleUpdate(const sptr<NotificationBundleOption> &bundleOption);
     void HandleBundleUninstall(const sptr<NotificationBundleOption> &bundleOption);
-    void OnHfpDeviceConnectChanged(const OHOS::Bluetooth::BluetoothRemoteDevice &device, int state);
     void OnBluetoothStateChanged(const int status);
     void OnBluetoothPairedStatusChanged(const OHOS::Bluetooth::BluetoothRemoteDevice &device, int state);
 #endif
@@ -2019,13 +2117,48 @@ public:
     ErrCode SetPriorityEnabledByBundlesInner(
         const std::map<sptr<NotificationBundleOption>, NotificationConstant::SWITCH_STATE> &priorityEnable);
     ErrCode SetPriorityStrategyByBundlesInner(const std::map<sptr<NotificationBundleOption>, int64_t> &strategies);
+    /**
+     * @brief Schedules one orphan cache sweep onto notificationSvrQueue_ (any queue
+     *        context, in-flight deduplicated): the sweep removes every classification
+     *        cache entry (and priority degrade registration) whose notification no
+     *        longer exists.
+     */
+    void ScheduleOrphanClassificationSweep();
+
+#ifdef ANS_FEATURE_PRIORITY_NOTIFICATION
+    /**
+     * @brief Degrades one notification on notificationSvrQueue_ (the caller must
+     *        guarantee the queue context): degrades the cached request and the
+     *        classification triple to the terminal and notifies subscribers.
+     *
+     * @param key Indicates the key of the notification to degrade.
+     * @return Returns true if the notification record exists; false means a
+     *         defensive cleanup scenario.
+     */
+    bool ProcessPriorityDegradeOnQueue(const std::string &key);
+
+    /**
+     * @brief External entry of ProcessPriorityDegradeOnQueue: wraps it with a
+     *        synchronous submit onto notificationSvrQueue_ for callers outside the
+     *        server queue.
+     *
+     * @param key Indicates the key of the notification to degrade.
+     * @return Returns true if the notification record exists; false means a
+     *         defensive cleanup scenario.
+     */
+    bool ProcessPriorityDegrade(const std::string &key);
+#endif
     void GetRequestsFromNotification(
         const std::vector<sptr<Notification>> &notifications, std::vector<sptr<NotificationRequest>> &requests);
     ErrCode SetNotDisturbEnableState(int32_t userId, bool& isDoNotDisturbEnabled);
     ErrCode SetNotDisturbWhiteList(int32_t userId);
     void RefreshNotDisturbEnableState();
     void RefreshNotDisturbWhiteList();
+    ErrCode SetNotificationSwitch(const std::string &switchName,
+        bool state, const int32_t userId) override;
 
+    ErrCode GetNotificationSwitch(const std::string &switchName,
+        const int32_t userId, int32_t &state) override;
 private:
     struct RecentInfo {
         std::list<std::shared_ptr<RecentNotification>> list;
@@ -2058,6 +2191,41 @@ private:
 
     AdvancedNotificationService();
 
+#ifdef ANS_FEATURE_PRIORITY_NOTIFICATION
+    /**
+     * @brief Build the degrade callback payload: a private copy of the cached
+     *        request (after the landing points) instead of the shared record one.
+     *
+     * @param key Indicates the key of the notification being degraded.
+     * @param cacheRequest Indicates the cached request after the landing points.
+     * @return Returns the payload notification; null on allocation failure.
+     */
+    sptr<Notification> BuildDegradeNotification(
+        const std::string &key, const sptr<NotificationRequest> &cacheRequest);
+
+    /**
+     * @brief Notify the subscribers of a finished degrade; skips the callback when
+     *        both carriers already reflect OTHER, otherwise dispatches the payload
+     *        of BuildDegradeNotification through the system update chain.
+     *
+     * @param key Indicates the key of the degraded notification.
+     * @param cacheRequest Indicates the cached request after the landing points.
+     * @param oldPriorityType Indicates the priority type captured before the degrade.
+     * @param cachedClassification Indicates the classification sent to the
+     * subscribers, null when none was cached.
+     */
+    void NotifyDegradeUpdate(const std::string &key, const sptr<NotificationRequest> &cacheRequest,
+        const std::string &oldPriorityType,
+        const sptr<NotificationClassification> &cachedClassification);
+#endif
+
+    /**
+     * @brief Orphan cache sweep body (notificationSvrQueue_ context): removes every
+     *        classification cache entry (and priority degrade registration) whose
+     *        key is not among the live notifications.
+     */
+    void CleanOrphanClassificationCacheOnQueue();
+
     /**
      * @brief Set whether to allow the specified bundle to send notifications.
      *
@@ -2071,26 +2239,37 @@ private:
         const std::string &deviceId, const sptr<NotificationBundleOption> &bundleOption, bool enabled,
         bool updateUnEnableTime = true, bool isSystemCall = false);
 
+    static NotificationConstant::SWITCH_STATE ResolveEnableSwitchState(bool enabled, bool isSystemCall);
+
+    ErrCode CheckSilentAuthDisableProhibited(const sptr<NotificationBundleOption> &bundle,
+        const sptr<NotificationBundleOption> &bundleOption, bool enabled, bool isSystemCall,
+        HaMetaMessage &message);
+
     void StartFilters();
     void StopFilters();
     AnsStatus Filter(const std::shared_ptr<NotificationRecord> &record, bool isRecover = false);
-    void ChangeNotificationByControlFlags(const std::shared_ptr<NotificationRecord> &record,
-        const bool isAgentController);
     ErrCode CheckPublishPreparedNotification(const std::shared_ptr<NotificationRecord> &record, bool isSystemApp);
     void AddToNotificationList(const std::shared_ptr<NotificationRecord> &record);
     void AddToDelayNotificationList(const std::shared_ptr<NotificationRecord> &record);
+    ErrCode CheckCommonLiveViewRights(const sptr<NotificationRequest> &request);
     ErrCode UpdateInNotificationList(const std::shared_ptr<NotificationRecord> &record);
     void UpdateInDelayNotificationList(const std::shared_ptr<NotificationRecord> &record);
-    ErrCode AssignToNotificationList(const std::shared_ptr<NotificationRecord> &record);
+    ErrCode AssignToNotificationList(const std::shared_ptr<NotificationRecord> &record, bool isRecover = false);
     ErrCode RemoveFromNotificationList(const sptr<NotificationBundleOption> &bundleOption,
         NotificationKey notificationKey, sptr<Notification> &notification, int32_t removeReason,
         bool isCancel = false);
     ErrCode RemoveFromNotificationList(const std::string &key, sptr<Notification> &notification,
         bool isCancel, int32_t removeReason);
+    ErrCode RemoveMatchedNotificationRecord(const std::shared_ptr<NotificationRecord> &record,
+        sptr<Notification> &notification, int32_t removeReason, bool isCancel);
     ErrCode RemoveFromNotificationListForDeleteAll(const std::string &key,
         const int32_t &userId, sptr<Notification> &notification, bool removeAll = false);
+    bool RemoveFromDelayedNotificationList(const sptr<NotificationBundleOption> &bundleOption,
+        const NotificationKey &notificationKey);
     bool RemoveFromDelayedNotificationList(const std::string &key);
     std::shared_ptr<NotificationRecord> GetFromNotificationList(const std::string &key);
+    std::shared_ptr<NotificationRecord> GetFromNotificationListByAtomicServiceKey(
+        const sptr<NotificationRequest> &request);
     std::shared_ptr<NotificationRecord> GetFromNotificationList(const int32_t ownerUid, const int32_t notificationId);
     std::shared_ptr<NotificationRecord> GetFromDelayedNotificationList(
         const int32_t ownerUid, const int32_t notificationId);
@@ -2125,6 +2304,14 @@ private:
         std::shared_ptr<NotificationRecord> &outRecord);
     void FindNotificationRecordByKey(const std::string &key, std::shared_ptr<NotificationRecord> &outRecord);
     ErrCode RecoverGeofenceLiveViewFromDb(int32_t userId);
+    // dropPersistedSystemLiveView: the recovery was triggered by USER_SWITCHED, so the db row of a
+    // recovered system live view is dropped right after the record is restored to memory.
+    void ProcessRecoveryEntry(const std::vector<NotificationRequestDb> &requestsdb, size_t index,
+        std::vector<std::string> &keys, bool dropPersistedSystemLiveView = false);
+    void StartRecoveryTimers(const NotificationRequestDb &requestObj,
+        const std::shared_ptr<NotificationRecord> &record);
+    bool RecoverLiveViewForUser(int32_t userId, bool dropPersistedSystemLiveView = false);
+    void RecoverLiveViewFromDbInner(int32_t userId, bool dropPersistedSystemLiveView);
     ErrCode SetGeofenceTriggerTimer(const std::shared_ptr<NotificationRecord> &record);
     void CancelGeofenceTriggerTimer(const std::shared_ptr<NotificationRecord> &record);
     ErrCode StartGeofenceTriggerTimer(const std::shared_ptr<NotificationRecord> &record,
@@ -2149,6 +2336,9 @@ private:
         const sptr<NotificationBundleOption> &bundleOption);
     ErrCode CheckGeofenceNotificationRequestLiveViewStatus(const sptr<NotificationRequest> &request);
     void DeleteAllByUserStoppedFromTriggerNotificationList(std::string key, int32_t userId);
+    void RemoveFromTriggerNotificationListByAccountLogout(int32_t userId);
+    void RemoveFromDelayNotificationListByAccountLogout(int32_t userId);
+    void RemoveFromSnoozeDelayListByAccountLogout(int32_t userId);
     void ExecuteRemoveNotificationFromTriggerNotificationList(const sptr<NotificationBundleOption> &bundle,
         int32_t notificationId, const std::string &label);
     void RemoveGroupByBundleFromTriggerNotificationList(const sptr<NotificationBundleOption> &bundle,
@@ -2171,7 +2361,6 @@ private:
     void CancelContinuousTaskNotificationFromTriggerNotificationList(const std::string &label, int32_t notificationId,
         int32_t uid);
     std::shared_ptr<NotificationRecord> GetRecordFromTriggerNotificationList(const GetRecordParameter &parameter);
-    void RemoveAllFromTriggerNotificationList(const sptr<NotificationBundleOption> &bundle);
     void RemoveNtfBySlotFromTriggerNotificationList(const sptr<NotificationBundleOption> &bundle,
         const sptr<NotificationSlot> &slot);
 #ifdef ANM_SUPPORT_DUMP
@@ -2241,6 +2430,7 @@ private:
     void SendLiveViewUploadHiSysEvent(const std::shared_ptr<NotificationRecord> &record, int32_t uploadStatus);
 
     ErrCode SetRequestBundleInfo(const sptr<NotificationRequest> &request, int32_t uid, std::string &bundle);
+    AnsStatus ResolveCreatorUserId(const sptr<NotificationRequest> &request);
     AnsStatus PrePublishNotificationBySa(const sptr<NotificationRequest> &request, int32_t uid, std::string &bundle);
     AnsStatus PrePublishRequest(const sptr<NotificationRequest> &request);
     AnsStatus PublishNotificationBySa(const sptr<NotificationRequest> &request);
@@ -2267,12 +2457,24 @@ private:
     ErrCode RemoveNotificationFromRecordList(const std::vector<std::shared_ptr<NotificationRecord>>& recordList);
     ErrCode OnSubscriberAdd(const std::shared_ptr<NotificationSubscriberManager::SubscriberRecord> &record,
         const int32_t userId);
+    void ReplayRecoveredNotifications(const int32_t userId);
+    ErrCode OnSubscriberAddWithSilentReplay(
+        const std::shared_ptr<NotificationSubscriberManager::SubscriberRecord> &record);
     bool IsLiveViewCanRecover(const sptr<NotificationRequest> request);
+    bool IsCanRecoverCommon(const sptr<NotificationRequest> request);
+    // Server-derived predicate: system live views are transient. They must not be replayed to
+    // subscribers on recovery/reconnect and must not be returned by app-facing batch queries.
+    // Derived from the request type only; it is never a client-writable or persisted field.
+    static bool IsTransientLiveView(const sptr<NotificationRequest> &request);
     AnsStatus FillNotificationRecord(const NotificationRequestDb &requestdbObj,
         std::shared_ptr<NotificationRecord> record);
     static int32_t SetNotificationRequestToDb(const NotificationRequestDb &requestDb);
+    static int32_t SetNotificationRequestToDbCommon(const NotificationRequestDb &requestDb);
+    static int32_t SetNormalNotificationRequestToDb(const NotificationRequestDb &requestDb);
+    static bool IsSystemLiveViewPersistCoalesced(const sptr<NotificationRequest> &request);
+    static void FinalizeLiveViewDbWrite(const sptr<NotificationRequest> &request);
     static int32_t GetBatchNotificationRequestsFromDb(std::vector<NotificationRequestDb> &requests,
-        int32_t userId = -1);
+        int32_t userId = -1, std::vector<std::string> *removedBaseKeys = nullptr);
     static int32_t DoubleDeleteNotificationFromDb(const std::string &key,
         const std::string &secureKey, const int32_t userId);
     static int32_t DeleteNotificationRequestFromDb(const std::string &key, const int32_t userId);
@@ -2291,11 +2493,13 @@ private:
     void CancelArchiveTimer(const std::shared_ptr<NotificationRecord> &record);
     ErrCode StartAutoDeletedTimer(const std::shared_ptr<NotificationRecord> &record);
     void ProcForDeleteLiveView(const std::shared_ptr<NotificationRecord> &record);
+    void ProcForDeleteNotificationFromDb(const std::shared_ptr<NotificationRecord> &record);
+    void DeleteNotificationFromDb(const std::shared_ptr<NotificationRecord> &record,
+        const int32_t removeReason, const bool isCancel);
     void QueryDoNotDisturbProfile(const int32_t &userId, std::string &enable, std::string &profileId);
     void QueryIntelligentExperienceEnable(const int32_t &userId, std::string &enable);
     void CheckDoNotDisturbProfile(const std::shared_ptr<NotificationRecord> &record);
     void ReportDoNotDisturbModeChanged(const int32_t &userId, std::string &enable);
-    void DoNotDisturbUpdataReminderFlags(const std::shared_ptr<NotificationRecord> &record);
     ErrCode CheckCommonParams();
     std::shared_ptr<NotificationRecord> GetRecordFromNotificationList(
         int32_t notificationId, int32_t uid, const std::string &label, const std::string &bundleName, int32_t userId);
@@ -2312,10 +2516,12 @@ private:
     ErrCode CheckBundleOptionValid(sptr<NotificationBundleOption> &bundleOption);
     sptr<NotificationBundleOption> GenerateValidBundleOptionV2(const sptr<NotificationBundleOption> &bundleOption);
     sptr<NotificationBundleOption> GenerateValidBundleOptionV3(const sptr<NotificationBundleOption> &bundleOption);
+    ErrCode GetBundleVersionCode(const sptr<NotificationBundleOption> &bundleOption, uint32_t &versionCode);
     bool IsNeedNotifyConsumed(const sptr<NotificationRequest> &request);
     AnsStatus AddRecordToMemory(const std::shared_ptr<NotificationRecord> &record,
         bool isSystemApp, bool isUpdateByOwner, const bool isAgentController);
     ErrCode DuplicateMsgControl(const sptr<NotificationRequest> &request);
+    ErrCode DuplicateMsgControlBySa(const sptr<NotificationRequest> &request);
     void RemoveExpiredUniqueKey();
     void RemoveExpiredDistributedUniqueKey();
     void RemoveExpiredLocalUniqueKey();
@@ -2333,13 +2539,15 @@ private:
     void RemoveDoNotDisturbProfileTrustList(const sptr<NotificationBundleOption> &bundleOption, const int32_t userId);
     AnsStatus AssignValidNotificationSlot(const std::shared_ptr<NotificationRecord> &record,
         const sptr<NotificationBundleOption> &bundleOption);
-    ErrCode UpdateSlotReminderModeBySlotFlags(const sptr<NotificationBundleOption> &bundle, uint32_t slotFlags);
+    ErrCode UpdateSlotReminderModeBySlotFlags(const sptr<NotificationBundleOption> &bundle, uint32_t slotFlags,
+        int32_t notificationType = static_cast<int32_t>(NotificationConstant::SlotFlagsNotificationType::NOTIFICATION));
         bool VerifyCloudCapability(const int32_t &uid, const std::string &capability);
     ErrCode CheckSoundPermission(const sptr<NotificationRequest> &request,
         sptr<NotificationBundleOption> &bundleOption);
     void GenerateSlotReminderMode(const sptr<NotificationSlot> &slot, const sptr<NotificationBundleOption> &bundle,
         bool isSpecifiedSlot = false, uint32_t defaultSlotFlags = DEFAULT_SLOT_FLAGS);
-    static void CloseAlert(const std::shared_ptr<NotificationRecord> &record);
+    sptr<NotificationSlot> PrepareNotificationSlot(const sptr<NotificationRequest> &request,
+        const sptr<NotificationBundleOption> &bundleOption);
     bool IsUpdateSystemLiveviewByOwner(const sptr<NotificationRequest> &request);
     bool IsSaCreateSystemLiveViewAsBundle(const std::shared_ptr<NotificationRecord> &record, int32_t ipcUid);
     ErrCode SaPublishSystemLiveViewAsBundle(const std::shared_ptr<NotificationRecord> &record);
@@ -2352,11 +2560,19 @@ private:
     AnsStatus RemoveAllNotificationsInner(const sptr<NotificationBundleOption> &bundleOption, int32_t reason);
     void ExcuteRemoveAllNotificationsInner(const sptr<NotificationBundleOption> &bundleOption,
         const sptr<NotificationBundleOption> &bundle, int32_t &reason);
+    void ExcuteRemoveAllNotificationsByBundleName(const std::string &bundleName, int32_t reason, int32_t userId);
     void GetRemoveListForRemoveAll(const sptr<NotificationBundleOption> &bundleOption,
         const sptr<NotificationBundleOption> &bundle, std::vector<std::shared_ptr<NotificationRecord>> &removeList);
     AnsStatus ValidRightsForCancelAsBundle(int32_t notificationId, int32_t &reason);
     ErrCode ExcuteRemoveNotification(const sptr<NotificationBundleOption> &bundle,
         int32_t notificationId, const std::string &label, int32_t &removeReason);
+    ErrCode ExcuteRemoveNotificationAsAdmin(const std::string &hashCode);
+    ErrCode ExcuteRemoveAllNotificationsAsAdmin(const int32_t userId);
+    ErrCode CheckAdminRemoveProtected(const std::shared_ptr<NotificationRecord> &record, int32_t notificationId);
+    ErrCode RemoveFromSnoozeDelayListAsAdmin(const std::string &key);
+    void RemoveFromTriggerNotificationListByUserAsAdmin(int32_t userId);
+    void GetRemoveListForRemoveAllAsAdmin(int32_t userId,
+        std::vector<std::shared_ptr<NotificationRecord>> &removeList);
     void ExcuteRemoveNotifications(const std::vector<std::string> &keys, int32_t removeReason);
     void GetRemoveListForRemoveNtfBySlot(const sptr<NotificationBundleOption> &bundle,
         const sptr<NotificationSlot> &slot, std::vector<std::shared_ptr<NotificationRecord>> &removeList);
@@ -2368,8 +2584,6 @@ private:
     ErrCode CheckLongTermLiveView(const sptr<NotificationRequest> &request, const std::string &key);
     ErrCode ExcuteCancelGroupCancel(const sptr<NotificationBundleOption>& bundleOption,
         const std::string &groupName, const int32_t reason);
-    ErrCode ExcuteCancelAll(const sptr<NotificationBundleOption>& bundleOption, const int32_t reason,
-        const sptr<IAnsResultDataSynchronizer> &synchronizer);
     ErrCode ExcuteCancelAll(const sptr<NotificationBundleOption>& bundleOption, const int32_t reason);
     ErrCode ExcuteDelete(const std::string &key, const int32_t removeReason);
     ErrCode CheckNeedSilent(const std::string &phoneNumber, int32_t callerType, int32_t userId);
@@ -2380,7 +2594,6 @@ private:
     ErrCode CollaborateFilter(const sptr<NotificationRequest> &request);
     ErrCode CollaboratePublish(const sptr<NotificationRequest> &request);
     ErrCode SetCollaborateRequest(const sptr<NotificationRequest> &request);
-    void SetCollaborateReminderFlag(const sptr<NotificationRequest> &request);
     ErrCode SetEnabledForBundleSlotInner(const sptr<NotificationBundleOption> &bundleOption,
         const sptr<NotificationBundleOption> &bundle,
         const NotificationConstant::SlotType &slotType, NotificationSlot slotInfo);
@@ -2420,6 +2633,7 @@ private:
     bool ExecuteDeleteDistributedNotification(std::shared_ptr<NotificationRecord>& record,
         std::vector<sptr<Notification>>& notifications, const int32_t removeReason);
     bool IsDistributedNotification(sptr<NotificationRequest> request);
+    bool IsFromAccountNotification(const sptr<NotificationRequest> &request);
     void InvockLiveViewSwitchCheck(const std::vector<sptr<NotificationBundleOption>>& bundles,
         int32_t userId, uint32_t index);
     void InvokeCheckConfig(const std::string& requestId);
@@ -2444,13 +2658,20 @@ private:
 
     void SetChainIdToExtraInfo(const sptr<NotificationRequest> &request, OHOS::HiviewDFX::HiTraceId traceId);
     void SetIsFromSAToExtendInfo(const sptr<NotificationRequest> &request);
+    void SetVersionCodeToExtendInfo(const sptr<NotificationRequest> &request);
+    void SetLiveViewShareSwitchToExtendInfo(const sptr<NotificationRequest> &request);
+    void SetCreateTimeToExtendInfo(const sptr<NotificationRequest> &request, int64_t createTime);
 
     ErrCode CheckNotificationRequest(const sptr<NotificationRequest> &request);
     ErrCode CheckNotificationRequestLineWantAgents(const std::shared_ptr<NotificationContent> &content,
         bool isAgentController, bool isSystemComp);
+    bool IsLiveViewSlotWithNonLiveViewContent(const sptr<NotificationRequest> &request);
+    void ReportLiveViewSlotWithNonLiveViewContent(const sptr<NotificationRequest> &request, ErrCode errCode);
 
     bool IsReasonClickDelete(const int32_t removeReason);
     void CheckRemovalWantAgent(const sptr<NotificationRequest> &request);
+    void ResetIdentityInfoForNonSystemApp(const sptr<NotificationRequest> &request,
+        bool isSystemApp, bool isSubsystem);
     ErrCode SetCreatorInfoWithAtomicService(const sptr<NotificationRequest> &request);
     AnsStatus CheckAndPrepareNotificationInfoWithAtomicService(
         const sptr<NotificationRequest> &request, sptr<NotificationBundleOption> &bundleOption);
@@ -2459,15 +2680,28 @@ private:
 
     ErrCode UpdateNotificationSwitchState(
         const sptr<NotificationBundleOption> &bundleOption, const AppExecFwk::BundleInfo &bundleInfo);
+    ErrCode UpdateBundleSwitchStateInner(const sptr<NotificationBundleOption> &bundleOption,
+        bool systemDefaultEnable, bool hasRecord, NotificationConstant::SWITCH_STATE currentState);
+    std::vector<sptr<NotificationBundleOption>> CollectDefaultEnableBundles(
+        const std::vector<AppExecFwk::BundleInfo> &bundleInfos);
+    void InitDefaultEnableBundle(const sptr<NotificationBundleOption> &bundleOption,
+        const std::map<sptr<NotificationBundleOption>, NotificationConstant::SWITCH_STATE> &recordedStates);
     ErrCode DistributeOperationInner(const sptr<NotificationOperationInfo>& operationInfo);
 #ifdef NOTIFICATION_EXTENSION_SUBSCRIPTION_SUPPORTED
     void CheckExtensionServiceCondition(std::vector<sptr<NotificationBundleOption>> &bundles,
         std::vector<std::pair<sptr<NotificationBundleOption>,
         std::vector<sptr<NotificationBundleOption>>>> &subscribedBundleInfos,
         std::vector<sptr<NotificationBundleOption>> &unsubscribedBundles);
+    void SeparatePrioritySubscribers(std::vector<sptr<NotificationBundleOption>> &bundles);
+    void ClassifyNormalSubscribers(const std::vector<sptr<NotificationBundleOption>> &bundles,
+        std::vector<std::pair<sptr<NotificationBundleOption>,
+        std::vector<sptr<NotificationBundleOption>>>> &subscribedBundleInfos);
+    bool IsSystemTypeSubscriber(const sptr<NotificationBundleOption> &bundle);
+    ErrCode GetSystemSubscriptionStrategy(const sptr<NotificationBundleOption> &bundle,
+        int32_t &priorityStrategy);
     bool CheckBluetoothConnectionInInfos(
         const sptr<NotificationBundleOption> &bundleOption,
-        const std::vector<sptr<NotificationExtensionSubscriptionInfo>> &infos, bool &updateHfp);
+        const std::vector<sptr<NotificationExtensionSubscriptionInfo>> &infos);
     void FilterPermissionBundles(std::vector<sptr<NotificationBundleOption>> &bundles,
         std::vector<sptr<NotificationBundleOption>> &mismatchedBundles);
     void FilterGrantedBundles(std::vector<sptr<NotificationBundleOption>> &bundles,
@@ -2478,6 +2712,8 @@ private:
     int32_t LoadExtensionService();
     int32_t SubscribeExtensionService(const sptr<NotificationBundleOption> &bundleOption,
         const std::vector<sptr<NotificationBundleOption>> &bundles);
+    int32_t SubscribeExtensionServiceNotification(const sptr<NotificationBundleOption> &bundleOption,
+        int32_t priorityStrategy);
     int32_t UnSubscribeExtensionService(const sptr<NotificationBundleOption> &bundleOption);
     int32_t ShutdownExtensionService();
     void HandleNewWhitelistBundle(const sptr<NotificationBundleOption> &bundleOption);
@@ -2486,12 +2722,12 @@ private:
     bool ShutdownExtensionServiceAndUnSubscribed(const sptr<NotificationBundleOption> &bundle);
     bool GetCloneBundleList(const sptr<NotificationBundleOption>& bundleOption,
         std::vector<sptr<NotificationBundleOption>>& cloneBundleList);
-    void ProcessHfpDeviceStateChange(int state);
     void ProcessBluetoothStateChanged(const int status);
     void ProcessBluetoothPairedStatusChange(int state);
-    void CheckBleAndHfpStateChange(bool filterHfpOnly);
+    void CheckBluetoothStateChange();
     std::vector<sptr<NotificationBundleOption>>::iterator FindBundleInCache(
         const sptr<NotificationBundleOption> &bundleOption);
+    bool EnsureBundlesCanSubscribePriority(const sptr<NotificationBundleOption> &bundle);
 #endif
     void ProcessSetUserGrantedState(const sptr<NotificationBundleOption>& bundle,
         bool enabled, ErrCode& result);
@@ -2499,6 +2735,10 @@ private:
         const std::vector<sptr<NotificationBundleOption>>& enabledBundles, bool enabled, ErrCode& result);
     void ProcessExtensionSubscriptionInfos(const sptr<NotificationBundleOption>& bundleOption,
         const std::vector<sptr<NotificationExtensionSubscriptionInfo>>& infos, ErrCode& result);
+    void ProcessGetUserGrantedBundleIcon(const sptr<NotificationBundleOption>& bundleOption,
+        const std::string& bundleName, int32_t& grantedUid, int32_t& grantedAppIndex, ErrCode& result);
+    void ProcessDisableUserGrantedByBundle(const sptr<NotificationBundleOption>& bundleOption,
+        const sptr<NotificationBundleOption>& bundleProcessed, ErrCode& result);
     void ReportInvalidBundleOption(const sptr<NotificationBundleOption>& targetBundle, HaMetaMessage &message);
     ErrCode GetNotificationExtensionEnabledBundles(std::vector<sptr<NotificationBundleOption>>  &bundles);
     bool HasExtensionSubscriptionStateChanged(const sptr<NotificationBundleOption> &bundle, bool enabled);
@@ -2510,7 +2750,7 @@ private:
         const std::string &deviceType, const bool enabled, const bool isNotification);
     ErrCode SystemPermissionCheck();
     void RegisterNotDisturbEnableListener();
-    ErrCode GetUri(sptr<NotificationRequest> &request);
+    sptr<NotificationRequest> BuildRequestWithUri(const sptr<NotificationRequest> &source);
     ErrCode GetAllNotificationsBySlotTypeInner(std::vector<sptr<Notification>> &notifications,
         int32_t slotTypeInt, const int32_t userId);
     ErrCode AddDoNotDisturbProfilesInner(
@@ -2542,6 +2782,9 @@ private:
     ErrCode ExtractWantAgentInfo(
         const std::shared_ptr<NotificationRecord> record, sptr<NotificationParameters> &parameters);
     bool GrantSoundPermission(const sptr<NotificationRequest> request, sptr<NotificationBundleOption> bundleOption);
+    bool IsAtomicServiceCreateOrUpdateByUninstall(const sptr<NotificationRequest> &request);
+    ErrCode ExcuteSnoozeNotification(const std::string &hashCode, const int64_t delayTime);
+    bool SetSnoozeDelayTimeToDB(const int64_t delayTime, const std::shared_ptr<NotificationRecord> &record);
 #ifdef ANS_FEATURE_NOTIFICATION_STATISTICS
     void SetNotificationStatisticsToDB(const std::shared_ptr<NotificationRecord> &record,
         const sptr<NotificationBundleOption> bundleOption, const bool isExists);
@@ -2576,6 +2819,53 @@ private:
      * @return Returns is exists pid in observer map
      */
     bool IsExistsPidInObservers(const int32_t pid);
+#ifdef ANS_FEATURE_PRIORITY_NOTIFICATION
+    /**
+     * @brief Process one delayed update round of TriggerUpdateAiExtNotification
+     *        (server queue context, the caller verified record, notification and
+     *        cache request non null): arbitrate through the central manager entry
+     *        and dispatch by the outcome.
+     *
+     * @param record Indicates the notification record found by the caller.
+     * @param cacheRequest Indicates the cached request extracted and verified by the caller.
+     * @param request Indicates the incoming request of the delayed update round.
+     * @param notificationClassification Indicates the incoming classification, may be null.
+     * @param result Indicates the error code slot of the round, ERR_OK based.
+     */
+    void ProcessDelayedUpdateOnQueue(const std::shared_ptr<NotificationRecord> &record,
+        const sptr<NotificationRequest> &cacheRequest, const sptr<NotificationRequest> &request,
+        const sptr<NotificationClassification> &notificationClassification, ErrCode &result);
+
+    /**
+     * @brief Handle the drop family of one delayed update round: a null round is a
+     *        pure skip; a non null round distributes the system update with a deep
+     *        copy of the incoming request carrying the effective type.
+     *
+     * @param notificationKey Indicates the cached notification key.
+     * @param request Indicates the incoming request of the delayed update round.
+     * @param notificationClassification Indicates the incoming classification, may be null.
+     * @param effectiveClassification Indicates the effective value output of the manager.
+     * @param result Indicates the error code slot of the round, ERR_OK based.
+     */
+    void HandleDroppedDelayedUpdate(const std::string &notificationKey,
+        const sptr<NotificationRequest> &request,
+        const sptr<NotificationClassification> &notificationClassification,
+        const sptr<NotificationClassification> &effectiveClassification, ErrCode &result);
+
+    /**
+     * @brief Handle an accepted delayed update round: writes the effective type back
+     *        into the cached request and distributes the system update with the
+     *        effective value.
+     *
+     * @param request Indicates the incoming request of the delayed update round.
+     * @param cacheRequest Indicates the cached request of the notification record.
+     * @param effectiveClassification Indicates the effective value output of the manager.
+     * @param result Indicates the error code slot of the round, ERR_OK based.
+     */
+    void HandleAcceptedDelayedUpdate(const sptr<NotificationRequest> &request,
+        const sptr<NotificationRequest> &cacheRequest,
+        const sptr<NotificationClassification> &effectiveClassification, ErrCode &result);
+#endif
 private:
     static sptr<AdvancedNotificationService> instance_;
     static ffrt::mutex instanceMutex_;
@@ -2585,21 +2875,29 @@ private:
     static ffrt::mutex badgeQueryMutex_;
     static std::map<int32_t, sptr<IBadgeQueryCallback>> badgeQueryCallBack_;
     bool aggregateLocalSwitch_ = false;
-    std::set<int32_t> currentUserId;
+    std::atomic<bool> orphanSweepInFlight_ {false};
+    std::set<int32_t> recoverReplayUserIds_;
+    std::set<int32_t> recoveredLiveViewUserIds_;
+    // Coalesce high-frequency system live view persists: last successful write time per base key.
+    static std::mutex systemLiveViewPersistMutex_;
+    static std::map<std::string, int64_t> systemLiveViewPersistTime_;
     std::shared_ptr<OHOS::AppExecFwk::EventRunner> runner_ = nullptr;
     std::shared_ptr<OHOS::AppExecFwk::EventHandler> handler_ = nullptr;
     std::list<std::shared_ptr<NotificationRecord>> notificationList_;
     std::list<std::shared_ptr<NotificationRecord>> triggerNotificationList_;
+    std::list<std::shared_ptr<NotificationRecord>> snoozeDelayTimerList_;
     std::shared_ptr<RecentInfo> recentInfo_ = nullptr;
     std::shared_ptr<SystemEventObserver> systemEventObserver_ = nullptr;
     sptr<IRemoteObject::DeathRecipient> pushRecipient_ = nullptr;
     Infra::FfrtQueueImpl notificationSvrQueue_;
+    Infra::TimerImpl timerImpl_;
     std::map<NotificationConstant::SlotType, std::shared_ptr<BasePublishProcess>> publishProcess_;
+    ffrt::mutex publishProcessMutex_;
 #ifdef ANS_FEATURE_ORIGINAL_DISTRIBUTED
     std::shared_ptr<DistributedKvStoreDeathRecipient> distributedKvStoreDeathRecipient_ = nullptr;
     DistributedKv::DistributedKvDataManager dataManager_;
     NotificationConstant::DistributedReminderPolicy distributedReminderPolicy_ = DEFAULT_DISTRIBUTED_REMINDER_POLICY;
-    bool localScreenOn_ = true;
+    std::atomic<bool> localScreenOn_ = true;
 #endif
     std::shared_ptr<SoundPermissionInfo> soundPermissionInfo_ = nullptr;
     std::shared_ptr<PermissionFilter> permissonFilter_ = nullptr;
@@ -2611,6 +2909,7 @@ private:
     std::list<std::pair<std::shared_ptr<NotificationRecord>, uint64_t>> delayNotificationList_;
     ffrt::mutex delayNotificationMutext_;
     ffrt::mutex triggerNotificationMutex_;
+    ffrt::mutex snoozeNotificationMutex_;
     static ffrt::mutex doNotDisturbMutex_;
     std::map<int32_t, std::string> doNotDisturbEnableRecord_;
     bool isCachedAppAndDeviceRelationMap_ = false;
@@ -2619,7 +2918,6 @@ private:
     mutable std::shared_mutex proxyForUnawareUidSetMutex_;
     std::atomic<bool> notificationExtensionLoaded_ = false;
     std::shared_ptr<NotificationLoadUtils> notificationExtensionHandler_;
-    bool supportHfp_ = false;
     std::vector<sptr<NotificationBundleOption>> cacheNotificationExtensionBundles_;
     ffrt::mutex notDisturbEnableStateMutex_;
     int32_t notDisturbEnableState_ = -1;

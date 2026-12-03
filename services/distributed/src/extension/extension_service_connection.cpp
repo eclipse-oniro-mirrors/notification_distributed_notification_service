@@ -39,6 +39,7 @@ namespace {
 constexpr const int64_t MS_PER_SECOND = 1000;
 constexpr const uint32_t FREEZE_PREPARE_TIME = 10;
 constexpr const uint32_t DEFAULT_DISCONNECT_DELAY_TIME = 1800;  //default: 30m
+constexpr const size_t MAX_CACHED_MESSAGES = 1024;
 }
 uint32_t ExtensionServiceConnection::DISCONNECT_DELAY_TIME = DEFAULT_DISCONNECT_DELAY_TIME;
 
@@ -71,7 +72,21 @@ ExtensionServiceConnection::ExtensionServiceConnection(const ExtensionSubscriber
 }
 
 ExtensionServiceConnection::~ExtensionServiceConnection()
-{}
+{
+    auto timerClient = MiscServices::TimeServiceClient::GetInstance();
+    if (timerClient == nullptr) {
+        ANS_LOGE("null TimeServiceClient");
+        return;
+    }
+    if (timerIdFreeze_ != 0) {
+        timerClient->DestroyTimer(timerIdFreeze_);
+        timerIdFreeze_ = 0L;
+    }
+    if (timerIdDisconnect_ != 0) {
+        timerClient->DestroyTimer(timerIdDisconnect_);
+        timerIdDisconnect_ = 0L;
+    }
+}
 
 void ExtensionServiceConnection::Close()
 {
@@ -83,10 +98,14 @@ void ExtensionServiceConnection::Close()
         return;
     }
 
-    timerClient->DestroyTimer(timerIdFreeze_);
-    timerIdFreeze_ = 0L;
-    timerClient->DestroyTimer(timerIdDisconnect_);
-    timerIdDisconnect_ = 0L;
+    if (timerIdFreeze_ != 0) {
+        timerClient->DestroyTimer(timerIdFreeze_);
+        timerIdFreeze_ = 0L;
+    }
+    if (timerIdDisconnect_ != 0) {
+        timerClient->DestroyTimer(timerIdDisconnect_);
+        timerIdDisconnect_ = 0L;
+    }
     if (state_ == ExtensionServiceConnectionState::CREATED ||
         state_ == ExtensionServiceConnectionState::DISCONNECTED ||
         state_ == ExtensionServiceConnectionState::CONNECTING) {
@@ -107,9 +126,12 @@ void ExtensionServiceConnection::NotifyOnReceiveMessage(const sptr<NotificationR
     if (state_ == ExtensionServiceConnectionState::DISCONNECTED) {
         return;
     }
-    if (state_ == ExtensionServiceConnectionState::CREATED ||
-        state_ == ExtensionServiceConnectionState::CONNECTING) {
+    if (state_ == ExtensionServiceConnectionState::CREATED || state_ == ExtensionServiceConnectionState::CONNECTING) {
         NotifyParam param = { .notificationRequest = notificationRequest };
+        if (messages_.size() >= MAX_CACHED_MESSAGES) {
+            messages_.erase(messages_.begin());
+            ANS_LOGW("Cached messages reach upper limit, drop oldest OnReceiveMessage");
+        }
         messages_.emplace_back(NotifyType::OnReceiveMessage, param);
         ANS_LOGD("Cache OnReceiveMessage");
         if (state_ == ExtensionServiceConnectionState::CREATED) {
@@ -134,8 +156,7 @@ void ExtensionServiceConnection::NotifyOnReceiveMessage(const sptr<NotificationR
         ErrCode callResult = proxy_->OnReceiveMessage(notificationRequest, retResult);
         ANS_LOGI("%{public}s OnReceiveMessage callResult %{public}d retResult %{public}d",
             subscriberInfo_.GetKey().c_str(), callResult, retResult);
-        std::string message = subscriberInfo_.bundleName + ", " +
-            std::to_string(subscriberInfo_.uid) +
+        std::string message = subscriberInfo_.bundleName + ", " + std::to_string(subscriberInfo_.uid) +
             " receive message " + notificationRequest->GetNotificationHashCode();
         AppendMessage(message, callResult, retResult);
         NotificationExtensionService::GetInstance().SendHaReport(
@@ -158,6 +179,10 @@ void ExtensionServiceConnection::NotifyOnCancelMessages(const std::shared_ptr<st
     if (state_ == ExtensionServiceConnectionState::CREATED ||
         state_ == ExtensionServiceConnectionState::CONNECTING) {
         NotifyParam param = { .hashCodes = hashCodes };
+        if (messages_.size() >= MAX_CACHED_MESSAGES) {
+            messages_.erase(messages_.begin());
+            ANS_LOGW("Cached messages reach upper limit, drop oldest OnCancelMessages");
+        }
         messages_.emplace_back(NotifyType::OnCancelMessages, param);
         ANS_LOGD("Cache OnCancelMessages");
         if (state_ == ExtensionServiceConnectionState::CREATED) {
@@ -211,6 +236,15 @@ void ExtensionServiceConnection::OnAbilityConnectDone(
     });
     if (deathRecipient_ == nullptr) {
         ANS_LOGE("Failed to create RemoteDeathRecipient instance");
+    }
+    if (remoteObject == nullptr || deathRecipient_ == nullptr) {
+        ANS_LOGE("Invalid connection, remoteObject or deathRecipient is null, disconnect it");
+        // AMS has established the connection before this callback, so it must be disconnected explicitly.
+        // Otherwise Close() would take the HandleDisconnectedState path and the connection record, the
+        // IAbilityConnection reference and the bound extension process would be left behind.
+        state_ = ExtensionServiceConnectionState::CONNECTED;
+        AAFwk::AbilityManagerClient::GetInstance()->DisconnectAbility(this);
+        return;
     }
     state_ = ExtensionServiceConnectionState::CONNECTED;
     remoteObject_ = remoteObject;
@@ -378,6 +412,10 @@ void ExtensionServiceConnection::GetPid()
 void ExtensionServiceConnection::DoFreezeUnfreeze(bool isFreeze)
 {
 #ifdef RESOURCE_SCHEDULE_SERVICE_ENABLE
+    if (pid_ <= 0) {
+        ANS_LOGE("invalid pid: %{public}d", pid_);
+        return;
+    }
     if (isFreeze) {
         ANS_LOGD("Do Freeze pid:%{public}d", pid_);
     } else {
@@ -407,8 +445,12 @@ void ExtensionServiceConnection::HandleDisconnectedState()
     proxy_ = nullptr;
     if (onDisconnected_) {
         ANS_LOGD("call onDisconnected %{public}s", subscriberInfo_.GetKey().c_str());
-        onDisconnected_(subscriberInfo_);
+        // Move the callback out before invoking it: the callback may drop the last reference of
+        // this connection and destroy it inside the current stack frame, after which any member
+        // access (including the assignment below) is invalid.
+        auto onDisconnected = std::move(onDisconnected_);
         onDisconnected_ = nullptr;
+        onDisconnected(subscriberInfo_);
     }
 }
 

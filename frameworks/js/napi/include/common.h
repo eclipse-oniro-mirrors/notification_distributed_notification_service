@@ -21,11 +21,14 @@
 #include "napi/native_api.h"
 #include "napi/native_node_api.h"
 #include "notification_button_option.h"
+#include "notification_classification.h"
 #include "notification_flags.h"
+#include "ans_notification.h"
 #include "notification_helper.h"
 #include "notification_local_live_view_button.h"
 #include "notification_parameters.h"
 #include "notification_progress.h"
+#include "notification_switch_changed_callback_data.h"
 #include "notification_time.h"
 #include "ans_convert_enum.h"
 #include "ffrt.h"
@@ -94,6 +97,10 @@ struct VoiceContentOption {
     bool enabled = false;
 };
 
+struct PictureOption {
+    std::vector<std::string> preparseLiveViewPicList;
+};
+
 struct NotificationSubscribeInfo {
     std::vector<std::string> bundleNames;
     int32_t userId = 0;
@@ -102,6 +109,9 @@ struct NotificationSubscribeInfo {
     std::vector<NotificationConstant::SlotType> slotTypes;
     uint32_t filterType = 0;
     VoiceContentOption voiceContentOption;
+    PictureOption pictureOption;
+    bool enableClassification = false;
+    bool needSilentReplayOnSubscribe = false;
 };
 
 struct CallbackPromiseInfo {
@@ -221,6 +231,15 @@ public:
      * @return Returns the null object
      */
     static napi_value JSParaError(const napi_env &env, const napi_ref &callback);
+
+    /**
+     * @brief Gets the returned result by the callback or reject when an error occurs
+     *
+     * @param env Indicates the environment that the API is invoked under
+     * @param errCode Indicates specified err code
+     * @return Returns promise with reject error
+     */
+    static napi_value NapiRejectError(const napi_env &env, const int32_t errCode);
 
     /**
      * @brief Parses a single parameter for callback
@@ -636,6 +655,17 @@ public:
         const EnabledSilentReminderCallbackData &data, napi_value &result);
 
     /**
+     * @brief Sets a js object by specified NotificationSwitchChangedCallbackData object
+     *
+     * @param env Indicates the environment that the API is invoked under
+     * @param data Indicates a NotificationSwitchChangedCallbackData object to be converted
+     * @param result Indicates a js object to be set
+     * @return Returns the null object if success, returns the null value otherwise
+     */
+    static napi_value SetNotificationSwitchChangedCallbackData(const napi_env &env,
+        const NotificationSwitchChangedCallbackData &data, napi_value &result);
+
+    /**
      * @brief Sets a js object by specified EnabledPriorityNotificationByBundleCallbackData object
      *
      * @param env Indicates the environment that the API is invoked under
@@ -677,6 +707,15 @@ public:
      * @return Returns null object if success, returns null value otherwise
      */
     static napi_value GetSubscriberVoiceContentOption(
+        const napi_env &env, const napi_value &value, NotificationSubscribeInfo &subscriberInfo);
+
+    static napi_value GetSubscriberPictureOption(
+        const napi_env &env, const napi_value &value, NotificationSubscribeInfo &subscriberInfo);
+
+    static napi_value GetSubscriberBundleNames(
+        const napi_env &env, const napi_value &value, NotificationSubscribeInfo &subscriberInfo);
+
+    static napi_value GetSubscriberSlotTypes(
         const napi_env &env, const napi_value &value, NotificationSubscribeInfo &subscriberInfo);
 
     /**
@@ -820,7 +859,7 @@ public:
      */
     static napi_value GetNotificationExtraInfo(
         const napi_env &env, const napi_value &value, NotificationRequest &request);
-    
+
     /**
      * @brief Gets the extendInfo of NotificationRequest object from specified js object
      *
@@ -1455,11 +1494,12 @@ public:
      *
      * @param env Indicates the environment that the API is invoked under
      * @param buttonResult Indicates a js array<object> to be converted
+     * @param paramName Indicates the name of the parameter being converted
      * @param cardButtons Indicates a button array from specified js object
      * @return Returns the null object if success, returns the null value otherwise
      */
     static napi_value GetNotificationIconButton(const napi_env &env, const napi_value &buttonResult,
-        std::vector<NotificationIconButton> &cardButtons, const uint32_t maxLen);
+        const std::string &paramName, std::vector<NotificationIconButton> &cardButtons, const uint32_t maxLen);
 
     /**
      * @brief Gets a time of NotificationLocalLiveViewContent object from specified js object
@@ -2012,6 +2052,14 @@ public:
     static bool IsValidRemoveReason(int32_t reasonType);
     static void NapiThrow(napi_env env, int32_t errCode);
     static void NapiThrow(napi_env env, int32_t errCode, std::string &msg);
+    static void NapiThrowLegacy(napi_env env, int32_t errCode);
+    static void NapiThrowLegacy(napi_env env, int32_t errCode, std::string &msg);
+    static void SetParamErrorMsg(const std::string &msg);
+    static std::string GetParamErrorMsg();
+    static void ClearParamErrorMsg();
+    static void NapiThrowWithParamError(napi_env env, int32_t errCode);
+    static napi_value CreateErrorValueLegacy(napi_env env, int32_t errCode, bool newType);
+    static napi_value CreateErrorValueLegacy(napi_env env, int32_t errCode, std::string &msg);
     static napi_value NapiReturnCapErrCb(napi_env env, napi_callback_info info);
     static napi_value NapiReturnCapErr(napi_env env, napi_callback_info info);
     static napi_value NapiReturnFalseCb(napi_env env, napi_callback_info info);
@@ -2054,6 +2102,18 @@ public:
         napi_value &result);
     static int32_t GetOsAccountLocalIdFromUid(const int32_t uid, int32_t &id);
     static napi_value SetNotificationSettings(const napi_env &env, uint32_t slotFlags, napi_value &result);
+    static void HistogramBoolReport(const std::string &name, const bool isSuccess);
+
+    /**
+     * @brief Sets a js object by specified NotificationClassification object
+     *
+     * @param env Indicates the environment that the API is invoked under
+     * @param data Indicates a NotificationClassification object to be converted
+     * @param result Indicates a js object to be set
+     * @return Returns the null object if success, returns the null value otherwise
+     */
+    static napi_value SetNotificationClassification(
+        const napi_env &env, const NotificationClassification &data, napi_value &result);
 private:
     static const int32_t ARGS_ONE = 1;
     static const int32_t ARGS_TWO = 2;
@@ -2066,6 +2126,13 @@ private:
         const napi_env &env, const napi_value &value, const char* name, NotificationConstant::FlagStatus &result);
     static napi_value GetNotificationFlagsInfo(
         const napi_env &env, const napi_value &value, std::shared_ptr<NotificationFlags> &result);
+    static napi_value GetVibrationValues(
+        const napi_env &env, const napi_value &value, NotificationSlot &slot);
+    static napi_value GetSubscriberSlotTypeElement(
+        const napi_env &env, const napi_value &nSlotType, NotificationSubscribeInfo &subscriberInfo);
+    static napi_value GetUnifiedGroupStringProperty(const napi_env &env, const napi_value &info,
+        const char *propName, std::shared_ptr<NotificationUnifiedGroupInfo> &groupInfo,
+        void (NotificationUnifiedGroupInfo::*setter)(const std::string &));
     static const char *GetPropertyNameByContentType(ContentType type);
     static napi_value NapiReturnFalseCbInner(napi_env env, napi_callback_info info, bool newType);
     static napi_value GetNotificationGeofenceByLongitude(const napi_env &env, const napi_value &value,
@@ -2098,6 +2165,9 @@ private:
         std::shared_ptr<NotificationTrigger> &notificationTrigger);
     static napi_value GetNotificationTriggerDisplayTime(const napi_env &env, const napi_value &value,
         std::shared_ptr<NotificationTrigger> &notificationTrigger);
+    static napi_value GetRingtoneStringProperty(const napi_env &env, const napi_value &value,
+        const char *propName, NotificationRingtoneInfo &ringtoneInfo,
+        void (NotificationRingtoneInfo::*setter)(const std::string &));
 };
 }  // namespace NotificationNapi
 }  // namespace OHOS

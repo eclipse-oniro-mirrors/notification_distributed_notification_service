@@ -17,7 +17,6 @@
 #include <fuzzer/FuzzedDataProvider.h>
 #include "advanced_notification_service.h"
 #include "ans_permission_def.h"
-#include "ans_result_data_synchronizer.h"
 #include "mock_notification_request.h"
 
 namespace OHOS {
@@ -30,11 +29,17 @@ namespace Notification {
         std::string label = fuzzData->ConsumeRandomLengthString();
         std::string instanceKey = fuzzData->ConsumeRandomLengthString();
         service->Cancel(notificationId, label, instanceKey);
-        sptr<AnsResultDataSynchronizerImpl> synchronizer = new AnsResultDataSynchronizerImpl();
-        if (service->Cancel(notificationId, label, instanceKey,
-            iface_cast<IAnsResultDataSynchronizer>(synchronizer->AsObject())) == ERR_OK) {
-            synchronizer->Wait();
+        // publish first so the cancel-below can hit the record-found branch:
+        // Cancel matches by the request's own (bundle, uid, label, id)
+        sptr<NotificationRequest> request = ObjectBuilder<NotificationRequest>::Build(fuzzData);
+        if (request != nullptr) {
+            request->SetNotificationId(notificationId);
+            request->SetLabel(label);
+            service->Publish(label, request);
+            service->Cancel(notificationId, label, instanceKey);
         }
+        service->Cancel(INT32_MIN, "", instanceKey);
+        service->Cancel(INT32_MAX, "\xe6\xb5\x8b\xe8\xaf\x95\xe6\xa0\x87\xe7\xad\xbe", instanceKey);
         return true;
     }
 }
@@ -52,7 +57,6 @@ extern "C" int LLVMFuzzerTestOneInput(const uint8_t* data, size_t size)
     };
     MockRandomToken(&fdp, requestPermission);
     OHOS::Notification::DoSomethingInterestingWithMyAPI(&fdp);
-    constexpr int sleepMs = 1000;
-    std::this_thread::sleep_for(std::chrono::milliseconds(sleepMs));
+    ENSURE_ANS_SERVICE_CLEANED_AT_EXIT();
     return 0;
 }

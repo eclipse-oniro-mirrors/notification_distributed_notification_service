@@ -101,12 +101,19 @@ enum ErrorCode : uint32_t {
     ERR_ANS_NO_CUSTOM_RINGTONE_INFO,
     ERR_ANS_GEOFENCE_ENABLED,
     ERR_ANS_GEOFENCE_EXCEEDED,
+    ERR_ANS_VOICE_SUMMARY_COUNT_EXCEEDED,
     ERR_ANS_DEVICE_NOT_SUPPORT,
     ERR_ANS_INVALID_BUNDLE_OPTION,
     ERR_ANS_NOT_IMPL_EXTENSIONABILITY,
     ERR_ANS_GEOFENCING_OPERATION_TIMEOUT,
     ERR_ANS_ERROR_LOCATION_CLOSED,
     ERR_ANS_AWARNESS_SUGGESTIONS_CLOSED,
+    ERR_ANS_NOTIFICATION_SNOOZE_NOTALLOWED,
+    ERR_ANS_CUSTOM_EXTENSION_EXISTS_CHECK_FAILED,
+    ERR_ANS_CUSTOM_EXTENSION_RIGHTS_CHECK_FAILED,
+    ERR_ANS_USER_NOT_EXIST,
+    ERR_ANS_ADMIN_SYSTEM_LIVE_VIEW_NOT_REMOVABLE,
+    ERR_ANS_ADMIN_NOTIFICATION_USER_DELETABLE_ONLY,
 };
 
 enum ReminderErrorCode : uint32_t {
@@ -129,6 +136,7 @@ extern std::string PARAMETER_VERIFICATION_FAILED;
 // Common error code
 const uint32_t ERROR_PERMISSION_DENIED = 201;          // No permission to call the interface.
 const uint32_t ERROR_NOT_SYSTEM_APP    = 202;          // Not system application to call the interface.
+const uint32_t ERROR_ENTERPRISE_POLICY_PROHIBITED = 203; // Prohibited by enterprise management policies.
 const uint32_t ERROR_PARAM_INVALID     = 401;          // Invalid input parameter.
 const uint32_t ERROR_SYSTEM_CAP_ERROR  = 801;          // The specified SystemCapability names was not found.
 
@@ -165,12 +173,12 @@ const int32_t ERROR_GEOFENCE_ENABLED             = 1600025;    // Geofencing dis
 const int32_t ERROR_LOCATION_CLOSED              = 1600026;    // The location switch is off.
 const int32_t ERROR_AWARNESS_SUGGESTIONS_CLOSED  =
     1600027;    // The "Awareness & suggestions" switch of the location-based service is off.
-
+const int32_t ERR_NOTIFICATION_NOT_SUPPORT       = 1600028;    // This notification is not supported.
+const int32_t ERROR_LIVE_VIEW_EXTENSION_NOT_FOUND =
+    1600029;    // The system failed to find the ExtensionAbility instance for the custom Live View widget template.
 const int32_t ERROR_NETWORK_UNREACHABLE          = 2300007;    // Network unreachable.
 const int32_t ERROR_BUNDLE_NOT_FOUND             = 17700001;   // The specified bundle name was not found.
 
-int32_t ErrorToExternal(uint32_t errCode);
-std::string GetAnsErrMessage(uint32_t errCode, std::string defaultMsg = "");
 }  // namespace Notification
 }  // namespace OHOS
 

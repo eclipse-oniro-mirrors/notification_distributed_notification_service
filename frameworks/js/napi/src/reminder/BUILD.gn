@@ -14,13 +14,12 @@
 import("//base/notification/distributed_notification_service/notification.gni")
 import("//build/ohos.gni")
 
-cflags = []
-
 config("native_module_config") {
   visibility = [ ":*" ]
 
   include_dirs = []
 
+  cflags = []
   if (target_cpu == "arm") {
     cflags += [ "-DBINDER_IPC_32BIT" ]
   }
@@ -40,24 +39,20 @@ ohos_shared_library("reminderagent") {
   include_dirs = [ "../../include" ]
 
   configs = [ ":native_module_config" ]
+  defines = []
+
+  cflags = notification_size_opt_cflags
+  cflags_cc = [ "-fstack-protector-strong" ]
+  ldflags = notification_size_opt_ldflags
 
   sources = [
-    "../common.cpp",
-    "../common2.cpp",
-    "../common_convert_content.cpp",
-    "../common_convert_liveview.cpp",
-    "../common_convert_notification.cpp",
-    "../common_convert_request.cpp",
-    "../common_convert_trigger.cpp",
-    "../common_utils.cpp",
-    "../slot.cpp",
     "native_module.cpp",
     "publish.cpp",
     "reminder_common.cpp",
     "reminder_state_listener.cpp",
   ]
-  cflags_cc = [ "-fstack-protector-strong" ]
   deps = [
+    "${frameworks_path}/js/napi:notification_napi_common",
     "${frameworks_module_ans_path}:ans_innerkits",
     "${frameworks_module_reminder_path}:reminder_innerkits",
   ]
@@ -76,10 +71,16 @@ ohos_shared_library("reminderagent") {
     "image_framework:image",
     "ipc:ipc_single",
     "libuv:uv",
+    "ffrt:libffrt",
     "napi:ace_napi",
+    "node:node_header_notice",
     "os_account:os_account_innerkits",
     "relational_store:native_rdb",
   ]
+  if (distributed_notification_service_feature_api_metrics) {
+    external_deps += [ "api_metrics:histogrammanager" ]
+    defines += [ "ANS_FEATURE_API_METRICS_HISTOGRAM" ]
+  }
 
   relative_install_dir = "module"
   subsystem_name = "${subsystem_name}"
@@ -104,19 +105,21 @@ ohos_shared_library("reminderagentmanager") {
   ]
 
   configs = [ ":native_module_config" ]
+  defines = []
+
+  cflags = notification_size_opt_cflags
+  cflags_cc = [ "-fstack-protector-strong" ]
+  ldflags = notification_size_opt_ldflags
 
   sources = [
-    "../common.cpp",
-    "../common_utils.cpp",
     "../manager/napi_slot.cpp",
-    "../slot.cpp",
     "native_module_manager.cpp",
     "publish.cpp",
     "reminder_common.cpp",
     "reminder_state_listener.cpp",
   ]
-  cflags_cc = [ "-fstack-protector-strong" ]
   deps = [
+    "${frameworks_path}/js/napi:notification_napi_common",
     "${frameworks_module_ans_path}:ans_innerkits",
     "${frameworks_module_reminder_path}:reminder_innerkits",
   ]
@@ -135,10 +138,16 @@ ohos_shared_library("reminderagentmanager") {
     "image_framework:image",
     "ipc:ipc_single",
     "libuv:uv",
+    "ffrt:libffrt",
     "napi:ace_napi",
+    "node:node_header_notice",
     "os_account:os_account_innerkits",
     "relational_store:native_rdb",
   ]
+  if (distributed_notification_service_feature_api_metrics) {
+    external_deps += [ "api_metrics:histogrammanager" ]
+    defines += [ "ANS_FEATURE_API_METRICS_HISTOGRAM" ]
+  }
 
   relative_install_dir = "module"
   subsystem_name = "${subsystem_name}"

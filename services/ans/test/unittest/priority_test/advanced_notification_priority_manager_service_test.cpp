@@ -22,6 +22,8 @@
 #undef private
 #undef protected
 #include "ans_inner_errors.h"
+#include "ans_const_define.h"
+#include "ans_service_errors.h"
 #include "bool_wrapper.h"
 #include "mock_accesstoken_kit.h"
 
@@ -36,8 +38,19 @@ namespace Notification {
 class PriorityManagerServiceTest : public testing::Test {
 public:
     static void SetUpTestCase() {}
-    static void TearDownTestCase() {}
-    void SetUp() override {}
+    static void TearDownTestCase()
+    {
+        sptr<AdvancedNotificationService> instance = AdvancedNotificationService::GetInstance();
+        if (instance != nullptr) {
+            instance->SelfClean(false);
+        }
+    }
+    void SetUp() override
+    {
+        MockIsVerfyPermisson(true);
+        MockGetTokenTypeFlag(Security::AccessToken::ATokenTypeEnum::TOKEN_HAP);
+        MockIsSystemApp(true);
+    }
     void TearDown() override {}
 };
 
@@ -48,9 +61,6 @@ public:
  */
 HWTEST_F(PriorityManagerServiceTest, SetPriorityEnabled_0100, Function | SmallTest | Level1)
 {
-    MockIsSystemApp(true);
-    MockIsVerfyPermisson(true);
-    MockGetTokenTypeFlag(Security::AccessToken::ATokenTypeEnum::TOKEN_HAP);
     AdvancedNotificationService::GetInstance()->SetPriorityEnabled(false);
     bool enable = true;
     EXPECT_EQ(AdvancedNotificationService::GetInstance()->IsPriorityEnabled(enable), ERR_OK);
@@ -62,15 +72,14 @@ HWTEST_F(PriorityManagerServiceTest, SetPriorityEnabled_0100, Function | SmallTe
 
 /**
  * @tc.name: SetPriorityEnabled_0200
- * @tc.desc: Test SetPriorityEnabled return ERR_ANS_PERMISSION_DENIED.
+ * @tc.desc: Test SetPriorityEnabled return ERR_ANS_INNER_PERMISSION_DENIED.
  * @tc.type: FUNC
  */
 HWTEST_F(PriorityManagerServiceTest, SetPriorityEnabled_0200, Function | SmallTest | Level1)
 {
-    MockIsSystemApp(true);
     MockIsVerfyPermisson(false);
     MockGetTokenTypeFlag(Security::AccessToken::ATokenTypeEnum::TOKEN_HAP);
-    EXPECT_EQ(AdvancedNotificationService::GetInstance()->SetPriorityEnabled(false), ERR_ANS_PERMISSION_DENIED);
+    EXPECT_EQ(AdvancedNotificationService::GetInstance()->SetPriorityEnabled(false), ERR_ANS_INNER_PERMISSION_DENIED);
 }
 
 /**
@@ -80,9 +89,6 @@ HWTEST_F(PriorityManagerServiceTest, SetPriorityEnabled_0200, Function | SmallTe
  */
 HWTEST_F(PriorityManagerServiceTest, SetPriorityEnabledByBundle_0100, Function | SmallTest | Level1)
 {
-    MockIsSystemApp(true);
-    MockIsVerfyPermisson(true);
-    MockGetTokenTypeFlag(Security::AccessToken::ATokenTypeEnum::TOKEN_HAP);
     sptr<NotificationBundleOption> bundleOption = new (std::nothrow) NotificationBundleOption("bundleName", 200202);
     AdvancedNotificationService::GetInstance()->SetPriorityEnabledByBundle(bundleOption, 2);
     int32_t enableStatusInt = 1;
@@ -97,98 +103,82 @@ HWTEST_F(PriorityManagerServiceTest, SetPriorityEnabledByBundle_0100, Function |
 
 /**
  * @tc.name: SetPriorityEnabledByBundle_0200
- * @tc.desc: Test SetPriorityEnabledByBundle return ERR_ANS_PERMISSION_DENIED.
+ * @tc.desc: Test SetPriorityEnabledByBundle return ERR_ANS_INNER_PERMISSION_DENIED.
  * @tc.type: FUNC
  */
 HWTEST_F(PriorityManagerServiceTest, SetPriorityEnabledByBundle_0200, Function | SmallTest | Level1)
 {
-    MockIsSystemApp(true);
     MockIsVerfyPermisson(false);
-    MockGetTokenTypeFlag(Security::AccessToken::ATokenTypeEnum::TOKEN_HAP);
     sptr<NotificationBundleOption> bundleOption = new (std::nothrow) NotificationBundleOption("bundleName", 200202);
     EXPECT_EQ(AdvancedNotificationService::GetInstance()->SetPriorityEnabledByBundle(bundleOption, 2),
-        ERR_ANS_PERMISSION_DENIED);
+        ERR_ANS_INNER_PERMISSION_DENIED);
 }
 
 /**
  * @tc.name: SetPriorityEnabledByBundle_0300
- * @tc.desc: Test SetPriorityEnabledByBundle return ERR_ANS_INVALID_BUNDLE.
+ * @tc.desc: Test SetPriorityEnabledByBundle return ERR_ANS_INNER_INVALID_BUNDLE.
  * @tc.type: FUNC
  */
 HWTEST_F(PriorityManagerServiceTest, SetPriorityEnabledByBundle_0300, Function | SmallTest | Level1)
 {
-    MockIsSystemApp(true);
-    MockIsVerfyPermisson(true);
-    MockGetTokenTypeFlag(Security::AccessToken::ATokenTypeEnum::TOKEN_HAP);
     sptr<NotificationBundleOption> bundleOption = new (std::nothrow) NotificationBundleOption();
     bundleOption->SetBundleName("testBundleName");
     EXPECT_EQ(AdvancedNotificationService::GetInstance()->SetPriorityEnabledByBundle(bundleOption, 2),
-        ERR_ANS_INVALID_BUNDLE);
+        ERR_ANS_INNER_INVALID_BUNDLE);
 }
 
 /**
  * @tc.name: SetPriorityEnabledByBundle_0400
- * @tc.desc: Test SetPriorityEnabledByBundle return ERR_ANS_INVALID_PARAM.
+ * @tc.desc: Test SetPriorityEnabledByBundle return ERR_ANS_INNER_INVALID_PARAM.
  * @tc.type: FUNC
  */
 HWTEST_F(PriorityManagerServiceTest, SetPriorityEnabledByBundle_0400, Function | SmallTest | Level1)
 {
-    MockIsSystemApp(true);
-    MockIsVerfyPermisson(true);
-    MockGetTokenTypeFlag(Security::AccessToken::ATokenTypeEnum::TOKEN_HAP);
     sptr<NotificationBundleOption> bundleOption = new (std::nothrow) NotificationBundleOption("bundleName", 200202);
     EXPECT_EQ(AdvancedNotificationService::GetInstance()->SetPriorityEnabledByBundle(bundleOption, 3),
-        ERR_ANS_INVALID_PARAM);
+        ERR_ANS_INNER_INVALID_PARAM);
 }
 
 /**
  * @tc.name: SetPriorityEnabledByBundle_0500
- * @tc.desc: Test SetPriorityEnabledByBundle param ERR_ANS_INVALID_BUNDLE.
+ * @tc.desc: Test SetPriorityEnabledByBundle param ERR_ANS_INNER_INVALID_BUNDLE.
  * @tc.type: FUNC
  */
 HWTEST_F(PriorityManagerServiceTest, SetPriorityEnabledByBundle_0500, Function | SmallTest | Level1)
 {
-    MockIsSystemApp(true);
-    MockIsVerfyPermisson(true);
-    MockGetTokenTypeFlag(Security::AccessToken::ATokenTypeEnum::TOKEN_HAP);
     sptr<NotificationBundleOption> bundleOption = new (std::nothrow) NotificationBundleOption();
     bundleOption->SetBundleName("bundleName");
     bundleOption->SetUid(2000);
     EXPECT_EQ(AdvancedNotificationService::GetInstance()->SetPriorityEnabledByBundle(bundleOption, 2),
-        ERR_ANS_INVALID_BUNDLE);
+        ERR_ANS_INNER_INVALID_BUNDLE);
 }
 
 /**
  * @tc.name: IsPriorityEnabledByBundle_0100
- * @tc.desc: Test IsPriorityEnabledByBundle return ERR_ANS_PERMISSION_DENIED.
+ * @tc.desc: Test IsPriorityEnabledByBundle return ERR_ANS_INNER_PERMISSION_DENIED.
  * @tc.type: FUNC
  */
 HWTEST_F(PriorityManagerServiceTest, IsPriorityEnabledByBundle_0100, Function | SmallTest | Level1)
 {
-    MockIsSystemApp(true);
     MockIsVerfyPermisson(false);
-    MockGetTokenTypeFlag(Security::AccessToken::ATokenTypeEnum::TOKEN_HAP);
     sptr<NotificationBundleOption> bundleOption = new (std::nothrow) NotificationBundleOption("bundleName", 200202);
     int32_t enableStatusInt;
     EXPECT_EQ(AdvancedNotificationService::GetInstance()->IsPriorityEnabledByBundle(bundleOption, enableStatusInt),
-        ERR_ANS_PERMISSION_DENIED);
+        ERR_ANS_INNER_PERMISSION_DENIED);
 }
 
 /**
  * @tc.name: IsPriorityEnabledByBundle_0200
- * @tc.desc: Test IsPriorityEnabledByBundle return ERR_ANS_INVALID_BUNDLE.
+ * @tc.desc: Test IsPriorityEnabledByBundle return ERR_ANS_INNER_INVALID_BUNDLE.
  * @tc.type: FUNC
  */
 HWTEST_F(PriorityManagerServiceTest, IsPriorityEnabledByBundle_0200, Function | SmallTest | Level1)
 {
-    MockIsSystemApp(true);
-    MockIsVerfyPermisson(true);
-    MockGetTokenTypeFlag(Security::AccessToken::ATokenTypeEnum::TOKEN_HAP);
     int32_t enableStatusInt;
     sptr<NotificationBundleOption> bundleOption = new (std::nothrow) NotificationBundleOption();
     bundleOption->SetBundleName("testBundleName");
     EXPECT_EQ(AdvancedNotificationService::GetInstance()->IsPriorityEnabledByBundle(bundleOption, enableStatusInt),
-        ERR_ANS_INVALID_BUNDLE);
+        ERR_ANS_INNER_INVALID_BUNDLE);
 }
 
 /**
@@ -198,9 +188,6 @@ HWTEST_F(PriorityManagerServiceTest, IsPriorityEnabledByBundle_0200, Function | 
  */
 HWTEST_F(PriorityManagerServiceTest, SetBundlePriorityConfig_0100, Function | SmallTest | Level1)
 {
-    MockIsSystemApp(true);
-    MockIsVerfyPermisson(true);
-    MockGetTokenTypeFlag(Security::AccessToken::ATokenTypeEnum::TOKEN_HAP);
     sptr<NotificationBundleOption> bundleOption = new (std::nothrow) NotificationBundleOption("bundleName", 200202);
     AdvancedNotificationService::GetInstance()->SetBundlePriorityConfig(bundleOption, "keyword1\nkeyword2");
     std::string value;
@@ -211,50 +198,42 @@ HWTEST_F(PriorityManagerServiceTest, SetBundlePriorityConfig_0100, Function | Sm
 
 /**
  * @tc.name: SetBundlePriorityConfig_0200
- * @tc.desc: Test SetBundlePriorityConfig return ERR_ANS_PERMISSION_DENIED.
+ * @tc.desc: Test SetBundlePriorityConfig return ERR_ANS_INNER_PERMISSION_DENIED.
  * @tc.type: FUNC
  */
 HWTEST_F(PriorityManagerServiceTest, SetBundlePriorityConfig_0200, Function | SmallTest | Level1)
 {
-    MockIsSystemApp(true);
     MockIsVerfyPermisson(false);
-    MockGetTokenTypeFlag(Security::AccessToken::ATokenTypeEnum::TOKEN_HAP);
     sptr<NotificationBundleOption> bundleOption = new (std::nothrow) NotificationBundleOption("bundleName", 200202);
     EXPECT_EQ(AdvancedNotificationService::GetInstance()->SetBundlePriorityConfig(bundleOption, "keyword1\nkeyword2"),
-        ERR_ANS_PERMISSION_DENIED);
+        ERR_ANS_INNER_PERMISSION_DENIED);
 }
 
 /**
  * @tc.name: SetBundlePriorityConfig_0300
- * @tc.desc: Test SetBundlePriorityConfig return ERR_ANS_INVALID_BUNDLE.
+ * @tc.desc: Test SetBundlePriorityConfig return ERR_ANS_INNER_INVALID_BUNDLE.
  * @tc.type: FUNC
  */
 HWTEST_F(PriorityManagerServiceTest, SetBundlePriorityConfig_0300, Function | SmallTest | Level1)
 {
-    MockIsSystemApp(true);
-    MockIsVerfyPermisson(true);
-    MockGetTokenTypeFlag(Security::AccessToken::ATokenTypeEnum::TOKEN_HAP);
     sptr<NotificationBundleOption> bundleOption = new (std::nothrow) NotificationBundleOption();
     bundleOption->SetBundleName("testBundleName");
     EXPECT_EQ(AdvancedNotificationService::GetInstance()->SetBundlePriorityConfig(bundleOption, "keyword1\nkeyword2"),
-        ERR_ANS_INVALID_BUNDLE);
+        ERR_ANS_INNER_INVALID_BUNDLE);
 }
 
 /**
  * @tc.name: SetBundlePriorityConfig_0400
- * @tc.desc: Test SetBundlePriorityConfig param ERR_ANS_INVALID_BUNDLE.
+ * @tc.desc: Test SetBundlePriorityConfig param ERR_ANS_INNER_INVALID_BUNDLE.
  * @tc.type: FUNC
  */
 HWTEST_F(PriorityManagerServiceTest, SetBundlePriorityConfig_0400, Function | SmallTest | Level1)
 {
-    MockIsSystemApp(true);
-    MockIsVerfyPermisson(true);
-    MockGetTokenTypeFlag(Security::AccessToken::ATokenTypeEnum::TOKEN_HAP);
     sptr<NotificationBundleOption> bundleOption = new (std::nothrow) NotificationBundleOption();
     bundleOption->SetBundleName("bundleName");
     bundleOption->SetUid(2000);
     EXPECT_EQ(AdvancedNotificationService::GetInstance()->SetBundlePriorityConfig(bundleOption, ""),
-        ERR_ANS_INVALID_BUNDLE);
+        ERR_ANS_INNER_INVALID_BUNDLE);
 }
 
 /**
@@ -264,8 +243,6 @@ HWTEST_F(PriorityManagerServiceTest, SetBundlePriorityConfig_0400, Function | Sm
  */
 HWTEST_F(PriorityManagerServiceTest, SetBundlePriorityConfigInner_0100, Function | SmallTest | Level1)
 {
-    MockIsSystemApp(true);
-    MockIsVerfyPermisson(true);
     MockGetTokenTypeFlag(Security::AccessToken::ATokenTypeEnum::TOKEN_HAP);
     sptr<NotificationBundleOption> bundleOption = new (std::nothrow) NotificationBundleOption("bundleName", 200202);
     EXPECT_EQ(AdvancedNotificationService::GetInstance()->SetBundlePriorityConfig(bundleOption, ""), ERR_OK);
@@ -273,35 +250,30 @@ HWTEST_F(PriorityManagerServiceTest, SetBundlePriorityConfigInner_0100, Function
 
 /**
  * @tc.name: GetBundlePriorityConfig_0100
- * @tc.desc: Test GetBundlePriorityConfig return ERR_ANS_PERMISSION_DENIED.
+ * @tc.desc: Test GetBundlePriorityConfig return ERR_ANS_INNER_PERMISSION_DENIED.
  * @tc.type: FUNC
  */
 HWTEST_F(PriorityManagerServiceTest, GetBundlePriorityConfig_0100, Function | SmallTest | Level1)
 {
-    MockIsSystemApp(true);
     MockIsVerfyPermisson(false);
-    MockGetTokenTypeFlag(Security::AccessToken::ATokenTypeEnum::TOKEN_HAP);
     sptr<NotificationBundleOption> bundleOption = new (std::nothrow) NotificationBundleOption("bundleName", 200202);
     std::string value;
     EXPECT_EQ(AdvancedNotificationService::GetInstance()->GetBundlePriorityConfig(bundleOption, value),
-        ERR_ANS_PERMISSION_DENIED);
+        ERR_ANS_INNER_PERMISSION_DENIED);
 }
 
 /**
  * @tc.name: GetBundlePriorityConfig_0200
- * @tc.desc: Test GetBundlePriorityConfig return ERR_ANS_INVALID_BUNDLE.
+ * @tc.desc: Test GetBundlePriorityConfig return ERR_ANS_INNER_INVALID_BUNDLE.
  * @tc.type: FUNC
  */
 HWTEST_F(PriorityManagerServiceTest, GetBundlePriorityConfig_0200, Function | SmallTest | Level1)
 {
-    MockIsSystemApp(true);
-    MockIsVerfyPermisson(true);
-    MockGetTokenTypeFlag(Security::AccessToken::ATokenTypeEnum::TOKEN_HAP);
     std::string value;
     sptr<NotificationBundleOption> bundleOption = new (std::nothrow) NotificationBundleOption();
     bundleOption->SetBundleName("testBundleName");
     EXPECT_EQ(AdvancedNotificationService::GetInstance()->GetBundlePriorityConfig(bundleOption, value),
-        ERR_ANS_INVALID_BUNDLE);
+        ERR_ANS_INNER_INVALID_BUNDLE);
 }
 
 /**
@@ -311,12 +283,10 @@ HWTEST_F(PriorityManagerServiceTest, GetBundlePriorityConfig_0200, Function | Sm
  */
 HWTEST_F(PriorityManagerServiceTest, TriggerUpdatePriorityType_0100, Function | SmallTest | Level1)
 {
-    MockIsSystemApp(true);
-    MockIsVerfyPermisson(true);
-    MockGetTokenTypeFlag(Security::AccessToken::ATokenTypeEnum::TOKEN_HAP);
     sptr<NotificationRequest> request = new (std::nothrow) NotificationRequest();
     request->SetInnerPriorityNotificationType(NotificationConstant::PriorityNotificationType::PAYMENT_DUE);
-    EXPECT_EQ(AdvancedNotificationService::GetInstance()->TriggerUpdatePriorityType(request), ERR_ANS_INVALID_PARAM);
+    EXPECT_EQ(AdvancedNotificationService::GetInstance()->TriggerUpdatePriorityType(request),
+        ERR_ANS_INNER_INVALID_PARAM);
 }
 
 /**
@@ -326,9 +296,6 @@ HWTEST_F(PriorityManagerServiceTest, TriggerUpdatePriorityType_0100, Function | 
  */
 HWTEST_F(PriorityManagerServiceTest, TriggerUpdatePriorityType_0200, Function | SmallTest | Level1)
 {
-    MockIsSystemApp(true);
-    MockIsVerfyPermisson(true);
-    MockGetTokenTypeFlag(Security::AccessToken::ATokenTypeEnum::TOKEN_HAP);
     sptr<NotificationRequest> request = new (std::nothrow) NotificationRequest(10001);
     std::shared_ptr<NotificationRecord> record = std::make_shared<NotificationRecord>();
     record->request = request;
@@ -342,17 +309,15 @@ HWTEST_F(PriorityManagerServiceTest, TriggerUpdatePriorityType_0200, Function | 
 
 /**
  * @tc.name: TriggerUpdatePriorityType_0300
- * @tc.desc: Test TriggerUpdatePriorityType return ERR_ANS_PERMISSION_DENIED.
+ * @tc.desc: Test TriggerUpdatePriorityType return ERR_ANS_INNER_PERMISSION_DENIED.
  * @tc.type: FUNC
  */
 HWTEST_F(PriorityManagerServiceTest, TriggerUpdatePriorityType_0300, Function | SmallTest | Level1)
 {
-    MockIsSystemApp(true);
     MockIsVerfyPermisson(false);
-    MockGetTokenTypeFlag(Security::AccessToken::ATokenTypeEnum::TOKEN_HAP);
     sptr<NotificationRequest> request = new (std::nothrow) NotificationRequest();
     EXPECT_EQ(AdvancedNotificationService::GetInstance()->TriggerUpdatePriorityType(request),
-        ERR_ANS_PERMISSION_DENIED);
+        ERR_ANS_INNER_PERMISSION_DENIED);
 }
 
 /**
@@ -362,9 +327,6 @@ HWTEST_F(PriorityManagerServiceTest, TriggerUpdatePriorityType_0300, Function | 
  */
 HWTEST_F(PriorityManagerServiceTest, TriggerUpdatePriorityType_0400, Function | SmallTest | Level1)
 {
-    MockIsSystemApp(true);
-    MockIsVerfyPermisson(true);
-    MockGetTokenTypeFlag(Security::AccessToken::ATokenTypeEnum::TOKEN_HAP);
     sptr<NotificationRequest> request = new (std::nothrow) NotificationRequest(10001);
     sptr<Notification> notification = new (std::nothrow) Notification(nullptr);
     notification->SetKey(request->GetBaseKey(""));
@@ -372,7 +334,8 @@ HWTEST_F(PriorityManagerServiceTest, TriggerUpdatePriorityType_0400, Function | 
     record->notification = notification;
     record->request = request;
     AdvancedNotificationService::GetInstance()->AddToNotificationList(record);
-    EXPECT_EQ(AdvancedNotificationService::GetInstance()->TriggerUpdatePriorityType(request), ERR_ANS_INVALID_PARAM);
+    EXPECT_EQ(AdvancedNotificationService::GetInstance()->TriggerUpdatePriorityType(request),
+        ERR_ANS_INNER_INVALID_PARAM);
     AdvancedNotificationService::GetInstance()->RemoveNotificationList(record);
 }
 
@@ -410,54 +373,46 @@ HWTEST_F(PriorityManagerServiceTest, GetRequestsFromNotification_0100, Function 
 
 /**
  * @tc.name: SetPriorityEnabledByBundles_0100
- * @tc.desc: Test SetPriorityEnabledByBundles ERR_ANS_PERMISSION_DENIED.
+ * @tc.desc: Test SetPriorityEnabledByBundles ERR_ANS_INNER_PERMISSION_DENIED.
  * @tc.type: FUNC
  */
 HWTEST_F(PriorityManagerServiceTest, SetPriorityEnabledByBundles_0100, Function | SmallTest | Level1)
 {
-    MockIsSystemApp(true);
     MockIsVerfyPermisson(false);
-    MockGetTokenTypeFlag(Security::AccessToken::ATokenTypeEnum::TOKEN_HAP);
     std::map<sptr<NotificationBundleOption>, bool> priorityEnable;
     EXPECT_EQ(AdvancedNotificationService::GetInstance()->SetPriorityEnabledByBundles(priorityEnable),
-        ERR_ANS_PERMISSION_DENIED);
+        ERR_ANS_INNER_PERMISSION_DENIED);
 }
 
 /**
  * @tc.name: SetPriorityEnabledByBundles_0200
- * @tc.desc: Test SetPriorityEnabledByBundles param ERR_ANS_INVALID_BUNDLE.
+ * @tc.desc: Test SetPriorityEnabledByBundles param ERR_ANS_INNER_INVALID_BUNDLE.
  * @tc.type: FUNC
  */
 HWTEST_F(PriorityManagerServiceTest, SetPriorityEnabledByBundles_0200, Function | SmallTest | Level1)
 {
-    MockIsSystemApp(true);
-    MockIsVerfyPermisson(true);
-    MockGetTokenTypeFlag(Security::AccessToken::ATokenTypeEnum::TOKEN_HAP);
     sptr<NotificationBundleOption> bundleOption = new (std::nothrow) NotificationBundleOption();
     bundleOption->SetBundleName("testBundleName");
     std::map<sptr<NotificationBundleOption>, bool> priorityEnable;
     priorityEnable[bundleOption] = false;
     EXPECT_EQ(AdvancedNotificationService::GetInstance()->SetPriorityEnabledByBundles(priorityEnable),
-        ERR_ANS_INVALID_BUNDLE);
+        ERR_ANS_INNER_INVALID_BUNDLE);
 }
 
 /**
  * @tc.name: SetPriorityEnabledByBundles_0300
- * @tc.desc: Test SetPriorityEnabledByBundles param ERR_ANS_INVALID_BUNDLE.
+ * @tc.desc: Test SetPriorityEnabledByBundles param ERR_ANS_INNER_INVALID_BUNDLE.
  * @tc.type: FUNC
  */
 HWTEST_F(PriorityManagerServiceTest, SetPriorityEnabledByBundles_0300, Function | SmallTest | Level1)
 {
-    MockIsSystemApp(true);
-    MockIsVerfyPermisson(true);
-    MockGetTokenTypeFlag(Security::AccessToken::ATokenTypeEnum::TOKEN_HAP);
     sptr<NotificationBundleOption> bundleOption = new (std::nothrow) NotificationBundleOption();
     bundleOption->SetBundleName("bundleName");
     bundleOption->SetUid(2000);
     std::map<sptr<NotificationBundleOption>, bool> priorityEnable;
     priorityEnable[bundleOption] = true;
     EXPECT_EQ(AdvancedNotificationService::GetInstance()->SetPriorityEnabledByBundles(priorityEnable),
-        ERR_ANS_INVALID_BUNDLE);
+        ERR_ANS_INNER_INVALID_BUNDLE);
 }
 
 /**
@@ -467,9 +422,6 @@ HWTEST_F(PriorityManagerServiceTest, SetPriorityEnabledByBundles_0300, Function 
  */
 HWTEST_F(PriorityManagerServiceTest, SetPriorityEnabledByBundles_0400, Function | SmallTest | Level1)
 {
-    MockIsSystemApp(true);
-    MockIsVerfyPermisson(true);
-    MockGetTokenTypeFlag(Security::AccessToken::ATokenTypeEnum::TOKEN_HAP);
     sptr<NotificationBundleOption> bundleOption = new (std::nothrow) NotificationBundleOption();
     bundleOption->SetBundleName("bundleName");
     std::map<sptr<NotificationBundleOption>, bool> priorityEnable;
@@ -479,49 +431,41 @@ HWTEST_F(PriorityManagerServiceTest, SetPriorityEnabledByBundles_0400, Function 
 
 /**
  * @tc.name: GetPriorityEnabledByBundles_0100
- * @tc.desc: Test GetPriorityEnabledByBundles ERR_ANS_PERMISSION_DENIED.
+ * @tc.desc: Test GetPriorityEnabledByBundles ERR_ANS_INNER_PERMISSION_DENIED.
  * @tc.type: FUNC
  */
 HWTEST_F(PriorityManagerServiceTest, GetPriorityEnabledByBundles_0100, Function | SmallTest | Level1)
 {
-    MockIsSystemApp(true);
     MockIsVerfyPermisson(false);
-    MockGetTokenTypeFlag(Security::AccessToken::ATokenTypeEnum::TOKEN_HAP);
     std::map<sptr<NotificationBundleOption>, bool> priorityEnable;
     std::vector<sptr<NotificationBundleOption>> bundleOptions;
     EXPECT_EQ(AdvancedNotificationService::GetInstance()->GetPriorityEnabledByBundles(bundleOptions, priorityEnable),
-        ERR_ANS_PERMISSION_DENIED);
+        ERR_ANS_INNER_PERMISSION_DENIED);
 }
 
 /**
  * @tc.name: GetPriorityEnabledByBundles_0200
- * @tc.desc: Test GetPriorityEnabledByBundles param ERR_ANS_INVALID_BUNDLE.
+ * @tc.desc: Test GetPriorityEnabledByBundles param ERR_ANS_INNER_INVALID_BUNDLE.
  * @tc.type: FUNC
  */
 HWTEST_F(PriorityManagerServiceTest, GetPriorityEnabledByBundles_0200, Function | SmallTest | Level1)
 {
-    MockIsSystemApp(true);
-    MockIsVerfyPermisson(true);
-    MockGetTokenTypeFlag(Security::AccessToken::ATokenTypeEnum::TOKEN_HAP);
     sptr<NotificationBundleOption> bundleOption = new (std::nothrow) NotificationBundleOption();
     bundleOption->SetBundleName("testBundleName");
     std::map<sptr<NotificationBundleOption>, bool> priorityEnable;
     std::vector<sptr<NotificationBundleOption>> bundleOptions;
     bundleOptions.emplace_back(bundleOption);
     EXPECT_EQ(AdvancedNotificationService::GetInstance()->GetPriorityEnabledByBundles(bundleOptions, priorityEnable),
-        ERR_ANS_INVALID_BUNDLE);
+        ERR_ANS_INNER_INVALID_BUNDLE);
 }
 
 /**
  * @tc.name: GetPriorityEnabledByBundles_0300
- * @tc.desc: Test GetPriorityEnabledByBundles param ERR_ANS_INVALID_BUNDLE.
+ * @tc.desc: Test GetPriorityEnabledByBundles param ERR_ANS_INNER_INVALID_BUNDLE.
  * @tc.type: FUNC
  */
 HWTEST_F(PriorityManagerServiceTest, GetPriorityEnabledByBundles_0300, Function | SmallTest | Level1)
 {
-    MockIsSystemApp(true);
-    MockIsVerfyPermisson(true);
-    MockGetTokenTypeFlag(Security::AccessToken::ATokenTypeEnum::TOKEN_HAP);
     sptr<NotificationBundleOption> bundleOption = new (std::nothrow) NotificationBundleOption();
     bundleOption->SetBundleName("bundleName");
     bundleOption->SetUid(2000);
@@ -529,7 +473,7 @@ HWTEST_F(PriorityManagerServiceTest, GetPriorityEnabledByBundles_0300, Function 
     std::vector<sptr<NotificationBundleOption>> bundleOptions;
     bundleOptions.emplace_back(bundleOption);
     EXPECT_EQ(AdvancedNotificationService::GetInstance()->GetPriorityEnabledByBundles(bundleOptions, priorityEnable),
-        ERR_ANS_INVALID_BUNDLE);
+        ERR_ANS_INNER_INVALID_BUNDLE);
 }
 
 /**
@@ -539,9 +483,6 @@ HWTEST_F(PriorityManagerServiceTest, GetPriorityEnabledByBundles_0300, Function 
  */
 HWTEST_F(PriorityManagerServiceTest, GetPriorityEnabledByBundles_0400, Function | SmallTest | Level1)
 {
-    MockIsSystemApp(true);
-    MockIsVerfyPermisson(true);
-    MockGetTokenTypeFlag(Security::AccessToken::ATokenTypeEnum::TOKEN_HAP);
     sptr<NotificationBundleOption> bundleOption = new (std::nothrow) NotificationBundleOption();
     bundleOption->SetBundleName("bundleName");
     std::map<sptr<NotificationBundleOption>, bool> priorityEnable;
@@ -553,17 +494,15 @@ HWTEST_F(PriorityManagerServiceTest, GetPriorityEnabledByBundles_0400, Function 
 
 /**
  * @tc.name: SetPriorityIntelligentEnabled_0100
- * @tc.desc: Test SetPriorityIntelligentEnabled ERR_ANS_PERMISSION_DENIED.
+ * @tc.desc: Test SetPriorityIntelligentEnabled ERR_ANS_INNER_PERMISSION_DENIED.
  * @tc.type: FUNC
  */
 HWTEST_F(PriorityManagerServiceTest, SetPriorityIntelligentEnabled_0100, Function | SmallTest | Level1)
 {
-    MockIsSystemApp(true);
     MockIsVerfyPermisson(false);
-    MockGetTokenTypeFlag(Security::AccessToken::ATokenTypeEnum::TOKEN_HAP);
     bool enabled = true;
     EXPECT_EQ(AdvancedNotificationService::GetInstance()->SetPriorityIntelligentEnabled(enabled),
-        ERR_ANS_PERMISSION_DENIED);
+        ERR_ANS_INNER_PERMISSION_DENIED);
 }
 
 /**
@@ -574,12 +513,9 @@ HWTEST_F(PriorityManagerServiceTest, SetPriorityIntelligentEnabled_0100, Functio
 HWTEST_F(PriorityManagerServiceTest, SetPriorityIntelligentEnabled_0200, Function | SmallTest | Level1)
 {
     MockQueryForgroundOsAccountId(false, 3);
-    MockIsSystemApp(true);
-    MockIsVerfyPermisson(true);
-    MockGetTokenTypeFlag(Security::AccessToken::ATokenTypeEnum::TOKEN_HAP);
     bool enabled = true;
     EXPECT_EQ(AdvancedNotificationService::GetInstance()->SetPriorityIntelligentEnabled(enabled),
-        ERR_ANS_PREFERENCES_NOTIFICATION_DB_OPERATION_FAILED);
+        ERR_ANS_INNER_PREFERENCES_NOTIFICATION_DB_OPERATION_FAILED);
     MockQueryForgroundOsAccountId(true, 0);
 }
 
@@ -590,8 +526,6 @@ HWTEST_F(PriorityManagerServiceTest, SetPriorityIntelligentEnabled_0200, Functio
  */
 HWTEST_F(PriorityManagerServiceTest, SetPriorityIntelligentEnabled_0300, Function | SmallTest | Level1)
 {
-    MockIsSystemApp(true);
-    MockIsVerfyPermisson(true);
     MockGetTokenTypeFlag(Security::AccessToken::ATokenTypeEnum::TOKEN_HAP);
     bool enabled = true;
     EXPECT_EQ(AdvancedNotificationService::GetInstance()->SetPriorityIntelligentEnabled(enabled), ERR_OK);
@@ -599,17 +533,15 @@ HWTEST_F(PriorityManagerServiceTest, SetPriorityIntelligentEnabled_0300, Functio
 
 /**
  * @tc.name: IsPriorityIntelligentEnabled_0100
- * @tc.desc: Test IsPriorityIntelligentEnabled ERR_ANS_PERMISSION_DENIED.
+ * @tc.desc: Test IsPriorityIntelligentEnabled ERR_ANS_INNER_PERMISSION_DENIED.
  * @tc.type: FUNC
  */
 HWTEST_F(PriorityManagerServiceTest, IsPriorityIntelligentEnabled_0100, Function | SmallTest | Level1)
 {
-    MockIsSystemApp(true);
     MockIsVerfyPermisson(false);
-    MockGetTokenTypeFlag(Security::AccessToken::ATokenTypeEnum::TOKEN_HAP);
     bool enabled = true;
     EXPECT_EQ(AdvancedNotificationService::GetInstance()->IsPriorityIntelligentEnabled(enabled),
-        ERR_ANS_PERMISSION_DENIED);
+        ERR_ANS_INNER_PERMISSION_DENIED);
 }
 
 /**
@@ -620,12 +552,9 @@ HWTEST_F(PriorityManagerServiceTest, IsPriorityIntelligentEnabled_0100, Function
 HWTEST_F(PriorityManagerServiceTest, IsPriorityIntelligentEnabled_0200, Function | SmallTest | Level1)
 {
     MockQueryForgroundOsAccountId(false, 3);
-    MockIsSystemApp(true);
-    MockIsVerfyPermisson(true);
-    MockGetTokenTypeFlag(Security::AccessToken::ATokenTypeEnum::TOKEN_HAP);
     bool enabled = true;
     EXPECT_EQ(AdvancedNotificationService::GetInstance()->IsPriorityIntelligentEnabled(enabled),
-        ERR_ANS_PREFERENCES_NOTIFICATION_DB_OPERATION_FAILED);
+        ERR_ANS_INNER_PREFERENCES_NOTIFICATION_DB_OPERATION_FAILED);
     MockQueryForgroundOsAccountId(true, 0);
 }
 
@@ -636,8 +565,6 @@ HWTEST_F(PriorityManagerServiceTest, IsPriorityIntelligentEnabled_0200, Function
  */
 HWTEST_F(PriorityManagerServiceTest, IsPriorityIntelligentEnabled_0300, Function | SmallTest | Level1)
 {
-    MockIsSystemApp(true);
-    MockIsVerfyPermisson(true);
     MockGetTokenTypeFlag(Security::AccessToken::ATokenTypeEnum::TOKEN_HAP);
     bool enabled = true;
     EXPECT_EQ(AdvancedNotificationService::GetInstance()->IsPriorityIntelligentEnabled(enabled), ERR_OK);
@@ -645,72 +572,61 @@ HWTEST_F(PriorityManagerServiceTest, IsPriorityIntelligentEnabled_0300, Function
 
 /**
  * @tc.name: SetPriorityStrategyByBundles_0100
- * @tc.desc: Test SetPriorityStrategyByBundles ERR_ANS_PERMISSION_DENIED.
+ * @tc.desc: Test SetPriorityStrategyByBundles ERR_ANS_INNER_PERMISSION_DENIED.
  * @tc.type: FUNC
  */
 HWTEST_F(PriorityManagerServiceTest, SetPriorityStrategyByBundles_0100, Function | SmallTest | Level1)
 {
-    MockIsSystemApp(true);
     MockIsVerfyPermisson(false);
-    MockGetTokenTypeFlag(Security::AccessToken::ATokenTypeEnum::TOKEN_HAP);
     std::map<sptr<NotificationBundleOption>, int64_t> strategies;
     EXPECT_EQ(AdvancedNotificationService::GetInstance()->SetPriorityStrategyByBundles(strategies),
-        ERR_ANS_PERMISSION_DENIED);
+        ERR_ANS_INNER_PERMISSION_DENIED);
 }
 
 /**
  * @tc.name: SetPriorityStrategyByBundles_0200
- * @tc.desc: Test SetPriorityStrategyByBundles ERR_ANS_INVALID_BUNDLE.
+ * @tc.desc: Test SetPriorityStrategyByBundles ERR_ANS_INNER_INVALID_BUNDLE.
  * @tc.type: FUNC
  */
 HWTEST_F(PriorityManagerServiceTest, SetPriorityStrategyByBundles_0200, Function | SmallTest | Level1)
 {
-    MockIsSystemApp(true);
-    MockIsVerfyPermisson(true);
-    MockGetTokenTypeFlag(Security::AccessToken::ATokenTypeEnum::TOKEN_HAP);
     sptr<NotificationBundleOption> bundleOption = new (std::nothrow) NotificationBundleOption();
     bundleOption->SetBundleName("bundleName");
     bundleOption->SetUid(2000);
     std::map<sptr<NotificationBundleOption>, int64_t> strategies;
     strategies[bundleOption] = 32;
     EXPECT_EQ(AdvancedNotificationService::GetInstance()->SetPriorityStrategyByBundles(strategies),
-        ERR_ANS_INVALID_BUNDLE);
+        ERR_ANS_INNER_INVALID_BUNDLE);
 }
 
 /**
  * @tc.name: SetPriorityStrategyByBundles_0300
- * @tc.desc: Test SetPriorityStrategyByBundles ERR_ANS_INVALID_PARAM.
+ * @tc.desc: Test SetPriorityStrategyByBundles ERR_ANS_INNER_INVALID_PARAM.
  * @tc.type: FUNC
  */
 HWTEST_F(PriorityManagerServiceTest, SetPriorityStrategyByBundles_0300, Function | SmallTest | Level1)
 {
-    MockIsSystemApp(true);
-    MockIsVerfyPermisson(true);
-    MockGetTokenTypeFlag(Security::AccessToken::ATokenTypeEnum::TOKEN_HAP);
     sptr<NotificationBundleOption> bundleOption = new (std::nothrow) NotificationBundleOption();
     bundleOption->SetBundleName("bundleName");
     std::map<sptr<NotificationBundleOption>, int64_t> strategies;
     strategies[bundleOption] = -1;
     EXPECT_EQ(AdvancedNotificationService::GetInstance()->SetPriorityStrategyByBundles(strategies),
-        ERR_ANS_INVALID_PARAM);
+        ERR_ANS_INNER_INVALID_PARAM);
 }
 
 /**
  * @tc.name: SetPriorityStrategyByBundles_0400
- * @tc.desc: Test SetPriorityStrategyByBundles ERR_ANS_INVALID_BUNDLE.
+ * @tc.desc: Test SetPriorityStrategyByBundles ERR_ANS_INNER_INVALID_BUNDLE.
  * @tc.type: FUNC
  */
 HWTEST_F(PriorityManagerServiceTest, SetPriorityStrategyByBundles_0400, Function | SmallTest | Level1)
 {
-    MockIsSystemApp(true);
-    MockIsVerfyPermisson(true);
-    MockGetTokenTypeFlag(Security::AccessToken::ATokenTypeEnum::TOKEN_HAP);
     sptr<NotificationBundleOption> bundleOption = new (std::nothrow) NotificationBundleOption();
     bundleOption->SetBundleName("testBundleName");
     std::map<sptr<NotificationBundleOption>, int64_t> strategies;
     strategies[bundleOption] = 32;
     EXPECT_EQ(AdvancedNotificationService::GetInstance()->SetPriorityStrategyByBundles(strategies),
-        ERR_ANS_INVALID_BUNDLE);
+        ERR_ANS_INNER_INVALID_BUNDLE);
 }
 
 /**
@@ -720,9 +636,6 @@ HWTEST_F(PriorityManagerServiceTest, SetPriorityStrategyByBundles_0400, Function
  */
 HWTEST_F(PriorityManagerServiceTest, SetPriorityStrategyByBundles_0500, Function | SmallTest | Level1)
 {
-    MockIsSystemApp(true);
-    MockIsVerfyPermisson(true);
-    MockGetTokenTypeFlag(Security::AccessToken::ATokenTypeEnum::TOKEN_HAP);
     sptr<NotificationBundleOption> bundleOption = new (std::nothrow) NotificationBundleOption();
     bundleOption->SetBundleName("bundleName");
     std::map<sptr<NotificationBundleOption>, int64_t> strategies;
@@ -732,30 +645,25 @@ HWTEST_F(PriorityManagerServiceTest, SetPriorityStrategyByBundles_0500, Function
 
 /**
  * @tc.name: GetPriorityStrategyByBundles_0100
- * @tc.desc: Test GetPriorityStrategyByBundles ERR_ANS_PERMISSION_DENIED.
+ * @tc.desc: Test GetPriorityStrategyByBundles ERR_ANS_INNER_PERMISSION_DENIED.
  * @tc.type: FUNC
  */
 HWTEST_F(PriorityManagerServiceTest, GetPriorityStrategyByBundles_0100, Function | SmallTest | Level1)
 {
-    MockIsSystemApp(true);
     MockIsVerfyPermisson(false);
-    MockGetTokenTypeFlag(Security::AccessToken::ATokenTypeEnum::TOKEN_HAP);
     std::map<sptr<NotificationBundleOption>, int64_t> strategies;
     std::vector<sptr<NotificationBundleOption>> bundleOptions;
     EXPECT_EQ(AdvancedNotificationService::GetInstance()->GetPriorityStrategyByBundles(bundleOptions, strategies),
-        ERR_ANS_PERMISSION_DENIED);
+        ERR_ANS_INNER_PERMISSION_DENIED);
 }
 
 /**
  * @tc.name: GetPriorityStrategyByBundles_0200
- * @tc.desc: Test GetPriorityStrategyByBundles ERR_ANS_INVALID_BUNDLE.
+ * @tc.desc: Test GetPriorityStrategyByBundles ERR_ANS_INNER_INVALID_BUNDLE.
  * @tc.type: FUNC
  */
 HWTEST_F(PriorityManagerServiceTest, GetPriorityStrategyByBundles_0200, Function | SmallTest | Level1)
 {
-    MockIsSystemApp(true);
-    MockIsVerfyPermisson(true);
-    MockGetTokenTypeFlag(Security::AccessToken::ATokenTypeEnum::TOKEN_HAP);
     sptr<NotificationBundleOption> bundleOption = new (std::nothrow) NotificationBundleOption();
     bundleOption->SetBundleName("bundleName");
     bundleOption->SetUid(2000);
@@ -763,26 +671,23 @@ HWTEST_F(PriorityManagerServiceTest, GetPriorityStrategyByBundles_0200, Function
     std::vector<sptr<NotificationBundleOption>> bundleOptions;
     bundleOptions.emplace_back(bundleOption);
     EXPECT_EQ(AdvancedNotificationService::GetInstance()->GetPriorityStrategyByBundles(bundleOptions, strategies),
-        ERR_ANS_INVALID_BUNDLE);
+        ERR_ANS_INNER_INVALID_BUNDLE);
 }
 
 /**
  * @tc.name: GetPriorityStrategyByBundles_0300
- * @tc.desc: Test GetPriorityStrategyByBundles ERR_ANS_INVALID_BUNDLE.
+ * @tc.desc: Test GetPriorityStrategyByBundles ERR_ANS_INNER_INVALID_BUNDLE.
  * @tc.type: FUNC
  */
 HWTEST_F(PriorityManagerServiceTest, GetPriorityStrategyByBundles_0300, Function | SmallTest | Level1)
 {
-    MockIsSystemApp(true);
-    MockIsVerfyPermisson(true);
-    MockGetTokenTypeFlag(Security::AccessToken::ATokenTypeEnum::TOKEN_HAP);
     sptr<NotificationBundleOption> bundleOption = new (std::nothrow) NotificationBundleOption();
     bundleOption->SetBundleName("testBundleName");
     std::map<sptr<NotificationBundleOption>, int64_t> strategies;
     std::vector<sptr<NotificationBundleOption>> bundleOptions;
     bundleOptions.emplace_back(bundleOption);
     EXPECT_EQ(AdvancedNotificationService::GetInstance()->GetPriorityStrategyByBundles(bundleOptions, strategies),
-        ERR_ANS_INVALID_BUNDLE);
+        ERR_ANS_INNER_INVALID_BUNDLE);
 }
 
 /**
@@ -792,9 +697,6 @@ HWTEST_F(PriorityManagerServiceTest, GetPriorityStrategyByBundles_0300, Function
  */
 HWTEST_F(PriorityManagerServiceTest, GetPriorityStrategyByBundles_0400, Function | SmallTest | Level1)
 {
-    MockIsSystemApp(true);
-    MockIsVerfyPermisson(true);
-    MockGetTokenTypeFlag(Security::AccessToken::ATokenTypeEnum::TOKEN_HAP);
     sptr<NotificationBundleOption> bundleOption = new (std::nothrow) NotificationBundleOption();
     bundleOption->SetBundleName("bundleName");
     std::map<sptr<NotificationBundleOption>, int64_t> strategies;
@@ -802,6 +704,223 @@ HWTEST_F(PriorityManagerServiceTest, GetPriorityStrategyByBundles_0400, Function
     bundleOptions.emplace_back(bundleOption);
     EXPECT_EQ(AdvancedNotificationService::GetInstance()->GetPriorityStrategyByBundles(bundleOptions, strategies),
         ERR_OK);
+}
+
+/**
+ * @tc.name: SetPriorityEnabledInner_0100
+ * @tc.desc: Test SetPriorityEnabledInner success.
+ * @tc.type: FUNC
+ */
+HWTEST_F(PriorityManagerServiceTest, SetPriorityEnabledInner_0100, Function | SmallTest | Level1)
+{
+    MockGetTokenTypeFlag(Security::AccessToken::ATokenTypeEnum::TOKEN_HAP);
+    EXPECT_EQ(AdvancedNotificationService::GetInstance()->SetPriorityEnabledInner(true), ERR_OK);
+    EXPECT_EQ(AdvancedNotificationService::GetInstance()->SetPriorityEnabledInner(false), ERR_OK);
+}
+
+/**
+ * @tc.name: SetPriorityEnabledByBundleInner_0100
+ * @tc.desc: Test SetPriorityEnabledByBundleInner success.
+ * @tc.type: FUNC
+ */
+HWTEST_F(PriorityManagerServiceTest, SetPriorityEnabledByBundleInner_0100, Function | SmallTest | Level1)
+{
+    sptr<NotificationBundleOption> bundleOption = new (std::nothrow) NotificationBundleOption("bundleName", 200202);
+    int32_t enableStatus = 2;
+    EXPECT_EQ(AdvancedNotificationService::GetInstance()->SetPriorityEnabledByBundleInner(bundleOption, enableStatus),
+        ERR_OK);
+}
+
+/**
+ * @tc.name: GetValidBundles_0100
+ * @tc.desc: Test GetValidBundles with empty bundleOptions.
+ * @tc.type: FUNC
+ */
+HWTEST_F(PriorityManagerServiceTest, GetValidBundles_0100, Function | SmallTest | Level1)
+{
+    std::vector<sptr<NotificationBundleOption>> bundleOptions;
+    std::vector<sptr<NotificationBundleOption>> validBundleOptions;
+    EXPECT_EQ(AdvancedNotificationService::GetInstance()->GetValidBundles(bundleOptions, validBundleOptions),
+        ERR_ANS_INNER_INVALID_BUNDLE);
+}
+
+/**
+ * @tc.name: GetValidBundles_0200
+ * @tc.desc: Test GetValidBundles success.
+ * @tc.type: FUNC
+ */
+HWTEST_F(PriorityManagerServiceTest, GetValidBundles_0200, Function | SmallTest | Level1)
+{
+    std::vector<sptr<NotificationBundleOption>> bundleOptions;
+    sptr<NotificationBundleOption> bundleOption = new (std::nothrow) NotificationBundleOption("bundleName", 200202);
+    bundleOptions.emplace_back(bundleOption);
+    std::vector<sptr<NotificationBundleOption>> validBundleOptions;
+    EXPECT_EQ(AdvancedNotificationService::GetInstance()->GetValidBundles(bundleOptions, validBundleOptions), ERR_OK);
+}
+
+/**
+ * @tc.name: SetPriorityEnabledByBundlesInner_0200
+ * @tc.desc: Test SetPriorityEnabledByBundlesInner success.
+ * @tc.type: FUNC
+ */
+HWTEST_F(PriorityManagerServiceTest, SetPriorityEnabledByBundlesInner_0200, Function | SmallTest | Level1)
+{
+    std::map<sptr<NotificationBundleOption>, NotificationConstant::SWITCH_STATE> validMap;
+    sptr<NotificationBundleOption> bundleOption = new (std::nothrow) NotificationBundleOption("bundleName", 200202);
+    validMap[bundleOption] = NotificationConstant::SWITCH_STATE::USER_MODIFIED_ON;
+    EXPECT_EQ(AdvancedNotificationService::GetInstance()->SetPriorityEnabledByBundlesInner(validMap), ERR_OK);
+}
+
+/**
+ * @tc.name: SetPriorityIntelligentEnabledInner_0100
+ * @tc.desc: Test SetPriorityIntelligentEnabledInner success.
+ * @tc.type: FUNC
+ */
+HWTEST_F(PriorityManagerServiceTest, SetPriorityIntelligentEnabledInner_0100, Function | SmallTest | Level1)
+{
+    EXPECT_EQ(AdvancedNotificationService::GetInstance()->SetPriorityIntelligentEnabledInner(
+        NotificationConstant::SWITCH_STATE::USER_MODIFIED_ON), ERR_OK);
+    EXPECT_EQ(AdvancedNotificationService::GetInstance()->SetPriorityIntelligentEnabledInner(
+        NotificationConstant::SWITCH_STATE::USER_MODIFIED_OFF), ERR_OK);
+}
+
+/**
+ * @tc.name: IsPriorityEnabled_0100
+ * @tc.desc: Test IsPriorityEnabled with permission denied.
+ * @tc.type: FUNC
+ */
+HWTEST_F(PriorityManagerServiceTest, IsPriorityEnabled_0100, Function | SmallTest | Level1)
+{
+    MockIsVerfyPermisson(false);
+    bool enabled = false;
+    EXPECT_EQ(AdvancedNotificationService::GetInstance()->IsPriorityEnabled(enabled), ERR_ANS_INNER_PERMISSION_DENIED);
+}
+
+/**
+ * @tc.name: IsPriorityEnabled_0200
+ * @tc.desc: Test IsPriorityEnabled success.
+ * @tc.type: FUNC
+ */
+HWTEST_F(PriorityManagerServiceTest, IsPriorityEnabled_0200, Function | SmallTest | Level1)
+{
+    MockGetTokenTypeFlag(Security::AccessToken::ATokenTypeEnum::TOKEN_HAP);
+    bool enabled = false;
+    EXPECT_EQ(AdvancedNotificationService::GetInstance()->IsPriorityEnabled(enabled), ERR_OK);
+}
+
+/**
+ * @tc.name: SetPriorityEnabledByBundle_0600
+ * @tc.desc: Test SetPriorityEnabledByBundle with nullptr bundleOption return ERR_ANS_INNER_INVALID_BUNDLE.
+ * @tc.type: FUNC
+ */
+HWTEST_F(PriorityManagerServiceTest, SetPriorityEnabledByBundle_0600, Function | SmallTest | Level1)
+{
+    sptr<NotificationBundleOption> bundleOption = nullptr;
+    EXPECT_EQ(AdvancedNotificationService::GetInstance()->SetPriorityEnabledByBundle(bundleOption, 2),
+        ERR_ANS_INNER_INVALID_BUNDLE);
+}
+
+/**
+ * @tc.name: SetBundlePriorityConfig_0500
+ * @tc.desc: Test SetBundlePriorityConfig with nullptr bundleOption return ERR_ANS_INNER_INVALID_BUNDLE.
+ * @tc.type: FUNC
+ */
+HWTEST_F(PriorityManagerServiceTest, SetBundlePriorityConfig_0500, Function | SmallTest | Level1)
+{
+    sptr<NotificationBundleOption> bundleOption = nullptr;
+    EXPECT_EQ(AdvancedNotificationService::GetInstance()->SetBundlePriorityConfig(bundleOption, "keyword"),
+        ERR_ANS_INNER_INVALID_BUNDLE);
+}
+
+/**
+ * @tc.name: SetPriorityEnabledByBundles_0500
+ * @tc.desc: Test SetPriorityEnabledByBundles with nullptr key in map return ERR_ANS_INNER_INVALID_BUNDLE.
+ * @tc.type: FUNC
+ */
+HWTEST_F(PriorityManagerServiceTest, SetPriorityEnabledByBundles_0500, Function | SmallTest | Level1)
+{
+    std::map<sptr<NotificationBundleOption>, bool> priorityEnable;
+    priorityEnable[nullptr] = true;
+    EXPECT_EQ(AdvancedNotificationService::GetInstance()->SetPriorityEnabledByBundles(priorityEnable),
+        ERR_ANS_INNER_INVALID_BUNDLE);
+}
+
+/**
+ * @tc.name: SetPriorityStrategyByBundles_0600
+ * @tc.desc: Test SetPriorityStrategyByBundles with nullptr key in map return ERR_ANS_INNER_INVALID_BUNDLE.
+ * @tc.type: FUNC
+ */
+HWTEST_F(PriorityManagerServiceTest, SetPriorityStrategyByBundles_0600, Function | SmallTest | Level1)
+{
+    std::map<sptr<NotificationBundleOption>, int64_t> strategies;
+    strategies[nullptr] = 1;
+    EXPECT_EQ(AdvancedNotificationService::GetInstance()->SetPriorityStrategyByBundles(strategies),
+        ERR_ANS_INNER_INVALID_BUNDLE);
+}
+
+/**
+ * @tc.name: GetPriorityEnabledByBundles_0500
+ * @tc.desc: Test GetPriorityEnabledByBundles with nullptr element in vector return ERR_ANS_INNER_INVALID_BUNDLE.
+ * @tc.type: FUNC
+ */
+HWTEST_F(PriorityManagerServiceTest, GetPriorityEnabledByBundles_0500, Function | SmallTest | Level1)
+{
+    std::map<sptr<NotificationBundleOption>, bool> priorityEnable;
+    std::vector<sptr<NotificationBundleOption>> bundleOptions;
+    bundleOptions.emplace_back(nullptr);
+    EXPECT_EQ(AdvancedNotificationService::GetInstance()->GetPriorityEnabledByBundles(bundleOptions, priorityEnable),
+        ERR_ANS_INNER_INVALID_BUNDLE);
+}
+
+/**
+ * @tc.name: GetPriorityStrategyByBundles_0500
+ * @tc.desc: Test GetPriorityStrategyByBundles with nullptr element in vector return ERR_ANS_INNER_INVALID_BUNDLE.
+ * @tc.type: FUNC
+ */
+HWTEST_F(PriorityManagerServiceTest, GetPriorityStrategyByBundles_0500, Function | SmallTest | Level1)
+{
+    std::map<sptr<NotificationBundleOption>, int64_t> strategies;
+    std::vector<sptr<NotificationBundleOption>> bundleOptions;
+    bundleOptions.emplace_back(nullptr);
+    EXPECT_EQ(AdvancedNotificationService::GetInstance()->GetPriorityStrategyByBundles(bundleOptions, strategies),
+        ERR_ANS_INNER_INVALID_BUNDLE);
+}
+
+/**
+ * @tc.name: SetPriorityStrategyByBundles_0800
+ * @tc.desc: Test SetPriorityStrategyByBundlesInner returns ERR_ANS_INNER_INVALID_PARAM when all
+ *           bundle strategies are invalid.
+ * @tc.type: FUNC
+ */
+HWTEST_F(PriorityManagerServiceTest, SetPriorityStrategyByBundles_0800, Function | SmallTest | Level1)
+{
+    sptr<NotificationBundleOption> bundle1 = new (std::nothrow) NotificationBundleOption("bundleName", 200202);
+    sptr<NotificationBundleOption> bundle2 = new (std::nothrow) NotificationBundleOption("bundleName", 200203);
+    std::map<sptr<NotificationBundleOption>, int64_t> strategies;
+    strategies[bundle1] = -1;
+    strategies[bundle2] = PRIORITY_STRATEGY_MAX + 1;
+    EXPECT_EQ(AdvancedNotificationService::GetInstance()->SetPriorityStrategyByBundlesInner(strategies),
+        ERR_ANS_INNER_INVALID_PARAM);
+}
+
+/**
+ * @tc.name: TriggerUpdatePriorityType_0600
+ * @tc.desc: Test TriggerUpdatePriorityType with null request returns ERR_ANS_INNER_INVALID_PARAM
+ *           after the system permission check passes.
+ * @tc.type: FUNC
+ * @tc.require: issue
+ */
+HWTEST_F(PriorityManagerServiceTest, TriggerUpdatePriorityType_0600, Function | SmallTest | Level1)
+{
+    MockIsVerfyPermisson(true);
+    MockGetTokenTypeFlag(Security::AccessToken::ATokenTypeEnum::TOKEN_HAP);
+    MockIsSystemApp(true);
+
+    ErrCode result = AdvancedNotificationService::GetInstance()->TriggerUpdatePriorityType(nullptr);
+
+    EXPECT_NE(result, ERR_ANS_INNER_PERMISSION_DENIED);
+    EXPECT_NE(result, ERR_ANS_INNER_NON_SYSTEM_APP);
+    EXPECT_EQ(result, ERR_ANS_INNER_INVALID_PARAM);
 }
 }
 }

@@ -54,6 +54,9 @@ Notification::Notification(const Notification &other)
     remindType_ = other.remindType_;
     if (other.request_ != nullptr) {
         request_ = new (std::nothrow) NotificationRequest(*(other.request_));
+        if (request_ == nullptr) {
+            ANS_LOGE("Failed to allocate NotificationRequest in copy constructor");
+        }
     }
     postTime_ = other.postTime_;
     sound_ = other.sound_;
@@ -63,9 +66,18 @@ Notification::Notification(const Notification &other)
     deviceId_ = other.deviceId_;
     updateTimerId_ = other.updateTimerId_;
     finishTimerId_ = other.finishTimerId_;
+    triggerTimerId_ = other.triggerTimerId_;
     archiveTimerId_ = other.archiveTimerId_;
+    autoDeletedTimerId_ = other.autoDeletedTimerId_;
     if (other.voiceContent_ != nullptr) {
         voiceContent_ = std::make_shared<NotificationVoiceContent>(*other.voiceContent_);
+    }
+    if (other.notificationClassification_ != nullptr) {
+        notificationClassification_ = new (std::nothrow) NotificationClassification(
+            *other.notificationClassification_);
+        if (notificationClassification_ == nullptr) {
+            ANS_LOGE("Failed to allocate NotificationClassification in copy constructor");
+        }
     }
 }
 
@@ -291,8 +303,9 @@ bool Notification::MarshallingString(Parcel &parcel) const
         return false;
     }
 
-    if (enableSound_ && sound_ != nullptr) {
-        if (!parcel.WriteString(sound_->ToString())) {
+    if (enableSound_) {
+        std::string soundStr = (sound_ != nullptr) ? sound_->ToString() : "";
+        if (!parcel.WriteString(soundStr)) {
             ANS_LOGE("Can't write sound");
             return false;
         }
@@ -308,6 +321,19 @@ bool Notification::MarshallingString(Parcel &parcel) const
 
 bool Notification::MarshallingInt32(Parcel &parcel) const
 {
+    int32_t remindType = static_cast<int32_t>(remindType_);
+    if (remindType < static_cast<int32_t>(NotificationConstant::RemindType::NONE) ||
+        remindType > static_cast<int32_t>(NotificationConstant::RemindType::DEVICE_ACTIVE_REMIND)) {
+        ANS_LOGE("Invalid remind type: %{public}d, function: %{public}s", remindType, __FUNCTION__);
+        return false;
+    }
+    int32_t sourceType = static_cast<int32_t>(sourceType_);
+    if (sourceType < static_cast<int32_t>(NotificationConstant::SourceType::TYPE_NORMAL) ||
+        sourceType > static_cast<int32_t>(NotificationConstant::SourceType::TYPE_TIMER)) {
+        ANS_LOGE("Invalid source type: %{public}d, function: %{public}s", sourceType, __FUNCTION__);
+        return false;
+    }
+
     if (!parcel.WriteInt32(ledLightColor_)) {
         ANS_LOGE("Can't write ledLightColor");
         return false;
@@ -386,6 +412,16 @@ bool Notification::MarshallingParcelable(Parcel &parcel) const
         }
     }
 
+    bool hasNotificationClassification = (notificationClassification_ != nullptr);
+    if (!parcel.WriteBool(hasNotificationClassification)) {
+        ANS_LOGE("Failed to write hasNotificationClassification");
+        return false;
+    }
+
+    if (hasNotificationClassification && !parcel.WriteStrongParcelable(notificationClassification_)) {
+        ANS_LOGE("Failed to write notificationClassification");
+        return false;
+    }
     return true;
 }
 
@@ -413,64 +449,122 @@ bool Notification::Marshalling(Parcel &parcel) const
     return true;
 }
 
-void Notification::ReadFromParcelBool(Parcel &parcel)
+bool Notification::ReadFromParcelBool(Parcel &parcel)
 {
-    // Read enableLight_
-    enableLight_ = parcel.ReadBool();
-
-    // Read enableSound_
-    enableSound_ = parcel.ReadBool();
-
-    // Read enableVibration_
-    enableVibration_ = parcel.ReadBool();
-
-    // Read isRemoveAllowed_
-    isRemoveAllowed_ = parcel.ReadBool();
+    if (!parcel.ReadBool(enableLight_)) {
+        ANS_LOGE("ReadBool failed, function: %{public}s, field: %{public}s", __FUNCTION__, "enableLight_");
+        return false;
+    }
+    if (!parcel.ReadBool(enableSound_)) {
+        ANS_LOGE("ReadBool failed, function: %{public}s, field: %{public}s", __FUNCTION__, "enableSound_");
+        return false;
+    }
+    if (!parcel.ReadBool(enableVibration_)) {
+        ANS_LOGE("ReadBool failed, function: %{public}s, field: %{public}s", __FUNCTION__, "enableVibration_");
+        return false;
+    }
+    if (!parcel.ReadBool(isRemoveAllowed_)) {
+        ANS_LOGE("ReadBool failed, function: %{public}s, field: %{public}s", __FUNCTION__, "isRemoveAllowed_");
+        return false;
+    }
+    return true;
 }
 
-void Notification::ReadFromParcelString(Parcel &parcel)
+bool Notification::ReadFromParcelString(Parcel &parcel)
 {
-    // Read key_
-    key_ = parcel.ReadString();
+    std::string key;
+    if (!parcel.ReadString(key)) {
+        ANS_LOGE("ReadString failed, function: %{public}s, field: %{public}s", __FUNCTION__, "key");
+        return false;
+    }
+    key_ = key;
 
-    // Read sound_
     if (enableSound_) {
-        sound_ = std::make_shared<Uri>(parcel.ReadString());
+        std::string soundStr;
+        if (!parcel.ReadString(soundStr)) {
+            ANS_LOGE("ReadString failed, function: %{public}s, field: %{public}s", __FUNCTION__, "soundStr");
+            return false;
+        }
+        sound_ = std::make_shared<Uri>(soundStr);
     }
 
-    // Read deviceId_
-    deviceId_ = parcel.ReadString();
+    std::string deviceId;
+    if (!parcel.ReadString(deviceId)) {
+        ANS_LOGE("ReadString failed, function: %{public}s, field: %{public}s", __FUNCTION__, "deviceId");
+        return false;
+    }
+    deviceId_ = deviceId;
+    return true;
 }
 
-void Notification::ReadFromParcelInt32(Parcel &parcel)
+bool Notification::ReadFromParcelInt32(Parcel &parcel)
 {
-    // Read ledLightColor_
-    ledLightColor_ = parcel.ReadInt32();
+    if (!parcel.ReadInt32(ledLightColor_)) {
+        ANS_LOGE("ReadInt32 failed, function: %{public}s, field: %{public}s", __FUNCTION__, "ledLightColor_");
+        return false;
+    }
 
-    // Read lockscreenVisibleness_
-    lockscreenVisibleness_ = static_cast<NotificationConstant::VisiblenessType>(parcel.ReadInt32());
+    int32_t visibleness = 0;
+    if (!parcel.ReadInt32(visibleness)) {
+        ANS_LOGE("ReadInt32 failed, function: %{public}s, field: %{public}s", __FUNCTION__, "visibleness");
+        return false;
+    }
+    lockscreenVisibleness_ = static_cast<NotificationConstant::VisiblenessType>(visibleness);
 
-    // Read remindType_
-    remindType_ = static_cast<NotificationConstant::RemindType>(parcel.ReadInt32());
+    int32_t remindType = 0;
+    if (!parcel.ReadInt32(remindType)) {
+        ANS_LOGE("ReadInt32 failed, function: %{public}s, field: %{public}s", __FUNCTION__, "remindType");
+        return false;
+    }
+    if (remindType < static_cast<int32_t>(NotificationConstant::RemindType::NONE) ||
+        remindType > static_cast<int32_t>(NotificationConstant::RemindType::DEVICE_ACTIVE_REMIND)) {
+        ANS_LOGE("Invalid remind type: %{public}d, function: %{public}s", remindType, __FUNCTION__);
+        return false;
+    }
+    remindType_ = static_cast<NotificationConstant::RemindType>(remindType);
 
-    // Read sourceType_
-    sourceType_ = static_cast<NotificationConstant::SourceType>(parcel.ReadInt32());
+    int32_t sourceType = 0;
+    if (!parcel.ReadInt32(sourceType)) {
+        ANS_LOGE("ReadInt32 failed, function: %{public}s, field: %{public}s", __FUNCTION__, "sourceType");
+        return false;
+    }
+    if (sourceType < static_cast<int32_t>(NotificationConstant::SourceType::TYPE_NORMAL) ||
+        sourceType > static_cast<int32_t>(NotificationConstant::SourceType::TYPE_TIMER)) {
+        ANS_LOGE("Invalid source type: %{public}d, function: %{public}s", sourceType, __FUNCTION__);
+        return false;
+    }
+    sourceType_ = static_cast<NotificationConstant::SourceType>(sourceType);
+    return true;
 }
 
-void Notification::ReadFromParcelInt64(Parcel &parcel)
+bool Notification::ReadFromParcelInt64(Parcel &parcel)
 {
-    // Read postTime_
-    postTime_ = parcel.ReadInt64();
-
-    // Read vibrationStyle_
-    parcel.ReadInt64Vector(&vibrationStyle_);
+    if (!parcel.ReadInt64(postTime_)) {
+        ANS_LOGE("ReadInt64 failed, function: %{public}s, field: %{public}s", __FUNCTION__, "postTime_");
+        return false;
+    }
+    if (!parcel.ReadInt64Vector(&vibrationStyle_)) {
+        ANS_LOGE("ReadInt64Vector failed, function: %{public}s, field: %{public}s", __FUNCTION__, "vibrationStyle_");
+        return false;
+    }
+    return true;
 }
 
-void Notification::ReadFromParcelUint64(Parcel &parcel)
+bool Notification::ReadFromParcelUint64(Parcel &parcel)
 {
-    updateTimerId_ = parcel.ReadUint64();
-    finishTimerId_ = parcel.ReadUint64();
-    archiveTimerId_ = parcel.ReadUint64();
+    if (!parcel.ReadUint64(updateTimerId_)) {
+        ANS_LOGE("ReadUint64 failed, function: %{public}s, field: %{public}s", __FUNCTION__, "updateTimerId_");
+        return false;
+    }
+    if (!parcel.ReadUint64(finishTimerId_)) {
+        ANS_LOGE("ReadUint64 failed, function: %{public}s, field: %{public}s", __FUNCTION__, "finishTimerId_");
+        return false;
+    }
+    if (!parcel.ReadUint64(archiveTimerId_)) {
+        ANS_LOGE("ReadUint64 failed, function: %{public}s, field: %{public}s", __FUNCTION__, "archiveTimerId_");
+        return false;
+    }
+    return true;
 }
 
 bool Notification::ReadFromParcelParcelable(Parcel &parcel)
@@ -482,7 +576,11 @@ bool Notification::ReadFromParcelParcelable(Parcel &parcel)
     }
 
     // Read voiceContent_
-    bool hasVoiceContent = parcel.ReadBool();
+    bool hasVoiceContent = false;
+    if (!parcel.ReadBool(hasVoiceContent)) {
+        ANS_LOGE("ReadBool failed, function: %{public}s, field: %{public}s", __FUNCTION__, "hasVoiceContent");
+        return false;
+    }
     if (hasVoiceContent) {
         voiceContent_ = std::shared_ptr<NotificationVoiceContent>(parcel.ReadParcelable<NotificationVoiceContent>());
         if (voiceContent_ == nullptr) {
@@ -491,16 +589,44 @@ bool Notification::ReadFromParcelParcelable(Parcel &parcel)
         }
     }
 
+    bool hasNotificationClassification = false;
+    if (!parcel.ReadBool(hasNotificationClassification)) {
+        ANS_LOGE("ReadBool failed, function: %{public}s, field: %{public}s",
+            __FUNCTION__, "hasNotificationClassification");
+        return false;
+    }
+    if (hasNotificationClassification) {
+        notificationClassification_ = parcel.ReadStrongParcelable<NotificationClassification>();
+        if (notificationClassification_ == nullptr) {
+            ANS_LOGE("Notification classification read parcel error.");
+            return false;
+        }
+    }
     return true;
 }
 
 bool Notification::ReadFromParcel(Parcel &parcel)
 {
-    ReadFromParcelBool(parcel);
-    ReadFromParcelString(parcel);
-    ReadFromParcelInt32(parcel);
-    ReadFromParcelInt64(parcel);
-    ReadFromParcelUint64(parcel);
+    if (!ReadFromParcelBool(parcel)) {
+        ANS_LOGE("ReadFromParcelBool from parcel error");
+        return false;
+    }
+    if (!ReadFromParcelString(parcel)) {
+        ANS_LOGE("ReadFromParcelString from parcel error");
+        return false;
+    }
+    if (!ReadFromParcelInt32(parcel)) {
+        ANS_LOGE("ReadFromParcelInt32 from parcel error");
+        return false;
+    }
+    if (!ReadFromParcelInt64(parcel)) {
+        ANS_LOGE("ReadFromParcelInt64 from parcel error");
+        return false;
+    }
+    if (!ReadFromParcelUint64(parcel)) {
+        ANS_LOGE("ReadFromParcelUint64 from parcel error");
+        return false;
+    }
     if (!ReadFromParcelParcelable(parcel)) {
         ANS_LOGE("ReadFromParcelParcelable from parcel error");
         return false;
@@ -572,6 +698,12 @@ void Notification::SetRemoveAllowed(bool removeAllowed)
 
 void Notification::SetSourceType(NotificationConstant::SourceType sourceType)
 {
+    int32_t type = static_cast<int32_t>(sourceType);
+    if (type < static_cast<int32_t>(NotificationConstant::SourceType::TYPE_NORMAL) ||
+        type > static_cast<int32_t>(NotificationConstant::SourceType::TYPE_TIMER)) {
+        ANS_LOGE("Invalid source type: %{public}d, function: %{public}s", type, __FUNCTION__);
+        return;
+    }
     sourceType_ = sourceType;
 }
 
@@ -594,6 +726,8 @@ std::string Notification::Dump() const
             ", postTime = " + std::to_string(postTime_) +
             ", sound = " + (sound_ == nullptr ? "nullptr" : sound_->ToString()) +
             ", vibrationStyle = [" + vibrationStyle + "]" +
+            ", notificationClassification = " +
+            (notificationClassification_ == nullptr ? "nullptr" : notificationClassification_->Dump()) +
             ", updateTimer = " + std::to_string(updateTimerId_) +
             ", finishTimer = " + std::to_string(finishTimerId_) +
             ", archiveTimer = " + std::to_string(archiveTimerId_) +
@@ -648,6 +782,17 @@ void Notification::SetVoiceContent(const std::shared_ptr<NotificationVoiceConten
 std::shared_ptr<NotificationVoiceContent> Notification::GetVoiceContent() const
 {
     return voiceContent_;
+}
+
+void Notification::SetNotificationClassification(
+    const sptr<NotificationClassification> &notificationClassification)
+{
+    notificationClassification_ = notificationClassification;
+}
+
+sptr<NotificationClassification> Notification::GetNotificationClassification() const
+{
+    return notificationClassification_;
 }
 
 void Notification::SetAutoDeletedTimer(uint64_t autoDeletedTimerId)

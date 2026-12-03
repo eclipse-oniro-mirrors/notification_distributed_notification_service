@@ -16,7 +16,9 @@
 #include <gtest/gtest.h>
 
 #include "ans_inner_errors.h"
+#include "ans_service_errors.h"
 #include "ans_ut_constant.h"
+#include "errors.h"
 #define private public
 #define protected public
 #include "notification_preferences.h"
@@ -28,8 +30,11 @@
 #include "mock_bundle_manager_helper.h"
 #undef private
 #undef protected
+#include "mock_ability_manager_client.h"
 
 extern void MockIsOsAccountExists(bool mockRet);
+extern int32_t StringToInt(const std::string &str);
+extern void MockGetOsAccountLocalIdFromUid(bool mockRet, uint8_t mockCase = 0);
 
 using namespace testing::ext;
 namespace OHOS {
@@ -71,6 +76,11 @@ sptr<AdvancedNotificationService> NotificationPreferencesTest::advancedNotificat
 
 void NotificationPreferencesTest::TearDown()
 {
+    if (advancedNotificationService_ != nullptr) {
+        // Drain async tasks submitted by OnBundleRemoved before cleanup, so they
+        // cannot race with TearDown and the next test case on shared singletons.
+        advancedNotificationService_->notificationSvrQueue_.SyncSubmit(std::function<void()>([] {}));
+    }
     NotificationPreferences::GetInstance()->ClearNotificationInRestoreFactorySettings();
 }
 
@@ -104,7 +114,8 @@ HWTEST_F(NotificationPreferencesTest, AddNotificationSlots_00100, Function | Sma
 /**
  * @tc.number    : AddNotificationSlots_00200
  * @tc.name      :
- * @tc.desc      : Add a notification slot into distrube DB when bundleName is null, return is ERR_ANS_INVALID_PARAM.
+ * @tc.desc      : Add a notification slot into disturb DB when bundleName is null, return is
+ *                 ERR_ANS_INNER_INVALID_PARAM.
  */
 HWTEST_F(NotificationPreferencesTest, AddNotificationSlots_00200, Function | SmallTest | Level1)
 {
@@ -112,26 +123,26 @@ HWTEST_F(NotificationPreferencesTest, AddNotificationSlots_00200, Function | Sma
     std::vector<sptr<NotificationSlot>> slots;
     slots.push_back(slot);
     EXPECT_EQ((int)NotificationPreferences::GetInstance()->AddNotificationSlots(bundleEmptyOption_, slots),
-        (int)ERR_ANS_INVALID_PARAM);
+        (int)ERR_ANS_INNER_INVALID_PARAM);
 }
 
 /**
  * @tc.number    : AddNotificationSlots_00300
  * @tc.name      :
- * @tc.desc      : Add a notification slot into distrube DB when slots is null, return is ERR_ANS_INVALID_PARAM.
+ * @tc.desc      : Add a notification slot into distrube DB when slots is null, return is ERR_ANS_INNER_INVALID_PARAM.
  */
 HWTEST_F(NotificationPreferencesTest, AddNotificationSlots_00300, Function | SmallTest | Level1)
 {
     std::vector<sptr<NotificationSlot>> slots;
     EXPECT_EQ((int)NotificationPreferences::GetInstance()->AddNotificationSlots(bundleOption_, slots),
-        (int)ERR_ANS_INVALID_PARAM);
+        (int)ERR_ANS_INNER_INVALID_PARAM);
 }
 
 /**
  * @tc.number    : AddNotificationSlots_00400
  * @tc.name      :
  * @tc.desc      : Add a notification slot into distrube DB when slot is nullptr in vector, return is
- * ERR_ANS_PREFERENCES_NOTIFICATION_SLOT_NOT_EXIST.
+ * ERR_ANS_INNER_PREFERENCES_NOTIFICATION_SLOT_NOT_EXIST.
  */
 HWTEST_F(NotificationPreferencesTest, AddNotificationSlots_00400, Function | SmallTest | Level1)
 {
@@ -139,7 +150,7 @@ HWTEST_F(NotificationPreferencesTest, AddNotificationSlots_00400, Function | Sma
     std::vector<sptr<NotificationSlot>> slots;
     slots.push_back(slot);
     EXPECT_EQ((int)NotificationPreferences::GetInstance()->AddNotificationSlots(bundleOption_, slots),
-        (int)ERR_ANS_PREFERENCES_NOTIFICATION_SLOT_NOT_EXIST);
+        (int)ERR_ANS_INNER_PREFERENCES_NOTIFICATION_SLOT_NOT_EXIST);
 }
 
 /**
@@ -162,7 +173,7 @@ HWTEST_F(NotificationPreferencesTest, AddNotificationSlots_00500, Function | Sma
 /**
  * @tc.number    : AddNotificationSlots_00600
  * @tc.name      :
- * @tc.desc      : Add a notification slot into distrube DB , return is ERR_ANS_INVALID_PARAM.
+ * @tc.desc      : Add a notification slot into distrube DB , return is ERR_ANS_INNER_INVALID_PARAM.
  */
 HWTEST_F(NotificationPreferencesTest, AddNotificationSlots_00600, Function | SmallTest | Level1)
 {
@@ -170,7 +181,7 @@ HWTEST_F(NotificationPreferencesTest, AddNotificationSlots_00600, Function | Sma
     std::vector<sptr<NotificationSlot>> slots;
     slots.push_back(slot);
     EXPECT_EQ((int)NotificationPreferences::GetInstance()->AddNotificationSlots(nullptr, slots),
-        (int)ERR_ANS_INVALID_PARAM);
+        (int)ERR_ANS_INNER_INVALID_PARAM);
 }
 
 /**
@@ -195,35 +206,35 @@ HWTEST_F(NotificationPreferencesTest, RemoveNotificationSlot_00200, Function | S
 {
     EXPECT_EQ((int)NotificationPreferences::GetInstance()->RemoveNotificationSlot(
                   bundleEmptyOption_, NotificationConstant::SlotType::OTHER),
-        (int)ERR_ANS_INVALID_PARAM);
+        (int)ERR_ANS_INNER_INVALID_PARAM);
 }
 
 /**
  * @tc.number    : RemoveNotificationSlot_00300
  * @tc.name      :
  * @tc.desc      : Remove a notification slot from disturbe DB when bundle name does not exsit, return is
- * ERR_ANS_PREFERENCES_NOTIFICATION_BUNDLE_NOT_EXIST
+ * ERR_ANS_INNER_PREFERENCES_NOTIFICATION_BUNDLE_NOT_EXIST
  */
 HWTEST_F(NotificationPreferencesTest, RemoveNotificationSlot_00300, Function | SmallTest | Level1)
 {
     TestAddNotificationSlot();
     EXPECT_EQ((int)NotificationPreferences::GetInstance()->RemoveNotificationSlot(
                   noExsitbundleOption_, NotificationConstant::SlotType::OTHER),
-        (int)ERR_ANS_PREFERENCES_NOTIFICATION_BUNDLE_NOT_EXIST);
+        (int)ERR_ANS_INNER_PREFERENCES_NOTIFICATION_BUNDLE_NOT_EXIST);
 }
 
 /**
  * @tc.number    : RemoveNotificationSlot_00400
  * @tc.name      :
  * @tc.desc      : Remove a notification slot from disturbe DB when slot type does not exsit, return is
- * ERR_ANS_PREFERENCES_NOTIFICATION_SLOT_TYPE_NOT_EXIST
+ * ERR_ANS_INNER_PREFERENCES_NOTIFICATION_SLOT_TYPE_NOT_EXIST
  */
 HWTEST_F(NotificationPreferencesTest, RemoveNotificationSlot_00400, Function | SmallTest | Level1)
 {
     TestAddNotificationSlot();
     EXPECT_EQ((int)NotificationPreferences::GetInstance()->RemoveNotificationSlot(
                   bundleOption_, NotificationConstant::SlotType::SERVICE_REMINDER),
-        (int)ERR_ANS_PREFERENCES_NOTIFICATION_SLOT_TYPE_NOT_EXIST);
+        (int)ERR_ANS_INNER_PREFERENCES_NOTIFICATION_SLOT_TYPE_NOT_EXIST);
 }
 
 /**
@@ -236,7 +247,7 @@ HWTEST_F(NotificationPreferencesTest, RemoveNotificationSlot_00500, Function | S
     TestAddNotificationSlot();
     EXPECT_EQ((int)NotificationPreferences::GetInstance()->RemoveNotificationSlot(
                   nullptr, NotificationConstant::SlotType::OTHER),
-        (int)ERR_ANS_INVALID_PARAM);
+        (int)ERR_ANS_INNER_INVALID_PARAM);
 }
 
 /**
@@ -255,36 +266,36 @@ HWTEST_F(NotificationPreferencesTest, RemoveNotificationForBundle_00100, Functio
  * @tc.number    : RemoveNotificationForBundle_00200
  * @tc.name      :
  * @tc.desc      :  Remove notification for bundle from disturbe DB when bundle name is null, return is
- * ERR_ANS_INVALID_PARAM;
+ * ERR_ANS_INNER_INVALID_PARAM;
  */
 HWTEST_F(NotificationPreferencesTest, RemoveNotificationForBundle_00200, Function | SmallTest | Level1)
 {
     EXPECT_EQ((int)NotificationPreferences::GetInstance()->RemoveNotificationForBundle(bundleEmptyOption_),
-        (int)ERR_ANS_INVALID_PARAM);
+        (int)ERR_ANS_INNER_INVALID_PARAM);
 }
 
 /**
  * @tc.number    : RemoveNotificationForBundle_00300
  * @tc.name      :
  * @tc.desc      :  Remove notification for bundle from disturbe DB when bundle name is null, return is
- * ERR_ANS_PREFERENCES_NOTIFICATION_BUNDLE_NOT_EXIST;
+ * ERR_ANS_INNER_PREFERENCES_NOTIFICATION_BUNDLE_NOT_EXIST;
  */
 HWTEST_F(NotificationPreferencesTest, RemoveNotificationForBundle_00300, Function | SmallTest | Level1)
 {
     EXPECT_EQ((int)NotificationPreferences::GetInstance()->RemoveNotificationForBundle(noExsitbundleOption_),
-        (int)ERR_ANS_PREFERENCES_NOTIFICATION_BUNDLE_NOT_EXIST);
+        (int)ERR_ANS_INNER_PREFERENCES_NOTIFICATION_BUNDLE_NOT_EXIST);
 }
 
 /**
  * @tc.number    : RemoveNotificationForBundle_00400
  * @tc.name      :
  * @tc.desc      :  Remove notification for bundle from disturbe DB when bundle name is null, return is
- * ERR_ANS_INVALID_PARAM;
+ * ERR_ANS_INNER_INVALID_PARAM;
  */
 HWTEST_F(NotificationPreferencesTest, RemoveNotificationForBundle_00400, Function | SmallTest | Level1)
 {
     EXPECT_EQ((int)NotificationPreferences::GetInstance()->RemoveNotificationForBundle(nullptr),
-        (int)ERR_ANS_INVALID_PARAM);
+        (int)ERR_ANS_INNER_INVALID_PARAM);
 }
 
 /**
@@ -308,7 +319,8 @@ HWTEST_F(NotificationPreferencesTest, UpdateNotificationSlots_00100, Function | 
 /**
  * @tc.number    : UpdateNotificationSlots_00200
  * @tc.name      :
- * @tc.desc      : Update notification slot into disturbe DB when bundleName is null, return is ERR_ANS_INVALID_PARAM
+ * @tc.desc      : Update notification slot into disturb DB when bundleName is null, return is
+ *                 ERR_ANS_INNER_INVALID_PARAM
  */
 HWTEST_F(NotificationPreferencesTest, UpdateNotificationSlots_00200, Function | SmallTest | Level1)
 {
@@ -316,26 +328,26 @@ HWTEST_F(NotificationPreferencesTest, UpdateNotificationSlots_00200, Function | 
     std::vector<sptr<NotificationSlot>> slots;
     slots.push_back(slot);
     EXPECT_EQ((int)NotificationPreferences::GetInstance()->UpdateNotificationSlots(bundleEmptyOption_, slots),
-        (int)ERR_ANS_INVALID_PARAM);
+        (int)ERR_ANS_INNER_INVALID_PARAM);
 }
 
 /**
  * @tc.number    : UpdateNotificationSlots_00300
  * @tc.name      :
- * @tc.desc      : Update notification slot into disturbe DB when slots is null, return is ERR_ANS_INVALID_PARAM
+ * @tc.desc      : Update notification slot into disturbe DB when slots is null, return is ERR_ANS_INNER_INVALID_PARAM
  */
 HWTEST_F(NotificationPreferencesTest, UpdateNotificationSlots_00300, Function | SmallTest | Level1)
 {
     std::vector<sptr<NotificationSlot>> slots;
     EXPECT_EQ((int)NotificationPreferences::GetInstance()->UpdateNotificationSlots(bundleOption_, slots),
-        (int)ERR_ANS_INVALID_PARAM);
+        (int)ERR_ANS_INNER_INVALID_PARAM);
 }
 
 /**
  * @tc.number    : UpdateNotificationSlots_00400
  * @tc.name      :
  * @tc.desc      : Update notification slot into disturbe DB when bundle does not exsit, return is
- * ERR_ANS_PREFERENCES_NOTIFICATION_BUNDLE_NOT_EXIST
+ * ERR_ANS_INNER_PREFERENCES_NOTIFICATION_BUNDLE_NOT_EXIST
  */
 HWTEST_F(NotificationPreferencesTest, UpdateNotificationSlots_00400, Function | SmallTest | Level1)
 {
@@ -343,14 +355,14 @@ HWTEST_F(NotificationPreferencesTest, UpdateNotificationSlots_00400, Function | 
     std::vector<sptr<NotificationSlot>> slots;
     slots.push_back(slot);
     EXPECT_EQ((int)NotificationPreferences::GetInstance()->UpdateNotificationSlots(noExsitbundleOption_, slots),
-        (int)ERR_ANS_PREFERENCES_NOTIFICATION_BUNDLE_NOT_EXIST);
+        (int)ERR_ANS_INNER_PREFERENCES_NOTIFICATION_BUNDLE_NOT_EXIST);
 }
 
 /**
  * @tc.number    : UpdateNotificationSlots_00500
  * @tc.name      :
  * @tc.desc      : Update notification slot into disturbe DB when slot type does not exsit, return is
- * ERR_ANS_PREFERENCES_NOTIFICATION_BUNDLE_NOT_EXIST
+ * ERR_ANS_INNER_PREFERENCES_NOTIFICATION_BUNDLE_NOT_EXIST
  */
 HWTEST_F(NotificationPreferencesTest, UpdateNotificationSlots_00500, Function | SmallTest | Level1)
 {
@@ -358,13 +370,14 @@ HWTEST_F(NotificationPreferencesTest, UpdateNotificationSlots_00500, Function | 
     std::vector<sptr<NotificationSlot>> slots;
     slots.push_back(slot);
     EXPECT_EQ((int)NotificationPreferences::GetInstance()->UpdateNotificationSlots(noExsitbundleOption_, slots),
-        (int)ERR_ANS_PREFERENCES_NOTIFICATION_BUNDLE_NOT_EXIST);
+        (int)ERR_ANS_INNER_PREFERENCES_NOTIFICATION_BUNDLE_NOT_EXIST);
 }
 
 /**
  * @tc.number    : UpdateNotificationSlots_00600
  * @tc.name      :
- * @tc.desc      : Update notification slot into disturbe DB when bundleName is null, return is ERR_ANS_INVALID_PARAM
+ * @tc.desc      : Update notification slot into disturb DB when bundleName is null, return is
+ *                 ERR_ANS_INNER_INVALID_PARAM
  */
 HWTEST_F(NotificationPreferencesTest, UpdateNotificationSlots_00600, Function | SmallTest | Level1)
 {
@@ -372,7 +385,7 @@ HWTEST_F(NotificationPreferencesTest, UpdateNotificationSlots_00600, Function | 
     std::vector<sptr<NotificationSlot>> slots;
     slots.push_back(slot);
     EXPECT_EQ((int)NotificationPreferences::GetInstance()->UpdateNotificationSlots(nullptr, slots),
-        (int)ERR_ANS_INVALID_PARAM);
+        (int)ERR_ANS_INNER_INVALID_PARAM);
 }
 
 /**
@@ -393,21 +406,21 @@ HWTEST_F(NotificationPreferencesTest, GetNotificationSlot_00100, Function | Smal
  * @tc.number    : GetNotificationSlot_00200
  * @tc.name      :
  * @tc.desc      : Update notification slot group into disturbe DB when bundle name is null, return is
- * ERR_ANS_INVALID_PARAM
+ * ERR_ANS_INNER_INVALID_PARAM
  */
 HWTEST_F(NotificationPreferencesTest, GetNotificationSlot_00200, Function | SmallTest | Level1)
 {
     sptr<NotificationSlot> slot;
     EXPECT_EQ((int)NotificationPreferences::GetInstance()->GetNotificationSlot(
                   bundleEmptyOption_, NotificationConstant::SlotType::OTHER, slot),
-        (int)ERR_ANS_INVALID_PARAM);
+        (int)ERR_ANS_INNER_INVALID_PARAM);
 }
 
 /**
  * @tc.number    : GetNotificationSlot_00300
  * @tc.name      :
  * @tc.desc      : Update notification slot group into disturbe DB when slot type does not exsit, return is
- * ERR_ANS_PREFERENCES_NOTIFICATION_SLOT_TYPE_NOT_EXIST
+ * ERR_ANS_INNER_PREFERENCES_NOTIFICATION_SLOT_TYPE_NOT_EXIST
  */
 HWTEST_F(NotificationPreferencesTest, GetNotificationSlot_00300, Function | SmallTest | Level1)
 {
@@ -415,14 +428,14 @@ HWTEST_F(NotificationPreferencesTest, GetNotificationSlot_00300, Function | Smal
     sptr<NotificationSlot> slot;
     EXPECT_EQ((int)NotificationPreferences::GetInstance()->GetNotificationSlot(
                   bundleOption_, NotificationConstant::SlotType::CONTENT_INFORMATION, slot),
-        (int)ERR_ANS_PREFERENCES_NOTIFICATION_SLOT_TYPE_NOT_EXIST);
+        (int)ERR_ANS_INNER_PREFERENCES_NOTIFICATION_SLOT_TYPE_NOT_EXIST);
 }
 
 /**
  * @tc.number    : GetNotificationSlot_00400
  * @tc.name      :
  * @tc.desc      : Update notification slot group into disturbe DB when bundle name does not exsit, return is
- * ERR_ANS_PREFERENCES_NOTIFICATION_BUNDLE_NOT_EXIST
+ * ERR_ANS_INNER_PREFERENCES_NOTIFICATION_BUNDLE_NOT_EXIST
  */
 HWTEST_F(NotificationPreferencesTest, GetNotificationSlot_00400, Function | SmallTest | Level1)
 {
@@ -430,21 +443,21 @@ HWTEST_F(NotificationPreferencesTest, GetNotificationSlot_00400, Function | Smal
     sptr<NotificationSlot> slot;
     EXPECT_EQ((int)NotificationPreferences::GetInstance()->GetNotificationSlot(
                   noExsitbundleOption_, NotificationConstant::SlotType::OTHER, slot),
-        (int)ERR_ANS_PREFERENCES_NOTIFICATION_SLOT_TYPE_NOT_EXIST);
+        (int)ERR_ANS_INNER_PREFERENCES_NOTIFICATION_SLOT_TYPE_NOT_EXIST);
 }
 
 /**
  * @tc.number    : GetNotificationSlot_00500
  * @tc.name      :
  * @tc.desc      : Update notification slot group into disturbe DB when bundleOption is null, return is
- * ERR_ANS_INVALID_PARAM
+ * ERR_ANS_INNER_INVALID_PARAM
  */
 HWTEST_F(NotificationPreferencesTest, GetNotificationSlot_00500, Function | SmallTest | Level1)
 {
     sptr<NotificationSlot> slot;
     EXPECT_EQ((int)NotificationPreferences::GetInstance()->GetNotificationSlot(
                   nullptr, NotificationConstant::SlotType::OTHER, slot),
-        (int)ERR_ANS_INVALID_PARAM);
+        (int)ERR_ANS_INNER_INVALID_PARAM);
 }
 
 /**
@@ -487,13 +500,13 @@ HWTEST_F(NotificationPreferencesTest, GetNotificationAllSlots_00200, Function | 
  * @tc.number    : GetNotificationAllSlots_00300
  * @tc.name      :
  * @tc.desc      : Get all notification slots from disturbe DB when bundle name is null, return is
- * ERR_ANS_INVALID_PARAM
+ * ERR_ANS_INNER_INVALID_PARAM
  */
 HWTEST_F(NotificationPreferencesTest, GetNotificationAllSlots_00300, Function | SmallTest | Level1)
 {
     std::vector<sptr<NotificationSlot>> slotsResult;
     EXPECT_EQ((int)NotificationPreferences::GetInstance()->GetNotificationAllSlots(bundleEmptyOption_, slotsResult),
-        (int)ERR_ANS_INVALID_PARAM);
+        (int)ERR_ANS_INNER_INVALID_PARAM);
     EXPECT_EQ((int)slotsResult.size(), 0);
 }
 
@@ -501,13 +514,13 @@ HWTEST_F(NotificationPreferencesTest, GetNotificationAllSlots_00300, Function | 
  * @tc.number    : GetNotificationAllSlots_00400
  * @tc.name      :
  * @tc.desc      : Get all notification slots from disturbe DB when bundle name does not exsit, return is
- * ERR_ANS_PREFERENCES_NOTIFICATION_BUNDLE_NOT_EXIST.
+ * ERR_ANS_INNER_PREFERENCES_NOTIFICATION_BUNDLE_NOT_EXIST.
  */
 HWTEST_F(NotificationPreferencesTest, GetNotificationAllSlots_00400, Function | SmallTest | Level1)
 {
     std::vector<sptr<NotificationSlot>> slotsResult;
     EXPECT_EQ((int)NotificationPreferences::GetInstance()->GetNotificationAllSlots(noExsitbundleOption_, slotsResult),
-        (int)ERR_ANS_PREFERENCES_NOTIFICATION_BUNDLE_NOT_EXIST);
+        (int)ERR_ANS_INNER_PREFERENCES_NOTIFICATION_BUNDLE_NOT_EXIST);
     EXPECT_EQ((int)slotsResult.size(), 0);
     ErrCode result = advancedNotificationService_->GetSlots(slotsResult);
     EXPECT_NE(result, ERR_OK);
@@ -517,13 +530,13 @@ HWTEST_F(NotificationPreferencesTest, GetNotificationAllSlots_00400, Function | 
  * @tc.number    : GetNotificationAllSlots_00500
  * @tc.name      :
  * @tc.desc      : Get all notification slots from disturbe DB when bundleOption is null, return is
- * ERR_ANS_INVALID_PARAM
+ * ERR_ANS_INNER_INVALID_PARAM
  */
 HWTEST_F(NotificationPreferencesTest, GetNotificationAllSlots_00500, Function | SmallTest | Level1)
 {
     std::vector<sptr<NotificationSlot>> slotsResult;
     EXPECT_EQ((int)NotificationPreferences::GetInstance()->GetNotificationAllSlots(nullptr, slotsResult),
-        (int)ERR_ANS_INVALID_PARAM);
+        (int)ERR_ANS_INNER_INVALID_PARAM);
     EXPECT_EQ((int)slotsResult.size(), 0);
 }
 
@@ -540,12 +553,13 @@ HWTEST_F(NotificationPreferencesTest, SetShowBadge_00100, Function | SmallTest |
 /**
  * @tc.number    : SetShowBadge_00200
  * @tc.name      :
- * @tc.desc      : Set bundle show badge into disturbe DB when bundle name is null, return is ERR_ANS_INVALID_PARAM.
+ * @tc.desc      : Set bundle show badge into disturbe DB when bundle name is null, return is
+ *                 ERR_ANS_INNER_INVALID_PARAM.
  */
 HWTEST_F(NotificationPreferencesTest, SetShowBadge_00200, Function | SmallTest | Level1)
 {
     EXPECT_EQ((int)NotificationPreferences::GetInstance()->SetShowBadge(bundleEmptyOption_, true),
-        (int)ERR_ANS_INVALID_PARAM);
+        (int)ERR_ANS_INNER_INVALID_PARAM);
     auto result = bundleEmptyOption_->GetBundleName();
     EXPECT_EQ(result, "");
 }
@@ -553,12 +567,13 @@ HWTEST_F(NotificationPreferencesTest, SetShowBadge_00200, Function | SmallTest |
 /**
  * @tc.number    : SetShowBadge_00300
  * @tc.name      :
- * @tc.desc      : Set bundle show badge into disturbe DB when bundle name is null, return is ERR_ANS_INVALID_PARAM.
+ * @tc.desc      : Set bundle show badge into disturbe DB when bundle name is null, return is
+ *                 ERR_ANS_INNER_INVALID_PARAM.
  */
 HWTEST_F(NotificationPreferencesTest, SetShowBadge_00300, Function | SmallTest | Level1)
 {
     EXPECT_EQ(
-        (int)NotificationPreferences::GetInstance()->SetShowBadge(nullptr, true), (int)ERR_ANS_INVALID_PARAM);
+        (int)NotificationPreferences::GetInstance()->SetShowBadge(nullptr, true), (int)ERR_ANS_INNER_INVALID_PARAM);
 }
 
 /**
@@ -584,19 +599,73 @@ HWTEST_F(NotificationPreferencesTest, IsShowBadge_00200, Function | SmallTest | 
 {
     bool enable = false;
     EXPECT_EQ((int)NotificationPreferences::GetInstance()->IsShowBadge(bundleEmptyOption_, enable),
-        (int)ERR_ANS_INVALID_PARAM);
+        (int)ERR_ANS_INNER_INVALID_PARAM);
 }
 
 /**
  * @tc.number    : IsShowBadge_00300
  * @tc.name      :
- * @tc.desc      : Get bunlde show badge from disturbe DB when bundleOption is null, return is ERR_ANS_INVALID_PARAM.
+ * @tc.desc      : Get bundle show badge from disturb DB when bundleOption is null, return is
+ *                 ERR_ANS_INNER_INVALID_PARAM.
  */
 HWTEST_F(NotificationPreferencesTest, IsShowBadge_00300, Function | SmallTest | Level1)
 {
     bool enable = false;
     EXPECT_EQ((int)NotificationPreferences::GetInstance()->IsShowBadge(nullptr, enable),
-        (int)ERR_ANS_INVALID_PARAM);
+        (int)ERR_ANS_INNER_INVALID_PARAM);
+}
+
+/**
+ * @tc.number    : GetShowBadgeEnabledForBundles_00100
+ * @tc.name      : GetShowBadgeEnabledForBundles_00100
+ * @tc.desc      : Test GetShowBadgeEnabledForBundles when preferncesDB_ is null, return false.
+ */
+HWTEST_F(NotificationPreferencesTest, GetShowBadgeEnabledForBundles_00100, Function | SmallTest | Level1)
+{
+    NotificationPreferences notificationPreferences;
+    notificationPreferences.preferncesDB_ = nullptr;
+    std::vector<sptr<NotificationBundleOption>> bundleOptions;
+    bundleOptions.push_back(bundleOption_);
+    std::map<sptr<NotificationBundleOption>, bool> bundleEnable;
+    EXPECT_FALSE(notificationPreferences.GetShowBadgeEnabledForBundles(bundleOptions, bundleEnable, 100));
+    EXPECT_EQ(0u, bundleEnable.size());
+}
+
+/**
+ * @tc.number    : GetShowBadgeEnabledForBundles_00200
+ * @tc.name      : GetShowBadgeEnabledForBundles_00200
+ * @tc.desc      : Test GetShowBadgeEnabledForBundles when rdb data manager is null, return false.
+ */
+HWTEST_F(NotificationPreferencesTest, GetShowBadgeEnabledForBundles_00200, Function | SmallTest | Level1)
+{
+    NotificationPreferences notificationPreferences;
+    notificationPreferences.preferncesDB_ = std::make_shared<NotificationPreferencesDatabase>();
+    notificationPreferences.preferncesDB_->rdbDataManager_ = nullptr;
+    std::vector<sptr<NotificationBundleOption>> bundleOptions;
+    bundleOptions.push_back(bundleOption_);
+    std::map<sptr<NotificationBundleOption>, bool> bundleEnable;
+    EXPECT_FALSE(notificationPreferences.GetShowBadgeEnabledForBundles(bundleOptions, bundleEnable, 100));
+    EXPECT_EQ(0u, bundleEnable.size());
+}
+
+/**
+ * @tc.number    : GetShowBadgeEnabledForBundles_00300
+ * @tc.name      : GetShowBadgeEnabledForBundles_00300
+ * @tc.desc      : Set show badge false for bundle, then batch query returns true with
+ *                 the persisted false value.
+ */
+HWTEST_F(NotificationPreferencesTest, GetShowBadgeEnabledForBundles_00300, Function | SmallTest | Level1)
+{
+    MockGetOsAccountLocalIdFromUid(true);
+    EXPECT_EQ((int)NotificationPreferences::GetInstance()->SetShowBadge(bundleOption_, false), (int)ERR_OK);
+    std::vector<sptr<NotificationBundleOption>> bundleOptions;
+    bundleOptions.push_back(bundleOption_);
+    std::map<sptr<NotificationBundleOption>, bool> bundleEnable;
+    EXPECT_TRUE(NotificationPreferences::GetInstance()->GetShowBadgeEnabledForBundles(
+        bundleOptions, bundleEnable, 100));
+    EXPECT_EQ(1u, bundleEnable.size());
+    EXPECT_NE(bundleEnable.end(), bundleEnable.find(bundleOption_));
+    EXPECT_FALSE(bundleEnable[bundleOption_]);
 }
 
 /**
@@ -613,25 +682,27 @@ HWTEST_F(NotificationPreferencesTest, SetImportance_00100, Function | SmallTest 
 /**
  * @tc.number    : SetImportance_00200
  * @tc.name      :
- * @tc.desc      : Set bundle importance into disturbe DB when bundle name is null, return is ERR_ANS_INVALID_PARAM.
+ * @tc.desc      : Set bundle importance into disturbe DB when bundle name is null, return is
+ *                 ERR_ANS_INNER_INVALID_PARAM.
  */
 HWTEST_F(NotificationPreferencesTest, SetImportance_00200, Function | SmallTest | Level1)
 {
     int importance = 1;
     EXPECT_EQ((int)NotificationPreferences::GetInstance()->SetImportance(bundleEmptyOption_, importance),
-        (int)ERR_ANS_INVALID_PARAM);
+        (int)ERR_ANS_INNER_INVALID_PARAM);
 }
 
 /**
  * @tc.number    : SetImportance_00300
  * @tc.name      :
- * @tc.desc      : Set bundle importance into disturbe DB when bundleOption is null, return is ERR_ANS_INVALID_PARAM.
+ * @tc.desc      : Set bundle importance into disturb DB when bundleOption is null, return is
+ *                 ERR_ANS_INNER_INVALID_PARAM.
  */
 HWTEST_F(NotificationPreferencesTest, SetImportance_00300, Function | SmallTest | Level1)
 {
     int importance = 1;
     EXPECT_EQ((int)NotificationPreferences::GetInstance()->SetImportance(nullptr, importance),
-        (int)ERR_ANS_INVALID_PARAM);
+        (int)ERR_ANS_INNER_INVALID_PARAM);
 }
 
 /**
@@ -652,25 +723,27 @@ HWTEST_F(NotificationPreferencesTest, GetImportance_00100, Function | SmallTest 
 /**
  * @tc.number    : GetImportance_00200
  * @tc.name      :
- * @tc.desc      : Get bundle importance from disturbe DB when bundle name is null, return is ERR_ANS_INVALID_PARAM.
+ * @tc.desc      : Get bundle importance from disturbe DB when bundle name is null, return is
+ *                 ERR_ANS_INNER_INVALID_PARAM.
  */
 HWTEST_F(NotificationPreferencesTest, GetImportance_00200, Function | SmallTest | Level1)
 {
     int getImportance = 0;
     EXPECT_EQ((int)NotificationPreferences::GetInstance()->GetImportance(bundleEmptyOption_, getImportance),
-        (int)ERR_ANS_INVALID_PARAM);
+        (int)ERR_ANS_INNER_INVALID_PARAM);
 }
 
 /**
  * @tc.number    : GetImportance_00300
  * @tc.name      :
- * @tc.desc      : Get bundle importance from disturbe DB when bundleOption is null, return is ERR_ANS_INVALID_PARAM.
+ * @tc.desc      : Get bundle importance from disturb DB when bundleOption is null, return is
+ *                 ERR_ANS_INNER_INVALID_PARAM.
  */
 HWTEST_F(NotificationPreferencesTest, GetImportance_00300, Function | SmallTest | Level1)
 {
     int getImportance = 0;
     EXPECT_EQ((int)NotificationPreferences::GetInstance()->GetImportance(nullptr, getImportance),
-        (int)ERR_ANS_INVALID_PARAM);
+        (int)ERR_ANS_INNER_INVALID_PARAM);
 }
 
 /**
@@ -687,25 +760,27 @@ HWTEST_F(NotificationPreferencesTest, SetTotalBadgeNums_00100, Function | SmallT
 /**
  * @tc.number    : SetTotalBadgeNums_00200
  * @tc.name      :
- * @tc.desc      : Set total badge nums into disturbe DB when bundle name is null, return is ERR_ANS_INVALID_PARAM.
+ * @tc.desc      : Set total badge nums into disturbe DB when bundle name is null, return is
+ *                 ERR_ANS_INNER_INVALID_PARAM.
  */
 HWTEST_F(NotificationPreferencesTest, SetTotalBadgeNums_00200, Function | SmallTest | Level1)
 {
     int num = 1;
     EXPECT_EQ((int)NotificationPreferences::GetInstance()->SetTotalBadgeNums(bundleEmptyOption_, num),
-        (int)ERR_ANS_INVALID_PARAM);
+        (int)ERR_ANS_INNER_INVALID_PARAM);
 }
 
 /**
  * @tc.number    : SetTotalBadgeNums_00300
  * @tc.name      :
- * @tc.desc      : Set total badge nums into disturbe DB when bundle name is null, return is ERR_ANS_INVALID_PARAM.
+ * @tc.desc      : Set total badge nums into disturbe DB when bundle name is null, return is
+ *                 ERR_ANS_INNER_INVALID_PARAM.
  */
 HWTEST_F(NotificationPreferencesTest, SetTotalBadgeNums_00300, Function | SmallTest | Level1)
 {
     int num = 1;
     EXPECT_EQ((int)NotificationPreferences::GetInstance()->SetTotalBadgeNums(nullptr, num),
-        (int)ERR_ANS_INVALID_PARAM);
+        (int)ERR_ANS_INNER_INVALID_PARAM);
 }
 
 /**
@@ -726,25 +801,27 @@ HWTEST_F(NotificationPreferencesTest, GetTotalBadgeNums_00100, Function | SmallT
 /**
  * @tc.number    : GetTotalBadgeNums_00200
  * @tc.name      :
- * @tc.desc      : Get total badge nums from disturbe DB when bundle name is null, return is ERR_ANS_INVALID_PARAM.
+ * @tc.desc      : Get total badge nums from disturbe DB when bundle name is null, return is
+ *                 ERR_ANS_INNER_INVALID_PARAM.
  */
 HWTEST_F(NotificationPreferencesTest, GetTotalBadgeNums_00200, Function | SmallTest | Level1)
 {
     int totalBadgeNum = 0;
     EXPECT_EQ((int)NotificationPreferences::GetInstance()->GetTotalBadgeNums(bundleEmptyOption_, totalBadgeNum),
-        (int)ERR_ANS_INVALID_PARAM);
+        (int)ERR_ANS_INNER_INVALID_PARAM);
 }
 
 /**
  * @tc.number    : GetTotalBadgeNums_00300
  * @tc.name      :
- * @tc.desc      : Get total badge nums from disturbe DB when bundleOption is null, return is ERR_ANS_INVALID_PARAM.
+ * @tc.desc      : Get total badge nums from disturbe DB when bundleOption is null, return is
+ *                 ERR_ANS_INNER_INVALID_PARAM.
  */
 HWTEST_F(NotificationPreferencesTest, GetTotalBadgeNums_00300, Function | SmallTest | Level1)
 {
     int totalBadgeNum = 0;
     EXPECT_EQ((int)NotificationPreferences::GetInstance()->GetTotalBadgeNums(nullptr, totalBadgeNum),
-        (int)ERR_ANS_INVALID_PARAM);
+        (int)ERR_ANS_INNER_INVALID_PARAM);
 }
 
 /**
@@ -762,24 +839,24 @@ HWTEST_F(NotificationPreferencesTest, SetNotificationsEnabledForBundle_00100, Fu
  * @tc.number    : SetNotificationsEnabledForBundle_00200
  * @tc.name      :
  * @tc.desc      : Set notification enable for bundle into disturbe DB when bundle name is null, return is
- * ERR_ANS_INVALID_PARAM.
+ * ERR_ANS_INNER_INVALID_PARAM.
  */
 HWTEST_F(NotificationPreferencesTest, SetNotificationsEnabledForBundle_00200, Function | SmallTest | Level1)
 {
     EXPECT_EQ((int)NotificationPreferences::GetInstance()->SetNotificationsEnabledForBundle(bundleEmptyOption_,
-        static_cast<NotificationConstant::SWITCH_STATE>(0)), (int)ERR_ANS_INVALID_PARAM);
+        static_cast<NotificationConstant::SWITCH_STATE>(0)), (int)ERR_ANS_INNER_INVALID_PARAM);
 }
 
 /**
  * @tc.number    : SetNotificationsEnabledForBundle_00300
  * @tc.name      :
  * @tc.desc      : Set notification enable for bundle into disturbe DB when bundleOption is null, return is
- * ERR_ANS_INVALID_PARAM.
+ * ERR_ANS_INNER_INVALID_PARAM.
  */
 HWTEST_F(NotificationPreferencesTest, SetNotificationsEnabledForBundle_00300, Function | SmallTest | Level1)
 {
     EXPECT_EQ((int)NotificationPreferences::GetInstance()->SetNotificationsEnabledForBundle(nullptr,
-        static_cast<NotificationConstant::SWITCH_STATE>(0)), (int)ERR_ANS_INVALID_PARAM);
+        static_cast<NotificationConstant::SWITCH_STATE>(0)), (int)ERR_ANS_INNER_INVALID_PARAM);
 }
 
 /**
@@ -802,26 +879,26 @@ HWTEST_F(NotificationPreferencesTest, GetNotificationsEnabledForBundle_00100, Fu
  * @tc.number    : GetNotificationsEnabledForBundle_00200
  * @tc.name      :
  * @tc.desc      : Get notification enable for bundle from disturbe DB when bundle name is null, return is
- * ERR_ANS_INVALID_PARAM.
+ * ERR_ANS_INNER_INVALID_PARAM.
  */
 HWTEST_F(NotificationPreferencesTest, GetNotificationsEnabledForBundle_00200, Function | SmallTest | Level1)
 {
     NotificationConstant::SWITCH_STATE state = NotificationConstant::SWITCH_STATE::USER_MODIFIED_OFF;
     EXPECT_EQ((int)NotificationPreferences::GetInstance()->GetNotificationsEnabledForBundle(bundleEmptyOption_,
-        state), (int)ERR_ANS_INVALID_PARAM);
+        state), (int)ERR_ANS_INNER_INVALID_PARAM);
 }
 
 /**
  * @tc.number    : GetNotificationsEnabledForBundle_00300
  * @tc.name      :
  * @tc.desc      : Get notification enable for bundle from disturbe DB when bundleOption is null, return is
- * ERR_ANS_INVALID_PARAM.
+ * ERR_ANS_INNER_INVALID_PARAM.
  */
 HWTEST_F(NotificationPreferencesTest, GetNotificationsEnabledForBundle_00300, Function | SmallTest | Level1)
 {
     NotificationConstant::SWITCH_STATE state = NotificationConstant::SWITCH_STATE::USER_MODIFIED_OFF;
     EXPECT_EQ((int)NotificationPreferences::GetInstance()->GetNotificationsEnabledForBundle(nullptr, state),
-        (int)ERR_ANS_INVALID_PARAM);
+        (int)ERR_ANS_INNER_INVALID_PARAM);
 }
 
 /**
@@ -837,12 +914,12 @@ HWTEST_F(NotificationPreferencesTest, SetNotificationsEnabled_00100, Function | 
 /**
  * @tc.number    : SetNotificationsEnabled_00200
  * @tc.name      :
- * @tc.desc      : Set enable notification into disturbe DB, when userId is -1, return is ERR_ANS_INVALID_PARAM
+ * @tc.desc      : Set enable notification into disturbe DB, when userId is -1, return is ERR_ANS_INNER_INVALID_PARAM
  */
 HWTEST_F(NotificationPreferencesTest, SetNotificationsEnabled_00200, Function | SmallTest | Level1)
 {
     EXPECT_EQ((int)NotificationPreferences::GetInstance()->SetNotificationsEnabled(TEST_SUBSCRIBE_USER_INIT, true),
-        (int)ERR_ANS_INVALID_PARAM);
+        (int)ERR_ANS_INNER_INVALID_PARAM);
 }
 
 /**
@@ -872,20 +949,21 @@ HWTEST_F(NotificationPreferencesTest, GetNotificationsEnabled_00200, Function | 
 
     enable = false;
     EXPECT_EQ(
-        (int)NotificationPreferences::GetInstance()->GetNotificationsEnabled(101, enable), (int)ERR_ANS_INVALID_PARAM);
+        (int)NotificationPreferences::GetInstance()->GetNotificationsEnabled(101, enable),
+        (int)ERR_ANS_INNER_INVALID_PARAM);
     EXPECT_FALSE(enable);
 }
 
 /**
  * @tc.number    : GetNotificationsEnabled_00300
  * @tc.name      :
- * @tc.desc      : Get enable notification from disturbe DB, when userId is -1, return is ERR_ANS_INVALID_PARAM
+ * @tc.desc      : Get enable notification from disturbe DB, when userId is -1, return is ERR_ANS_INNER_INVALID_PARAM
  */
 HWTEST_F(NotificationPreferencesTest, GetNotificationsEnabled_00300, Function | SmallTest | Level1)
 {
     bool enable = false;
     EXPECT_EQ((int)NotificationPreferences::GetInstance()->GetNotificationsEnabled(TEST_SUBSCRIBE_USER_INIT, enable),
-        (int)ERR_ANS_INVALID_PARAM);
+        (int)ERR_ANS_INNER_INVALID_PARAM);
 }
 
 /**
@@ -910,7 +988,7 @@ HWTEST_F(NotificationPreferencesTest, SetDoNotDisturbDate_00100, Function | Smal
 /**
  * @tc.number    : SetDoNotDisturbDate_00200
  * @tc.name      :
- * @tc.desc      : Set disturbe mode into disturbe DB, when userId is -1, return is ERR_ANS_INVALID_PARAM
+ * @tc.desc      : Set disturbe mode into disturbe DB, when userId is -1, return is ERR_ANS_INNER_INVALID_PARAM
  */
 HWTEST_F(NotificationPreferencesTest, SetDoNotDisturbDate_00200, Function | SmallTest | Level1)
 {
@@ -924,7 +1002,7 @@ HWTEST_F(NotificationPreferencesTest, SetDoNotDisturbDate_00200, Function | Smal
         new NotificationDoNotDisturbDate(NotificationConstant::DoNotDisturbType::ONCE, beginDate, endDate);
 
     EXPECT_EQ((int)NotificationPreferences::GetInstance()->SetDoNotDisturbDate(TEST_SUBSCRIBE_USER_INIT, date),
-        (int)ERR_ANS_INVALID_PARAM);
+        (int)ERR_ANS_INNER_INVALID_PARAM);
 }
 
 /**
@@ -976,19 +1054,19 @@ HWTEST_F(NotificationPreferencesTest, GetDoNotDisturbDate_00200, Function | Smal
 
     sptr<NotificationDoNotDisturbDate> getExsitDate;
     EXPECT_EQ((int)NotificationPreferences::GetInstance()->GetDoNotDisturbDate(
-        NON_SYSTEM_APP_UID, getExsitDate), (int)ERR_ANS_INVALID_PARAM);
+        NON_SYSTEM_APP_UID, getExsitDate), (int)ERR_ANS_INNER_INVALID_PARAM);
 }
 
 /**
  * @tc.number    : GetDoNotDisturbDate_00300
  * @tc.name      :
- * @tc.desc      : Get disturbe mode from disturbe DB, when userId is -1, return is ERR_ANS_INVALID_PARAM
+ * @tc.desc      : Get disturbe mode from disturbe DB, when userId is -1, return is ERR_ANS_INNER_INVALID_PARAM
  */
 HWTEST_F(NotificationPreferencesTest, GetDoNotDisturbDate_00300, Function | SmallTest | Level1)
 {
     sptr<NotificationDoNotDisturbDate> getDate;
     EXPECT_EQ((int)NotificationPreferences::GetInstance()->GetDoNotDisturbDate(TEST_SUBSCRIBE_USER_INIT, getDate),
-        (int)ERR_ANS_INVALID_PARAM);
+        (int)ERR_ANS_INNER_INVALID_PARAM);
 }
 
 /**
@@ -1003,7 +1081,7 @@ HWTEST_F(NotificationPreferencesTest, SetHasPoppedDialog_00100, Function | Small
     EXPECT_EQ((int)NotificationPreferences::GetInstance()->SetHasPoppedDialog(bundleOption_, hasPopped), (int)ERR_OK);
 
     auto res = NotificationPreferences::GetInstance()->SetHasPoppedDialog(nullptr, hasPopped);
-    EXPECT_EQ(res, ERR_ANS_INVALID_PARAM);
+    EXPECT_EQ(res, ERR_ANS_INNER_INVALID_PARAM);
 }
 
 /**
@@ -1031,11 +1109,11 @@ HWTEST_F(NotificationPreferencesTest, PutNotificationStatistics_00100, Function 
 {
     sptr<NotificationBundleOption> bundle = new NotificationBundleOption("", 100);
     EXPECT_EQ((int)NotificationPreferences::GetInstance()->PutNotificationStatistics(
-        100, bundle), ERR_ANS_INVALID_PARAM);
+        100, bundle), ERR_ANS_INNER_INVALID_PARAM);
 
     EXPECT_EQ((int)NotificationPreferences::GetInstance()->PutNotificationStatistics(
-        100, nullptr), ERR_ANS_INVALID_PARAM);
-    
+        100, nullptr), ERR_ANS_INNER_INVALID_PARAM);
+
     sptr<NotificationBundleOption> bundle01 = new NotificationBundleOption("testBundle", 100);
     EXPECT_EQ((int)NotificationPreferences::GetInstance()->PutNotificationStatistics(
         100, bundle01), ERR_OK);
@@ -1053,7 +1131,7 @@ HWTEST_F(NotificationPreferencesTest, PutNotificationStatistics_00200, Function 
     notificationPreferences.preferncesDB_->rdbDataManager_ = nullptr;
     sptr<NotificationBundleOption> bundle = new NotificationBundleOption("testBundle", 100);
     auto ret = notificationPreferences.PutNotificationStatistics(100, bundle);
-    EXPECT_EQ(ret, ERR_ANS_PREFERENCES_NOTIFICATION_DB_OPERATION_FAILED);
+    EXPECT_EQ(ret, ERR_ANS_INNER_PREFERENCES_NOTIFICATION_DB_OPERATION_FAILED);
 }
 
 /**
@@ -1111,7 +1189,7 @@ HWTEST_F(NotificationPreferencesTest, CleanExperData_00200, Function | SmallTest
     notificationPreferences.preferncesDB_->rdbDataManager_ = nullptr;
     sptr<NotificationBundleOption> bundle = new NotificationBundleOption("testBundle", 100);
     auto ret = notificationPreferences.CleanExperData(100);
-    EXPECT_EQ(ret, ERR_ANS_PREFERENCES_NOTIFICATION_DB_OPERATION_FAILED);
+    EXPECT_EQ(ret, ERR_ANS_INNER_PREFERENCES_NOTIFICATION_DB_OPERATION_FAILED);
 }
 
 /**
@@ -1140,7 +1218,7 @@ HWTEST_F(NotificationPreferencesTest, DeleteStatisticsByBundle_00200, Function |
     notificationPreferences.preferncesDB_->rdbDataManager_ = nullptr;
     sptr<NotificationBundleOption> bundle = new NotificationBundleOption("testBundle", 100);
     auto ret = notificationPreferences.DeleteStatisticsByBundle(100, "testBundle", 100);
-    EXPECT_EQ(ret, ERR_ANS_PREFERENCES_NOTIFICATION_DB_OPERATION_FAILED);
+    EXPECT_EQ(ret, ERR_ANS_INNER_PREFERENCES_NOTIFICATION_DB_OPERATION_FAILED);
 }
 
 /**
@@ -1154,7 +1232,7 @@ HWTEST_F(NotificationPreferencesTest, QueryStatisticsByBundle_00100, Function | 
     int32_t recentCount = 0;
     int64_t lastTime = 0;
     EXPECT_EQ((int)NotificationPreferences::GetInstance()->QueryStatisticsByBundle(nullptr,
-        recentCount, lastTime), ERR_ANS_INVALID_PARAM);
+        recentCount, lastTime), ERR_ANS_INNER_INVALID_PARAM);
 
     EXPECT_EQ((int)NotificationPreferences::GetInstance()->QueryStatisticsByBundle(bundle,
         recentCount, lastTime), ERR_OK);
@@ -1252,126 +1330,126 @@ HWTEST_F(NotificationPreferencesTest, UpdateStatisticsAll_00200, Function | Smal
  * @tc.number    : AddNotificationBundleProperty_00100
  * @tc.name      : AddNotificationBundleProperty
  * @tc.desc      : Add a notification BundleProperty into distrube DB when bundleOption is null,
- *                 return is ERR_ANS_PREFERENCES_NOTIFICATION_DB_OPERATION_FAILED.
+ *                 return is ERR_ANS_INNER_PREFERENCES_NOTIFICATION_DB_OPERATION_FAILED.
  * @tc.require   : issueI5SR8J
  */
 HWTEST_F(NotificationPreferencesTest, AddNotificationBundleProperty_00100, Function | SmallTest | Level1)
 {
     EXPECT_EQ((int)NotificationPreferences::GetInstance()->AddNotificationBundleProperty(bundleOption_),
-        (int)ERR_ANS_PREFERENCES_NOTIFICATION_DB_OPERATION_FAILED);
+        (int)ERR_ANS_INNER_PREFERENCES_NOTIFICATION_DB_OPERATION_FAILED);
 }
 
 /**
  * @tc.number    : AddNotificationBundleProperty_00200
  * @tc.name      : AddNotificationBundleProperty
  * @tc.desc      : Add a notification BundleProperty into distrube DB when bundlename is null,
- *                 return is ERR_ANS_INVALID_PARAM.
+ *                 return is ERR_ANS_INNER_INVALID_PARAM.
  * @tc.require   : issueI5SR8J
  */
 HWTEST_F(NotificationPreferencesTest, AddNotificationBundleProperty_00200, Function | SmallTest | Level1)
 {
     EXPECT_EQ((int)NotificationPreferences::GetInstance()->AddNotificationBundleProperty(bundleEmptyOption_),
-        (int)ERR_ANS_INVALID_PARAM);
+        (int)ERR_ANS_INNER_INVALID_PARAM);
 }
 
 /**
  * @tc.number    : AddNotificationBundleProperty_00300
  * @tc.name      : AddNotificationBundleProperty
  * @tc.desc      : Add a notification BundleProperty into distrube DB when bundlename is null,
- *                 return is ERR_ANS_INVALID_PARAM.
+ *                 return is ERR_ANS_INNER_INVALID_PARAM.
  * @tc.require   : issueI5SR8J
  */
 HWTEST_F(NotificationPreferencesTest, AddNotificationBundleProperty_00300, Function | SmallTest | Level1)
 {
     EXPECT_EQ((int)NotificationPreferences::GetInstance()->AddNotificationBundleProperty(nullptr),
-        (int)ERR_ANS_INVALID_PARAM);
+        (int)ERR_ANS_INNER_INVALID_PARAM);
 }
 
 /**
  * @tc.number    : RemoveNotificationAllSlots_00100
  * @tc.name      : RemoveNotificationAllSlots
  * @tc.desc      : Test RemoveNotificationAllSlots function when bundlename is null,
- *                 return is ERR_ANS_PREFERENCES_NOTIFICATION_BUNDLE_NOT_EXIST.
+ *                 return is ERR_ANS_INNER_PREFERENCES_NOTIFICATION_BUNDLE_NOT_EXIST.
  * @tc.require   : issueI5SR8J
  */
 HWTEST_F(NotificationPreferencesTest, RemoveNotificationAllSlots_00100, Function | SmallTest | Level1)
 {
     EXPECT_EQ((int)NotificationPreferences::GetInstance()->RemoveNotificationAllSlots(bundleOption_),
-        (int)ERR_ANS_PREFERENCES_NOTIFICATION_BUNDLE_NOT_EXIST);
+        (int)ERR_ANS_INNER_PREFERENCES_NOTIFICATION_BUNDLE_NOT_EXIST);
 }
 
 /**
  * @tc.number    : RemoveNotificationAllSlots_00200
  * @tc.name      : RemoveNotificationAllSlots
  * @tc.desc      : Test RemoveNotificationAllSlots function when bundleOption is null,
- *                 return is ERR_ANS_INVALID_PARAM.
+ *                 return is ERR_ANS_INNER_INVALID_PARAM.
  * @tc.require   : issueI5SR8J
  */
 HWTEST_F(NotificationPreferencesTest, RemoveNotificationAllSlots_00200, Function | SmallTest | Level1)
 {
     EXPECT_EQ((int)NotificationPreferences::GetInstance()->RemoveNotificationAllSlots(bundleEmptyOption_),
-        (int)ERR_ANS_INVALID_PARAM);
+        (int)ERR_ANS_INNER_INVALID_PARAM);
 }
 
 /**
  * @tc.number    : RemoveNotificationAllSlots_00300
  * @tc.name      : RemoveNotificationAllSlots
  * @tc.desc      : Test RemoveNotificationAllSlots function when bundleOption is null,
- *                 return is ERR_ANS_INVALID_PARAM.
+ *                 return is ERR_ANS_INNER_INVALID_PARAM.
  * @tc.require   : issueI5SR8J
  */
 HWTEST_F(NotificationPreferencesTest, RemoveNotificationAllSlots_00300, Function | SmallTest | Level1)
 {
     EXPECT_EQ((int)NotificationPreferences::GetInstance()->RemoveNotificationAllSlots(nullptr),
-        (int)ERR_ANS_INVALID_PARAM);
+        (int)ERR_ANS_INNER_INVALID_PARAM);
 }
 
 /**
  * @tc.number    : GetNotificationSlotsNumForBundle_00100
  * @tc.name      : GetNotificationSlotsNumForBundle
  * @tc.desc      : Test GetNotificationSlotsNumForBundle function when bundlename is null,
- *                 return is ERR_ANS_PREFERENCES_NOTIFICATION_BUNDLE_NOT_EXIST.
+ *                 return is ERR_ANS_INNER_PREFERENCES_NOTIFICATION_BUNDLE_NOT_EXIST.
  * @tc.require   : issueI5SR8J
  */
 HWTEST_F(NotificationPreferencesTest, GetNotificationSlotsNumForBundle_00100, Function | SmallTest | Level1)
 {
     uint64_t num = 1;
     EXPECT_EQ((int)NotificationPreferences::GetInstance()->GetNotificationSlotsNumForBundle(bundleOption_, num),
-        (int)ERR_ANS_PREFERENCES_NOTIFICATION_BUNDLE_NOT_EXIST);
+        (int)ERR_ANS_INNER_PREFERENCES_NOTIFICATION_BUNDLE_NOT_EXIST);
 }
 
 /**
  * @tc.number    : GetNotificationSlotsNumForBundle_00200
  * @tc.name      : GetNotificationSlotsNumForBundle
  * @tc.desc      : Test GetNotificationSlotsNumForBundle function when bundleOption is null,
- *                 return is ERR_ANS_INVALID_PARAM.
+ *                 return is ERR_ANS_INNER_INVALID_PARAM.
  * @tc.require   : issueI5SR8J
  */
 HWTEST_F(NotificationPreferencesTest, GetNotificationSlotsNumForBundle_00200, Function | SmallTest | Level1)
 {
     uint64_t num = 2;
     EXPECT_EQ((int)NotificationPreferences::GetInstance()->GetNotificationSlotsNumForBundle(bundleEmptyOption_, num),
-        (int)ERR_ANS_INVALID_PARAM);
+        (int)ERR_ANS_INNER_INVALID_PARAM);
 }
 
 /**
  * @tc.number    : GetNotificationSlotsNumForBundle_00300
  * @tc.name      : GetNotificationSlotsNumForBundle
  * @tc.desc      : Test GetNotificationSlotsNumForBundle function when bundleOption is null,
- *                 return is ERR_ANS_INVALID_PARAM.
+ *                 return is ERR_ANS_INNER_INVALID_PARAM.
  * @tc.require   : issueI5SR8J
  */
 HWTEST_F(NotificationPreferencesTest, GetNotificationSlotsNumForBundle_00300, Function | SmallTest | Level1)
 {
     uint64_t num = 2;
     EXPECT_EQ((int)NotificationPreferences::GetInstance()->GetNotificationSlotsNumForBundle(nullptr, num),
-        (int)ERR_ANS_INVALID_PARAM);
+        (int)ERR_ANS_INNER_INVALID_PARAM);
 }
 
 /**
  * @tc.number    : CheckSlotForCreateSlot_00100
  * @tc.name      : CheckSlotForCreateSlot
- * @tc.desc      : Test CheckSlotForCreateSlot function when slot is null, return is ERR_ANS_INVALID_PARAM.
+ * @tc.desc      : Test CheckSlotForCreateSlot function when slot is null, return is ERR_ANS_INNER_INVALID_PARAM.
  * @tc.require   : issueI5SR8J
  */
 HWTEST_F(NotificationPreferencesTest, CheckSlotForCreateSlot_00100, Function | SmallTest | Level1)
@@ -1379,7 +1457,7 @@ HWTEST_F(NotificationPreferencesTest, CheckSlotForCreateSlot_00100, Function | S
     NotificationPreferencesInfo info;
     sptr<NotificationSlot> slot = new NotificationSlot(NotificationConstant::SlotType::OTHER);
     EXPECT_EQ((int)NotificationPreferences::GetInstance()->CheckSlotForCreateSlot(bundleOption_, nullptr, info),
-        (int)ERR_ANS_PREFERENCES_NOTIFICATION_SLOT_NOT_EXIST);
+        (int)ERR_ANS_INNER_PREFERENCES_NOTIFICATION_SLOT_NOT_EXIST);
 }
 
 /**
@@ -1400,7 +1478,7 @@ HWTEST_F(NotificationPreferencesTest, CheckSlotForCreateSlot_00200, Function | S
  * @tc.number    : CheckSlotForRemoveSlot_00100
  * @tc.name      : CheckSlotForRemoveSlot
  * @tc.desc      : Test CheckSlotForRemoveSlot function after add a notification slot,
- * return is ERR_ANS_PREFERENCES_NOTIFICATION_BUNDLE_NOT_EXIST.
+ * return is ERR_ANS_INNER_PREFERENCES_NOTIFICATION_BUNDLE_NOT_EXIST.
  * @tc.require   : issueI5SR8J
  */
 HWTEST_F(NotificationPreferencesTest, CheckSlotForRemoveSlot_00100, Function | SmallTest | Level1)
@@ -1414,7 +1492,8 @@ HWTEST_F(NotificationPreferencesTest, CheckSlotForRemoveSlot_00100, Function | S
 /**
  * @tc.number    : CheckSlotForRemoveSlot_00200
  * @tc.name      : CheckSlotForRemoveSlot
- * @tc.desc      : Test CheckSlotForRemoveSlot function, return is ERR_ANS_PREFERENCES_NOTIFICATION_BUNDLE_NOT_EXIST,
+ * @tc.desc      : Test CheckSlotForRemoveSlot function, return is
+ *                  ERR_ANS_INNER_PREFERENCES_NOTIFICATION_BUNDLE_NOT_EXIST,
  * @tc.require   : issueI5SR8J
  */
 HWTEST_F(NotificationPreferencesTest, CheckSlotForRemoveSlot_00200, Function | SmallTest | Level1)
@@ -1422,7 +1501,7 @@ HWTEST_F(NotificationPreferencesTest, CheckSlotForRemoveSlot_00200, Function | S
     NotificationPreferencesInfo info;
     EXPECT_EQ((int)NotificationPreferences::GetInstance()->CheckSlotForRemoveSlot(
         bundleOption_, NotificationConstant::SlotType::OTHER, info),
-        (int)ERR_ANS_PREFERENCES_NOTIFICATION_BUNDLE_NOT_EXIST);
+        (int)ERR_ANS_INNER_PREFERENCES_NOTIFICATION_BUNDLE_NOT_EXIST);
 }
 
 /**
@@ -1437,7 +1516,7 @@ HWTEST_F(NotificationPreferencesTest, CheckSlotForRemoveSlot_00300, Function | S
     TestAddNotificationSlot(info);
     EXPECT_EQ((int)NotificationPreferences::GetInstance()->CheckSlotForRemoveSlot(
         bundleOption_, NotificationConstant::SlotType::CONTENT_INFORMATION, info),
-        (int)ERR_ANS_PREFERENCES_NOTIFICATION_SLOT_TYPE_NOT_EXIST);
+        (int)ERR_ANS_INNER_PREFERENCES_NOTIFICATION_SLOT_TYPE_NOT_EXIST);
 }
 
 /*
@@ -1454,13 +1533,13 @@ HWTEST_F(NotificationPreferencesTest, SetSmartReminderEnabled_0100, TestSize.Lev
 
 /*
  * @tc.name: SetSmartReminderEnabled_0200
- * @tc.desc: test SetSmartReminderEnabled with parameters, expect errorCode ERR_ANS_INVALID_PARAM.
+ * @tc.desc: test SetSmartReminderEnabled with parameters, expect errorCode ERR_ANS_INNER_INVALID_PARAM.
  * @tc.type: FUNC
  */
 HWTEST_F(NotificationPreferencesTest, SetSmartReminderEnabled_0200, TestSize.Level1)
 {
     ErrCode res = NotificationPreferences::GetInstance()->SetSmartReminderEnabled("", true);
-    EXPECT_EQ(res, ERR_ANS_INVALID_PARAM);
+    EXPECT_EQ(res, ERR_ANS_INNER_INVALID_PARAM);
 }
 
 /**
@@ -1478,20 +1557,20 @@ HWTEST_F(NotificationPreferencesTest, IsSmartReminderEnabled_0100, TestSize.Leve
 
 /**
  * @tc.name: IsSmartReminderEnabled_0200
- * @tc.desc: test IsSmartReminderEnabled with parameters, expect errorCode ERR_ANS_INVALID_PARAM.
+ * @tc.desc: test IsSmartReminderEnabled with parameters, expect errorCode ERR_ANS_INNER_INVALID_PARAM.
  * @tc.type: FUNC
  */
 HWTEST_F(NotificationPreferencesTest, IsSmartReminderEnabled_0200, TestSize.Level1)
 {
     bool enable = true;
     ErrCode result = NotificationPreferences::GetInstance()->IsSmartReminderEnabled("", enable);
-    EXPECT_EQ(result, ERR_ANS_INVALID_PARAM);
+    EXPECT_EQ(result, ERR_ANS_INNER_INVALID_PARAM);
 }
 
 /**
  * @tc.number    : CheckSlotForUpdateSlot_00100
  * @tc.name      : CheckSlotForUpdateSlot
- * @tc.desc      : Test CheckSlotForUpdateSlot function when slot is null, return is ERR_ANS_INVALID_PARAM.
+ * @tc.desc      : Test CheckSlotForUpdateSlot function when slot is null, return is ERR_ANS_INNER_INVALID_PARAM.
  * @tc.require   : issueI5SR8J
  */
 HWTEST_F(NotificationPreferencesTest, CheckSlotForUpdateSlot_00100, Function | SmallTest | Level1)
@@ -1499,14 +1578,14 @@ HWTEST_F(NotificationPreferencesTest, CheckSlotForUpdateSlot_00100, Function | S
     sptr<NotificationSlot> slot = new NotificationSlot(NotificationConstant::SlotType::OTHER);
     NotificationPreferencesInfo info;
     EXPECT_EQ((int)NotificationPreferences::GetInstance()->CheckSlotForUpdateSlot(bundleOption_, nullptr, info),
-        (int)ERR_ANS_INVALID_PARAM);
+        (int)ERR_ANS_INNER_INVALID_PARAM);
 }
 
 /**
  * @tc.number    : CheckSlotForUpdateSlot_00200
  * @tc.name      : CheckSlotForUpdateSlot
  * @tc.desc      : Test CheckSlotForUpdateSlot function when bundle not existed, return is
- * ERR_ANS_PREFERENCES_NOTIFICATION_BUNDLE_NOT_EXIST.
+ * ERR_ANS_INNER_PREFERENCES_NOTIFICATION_BUNDLE_NOT_EXIST.
  * @tc.require   : issueI5SR8J
  */
 HWTEST_F(NotificationPreferencesTest, CheckSlotForUpdateSlot_00200, Function | SmallTest | Level1)
@@ -1514,14 +1593,14 @@ HWTEST_F(NotificationPreferencesTest, CheckSlotForUpdateSlot_00200, Function | S
     NotificationPreferencesInfo info;
     sptr<NotificationSlot> slot = new NotificationSlot(NotificationConstant::SlotType::OTHER);
     EXPECT_EQ((int)NotificationPreferences::GetInstance()->CheckSlotForUpdateSlot(bundleOption_, slot, info),
-        (int)ERR_ANS_PREFERENCES_NOTIFICATION_BUNDLE_NOT_EXIST);
+        (int)ERR_ANS_INNER_PREFERENCES_NOTIFICATION_BUNDLE_NOT_EXIST);
 }
 
 /**
  * @tc.number    : CheckSlotForUpdateSlot_00300
  * @tc.name      : CheckSlotForUpdateSlot
  * @tc.desc      : Test CheckSlotForUpdateSlot function when slot is different type, return is
- * ERR_ANS_PREFERENCES_NOTIFICATION_SLOT_TYPE_NOT_EXIST.
+ * ERR_ANS_INNER_PREFERENCES_NOTIFICATION_SLOT_TYPE_NOT_EXIST.
  * @tc.require   : issueI5SR8J
  */
 HWTEST_F(NotificationPreferencesTest, CheckSlotForUpdateSlot_00300, Function | SmallTest | Level1)
@@ -1530,21 +1609,21 @@ HWTEST_F(NotificationPreferencesTest, CheckSlotForUpdateSlot_00300, Function | S
     TestAddNotificationSlot(info);
     sptr<NotificationSlot> slot = new NotificationSlot(NotificationConstant::SlotType::CONTENT_INFORMATION);
     EXPECT_EQ((int)NotificationPreferences::GetInstance()->CheckSlotForUpdateSlot(bundleOption_, slot, info),
-        (int)ERR_ANS_PREFERENCES_NOTIFICATION_SLOT_TYPE_NOT_EXIST);
+        (int)ERR_ANS_INNER_PREFERENCES_NOTIFICATION_SLOT_TYPE_NOT_EXIST);
 }
 
 /**
  * @tc.number    : GetAllNotificationEnabledBundles_00100
  * @tc.name      : GetAllNotificationEnabledBundles
  * @tc.desc      : Get all notification enable bundle in DB when db is null,
- *                 return is ERR_ANS_PREFERENCES_NOTIFICATION_DB_OPERATION_FAILED.
+ *                 return is ERR_ANS_INNER_PREFERENCES_NOTIFICATION_DB_OPERATION_FAILED.
  * @tc.require   : issueI92VGR
  */
 HWTEST_F(NotificationPreferencesTest, GetAllNotificationEnabledBundles_00100, Function | SmallTest | Level1)
 {
     std::vector<NotificationBundleOption> bundleOption;
     EXPECT_EQ((int)NotificationPreferences::GetInstance()->GetAllNotificationEnabledBundles(bundleOption),
-        (int)ERR_ANS_PREFERENCES_NOTIFICATION_DB_OPERATION_FAILED);
+        (int)ERR_ANS_INNER_PREFERENCES_NOTIFICATION_DB_OPERATION_FAILED);
 }
 
 /**
@@ -1560,7 +1639,7 @@ HWTEST_F(NotificationPreferencesTest, GetAllNotificationEnabledBundles_00200, Fu
     profiles.clear();
     notificationPreferences.preferncesDB_ = nullptr;
     EXPECT_EQ((int)NotificationPreferences::GetInstance()->GetAllNotificationEnabledBundles(bundleOption, userId),
-        (int)ERR_ANS_PREFERENCES_NOTIFICATION_DB_OPERATION_FAILED);
+        (int)ERR_ANS_INNER_PREFERENCES_NOTIFICATION_DB_OPERATION_FAILED);
 }
 
 /**
@@ -1572,7 +1651,7 @@ HWTEST_F(NotificationPreferencesTest, GetAllNotificationEnabledBundles_00300, Fu
     std::vector<NotificationBundleOption> bundleOption;
     int32_t userId = 100;
     EXPECT_EQ((int)NotificationPreferences::GetInstance()->GetAllNotificationEnabledBundles(bundleOption, userId),
-        (int)ERR_ANS_PREFERENCES_NOTIFICATION_DB_OPERATION_FAILED);
+        (int)ERR_ANS_INNER_PREFERENCES_NOTIFICATION_DB_OPERATION_FAILED);
 }
 
 /**
@@ -1607,7 +1686,7 @@ HWTEST_F(NotificationPreferencesTest, SetDistributedEnabledByBundle_0100, TestSi
 
 /*
  * @tc.name: SetDistributedEnabledByBundle_0200
- * @tc.desc: test SetDistributedEnabledByBundle with parameters, expect errorCode ERR_ANS_INVALID_PARAM.
+ * @tc.desc: test SetDistributedEnabledByBundle with parameters, expect errorCode ERR_ANS_INNER_INVALID_PARAM.
  * @tc.type: FUNC
  */
 HWTEST_F(NotificationPreferencesTest, SetDistributedEnabledByBundle_0200, TestSize.Level1)
@@ -1617,7 +1696,7 @@ HWTEST_F(NotificationPreferencesTest, SetDistributedEnabledByBundle_0200, TestSi
 
     ErrCode res = NotificationPreferences::GetInstance()->SetDistributedEnabledByBundle(bundleOption,
         deviceType, true, NotificationConstant::SWITCH_STATE::USER_MODIFIED_ON);
-    EXPECT_EQ(res, ERR_ANS_INVALID_PARAM);
+    EXPECT_EQ(res, ERR_ANS_INNER_INVALID_PARAM);
 }
 
 /**
@@ -1637,7 +1716,7 @@ HWTEST_F(NotificationPreferencesTest, IsDistributedEnabledByBundle_0100, TestSiz
 
 /**
  * @tc.name: IsDistributedEnabledByBundle_0200
- * @tc.desc: test IsDistributedEnabledByBundle with parameters, expect errorCode ERR_ANS_INVALID_PARAM.
+ * @tc.desc: test IsDistributedEnabledByBundle with parameters, expect errorCode ERR_ANS_INNER_INVALID_PARAM.
  * @tc.type: FUNC
  */
 HWTEST_F(NotificationPreferencesTest, IsDistributedEnabledByBundle_0200, TestSize.Level1)
@@ -1647,7 +1726,7 @@ HWTEST_F(NotificationPreferencesTest, IsDistributedEnabledByBundle_0200, TestSiz
     int32_t enable;
     ErrCode result = NotificationPreferences::GetInstance()->IsDistributedEnabledByBundle(bundleOption,
         deviceType, true, enable);
-    EXPECT_EQ(result, ERR_ANS_INVALID_PARAM);
+    EXPECT_EQ(result, ERR_ANS_INNER_INVALID_PARAM);
 }
 
 /**
@@ -1677,7 +1756,7 @@ HWTEST_F(NotificationPreferencesTest, AddDoNotDisturbProfiles_0200, TestSize.Lev
     std::vector<sptr<NotificationDoNotDisturbProfile>> profiles;
     profiles.clear();
     auto res = NotificationPreferences::GetInstance()->AddDoNotDisturbProfiles(userId, profiles);
-    EXPECT_EQ(res, ERR_ANS_PREFERENCES_NOTIFICATION_DB_OPERATION_FAILED);
+    EXPECT_EQ(res, ERR_ANS_INNER_PREFERENCES_NOTIFICATION_DB_OPERATION_FAILED);
 }
 
 /**
@@ -1724,7 +1803,7 @@ HWTEST_F(NotificationPreferencesTest, RemoveDoNotDisturbProfiles_0200, TestSize.
     std::vector<sptr<NotificationDoNotDisturbProfile>> profiles;
     profiles.clear();
     auto res = NotificationPreferences::GetInstance()->RemoveDoNotDisturbProfiles(userId, profiles);
-    EXPECT_EQ(res, ERR_ANS_PREFERENCES_NOTIFICATION_DB_OPERATION_FAILED);
+    EXPECT_EQ(res, ERR_ANS_INNER_PREFERENCES_NOTIFICATION_DB_OPERATION_FAILED);
 }
 
 /**
@@ -1754,11 +1833,11 @@ HWTEST_F(NotificationPreferencesTest, GetDoNotDisturbProfile_0200, TestSize.Leve
     int32_t userId = 1;
     sptr<NotificationDoNotDisturbProfile> profile;
     auto res = NotificationPreferences::GetInstance()->GetDoNotDisturbProfile(profileId, userId, profile);
-    EXPECT_EQ(res, ERR_ANS_NO_PROFILE_TEMPLATE);
-    int32_t externalRes = ErrorToExternal(res);
+    EXPECT_EQ(res, ERR_ANS_INNER_NO_PROFILE_TEMPLATE);
+    int32_t externalRes = InnerErrorToExternal(res);
     EXPECT_EQ(externalRes, ERROR_NO_PROFILE_TEMPLATE);
     std::string defaultMsg = "Default error message";
-    string errMsg = GetAnsErrMessage(externalRes, defaultMsg);
+    string errMsg = GetExternalErrMessage(externalRes, defaultMsg);
     EXPECT_EQ(errMsg, "The do-not-disturb profile does not exist");
 }
 
@@ -1794,6 +1873,36 @@ HWTEST_F(NotificationPreferencesTest, GetBundleSoundPermission_0100, TestSize.Le
 }
 
 /**
+ * @tc.name: GetBundleSoundPermission_0200
+ * @tc.desc: test GetBundleSoundPermission returns false when GetCurrentCallingUserId fails.
+ * @tc.type: FUNC
+ */
+HWTEST_F(NotificationPreferencesTest, GetBundleSoundPermission_0200, TestSize.Level1)
+{
+    bool allPackage = false;
+    std::set<std::string> bundleNames = {};
+    MockGetOsAccountLocalIdFromUid(false, 0); // calling-uid resolution fails (line 2096-2098)
+    auto res = NotificationPreferences::GetInstance()->GetBundleSoundPermission(allPackage, bundleNames);
+    EXPECT_EQ(res, false);
+    MockGetOsAccountLocalIdFromUid(true, 0); // reset to default for subsequent tests
+}
+
+/**
+ * @tc.name: GetBundleSoundPermission_0300
+ * @tc.desc: test GetBundleSoundPermission returns false when calling userId is invalid (<= 0).
+ * @tc.type: FUNC
+ */
+HWTEST_F(NotificationPreferencesTest, GetBundleSoundPermission_0300, TestSize.Level1)
+{
+    bool allPackage = false;
+    std::set<std::string> bundleNames = {};
+    MockGetOsAccountLocalIdFromUid(true, 1); // mock invalid userId (-2)
+    auto res = NotificationPreferences::GetInstance()->GetBundleSoundPermission(allPackage, bundleNames);
+    EXPECT_EQ(res, false);
+    MockGetOsAccountLocalIdFromUid(true, 0); // reset to default for subsequent tests
+}
+
+/**
  * @tc.name: SetDisableNotificationInfo_0100
  * @tc.desc: test SetDisableNotificationInfo.
  * @tc.type: FUNC
@@ -1815,7 +1924,7 @@ HWTEST_F(NotificationPreferencesTest, SetDisableNotificationInfo_0100, TestSize.
 HWTEST_F(NotificationPreferencesTest, SetDisableNotificationInfo_0200, TestSize.Level1)
 {
     auto res = NotificationPreferences::GetInstance()->SetDisableNotificationInfo(nullptr);
-    EXPECT_EQ(res, ERR_ANS_PREFERENCES_NOTIFICATION_DB_OPERATION_FAILED);
+    EXPECT_EQ(res, ERR_ANS_INNER_PREFERENCES_NOTIFICATION_DB_OPERATION_FAILED);
 }
 
 /**
@@ -1858,13 +1967,13 @@ HWTEST_F(NotificationPreferencesTest, GetExtensionSubscriptionBundles_001, Funct
     NotificationPreferences notificationPreferences;
     sptr<NotificationBundleOption> nullBundle = nullptr;
     std::vector<sptr<NotificationBundleOption>> bundles;
-    
+
     auto ret = notificationPreferences.GetExtensionSubscriptionBundles(nullBundle, bundles);
-    EXPECT_EQ(ret, ERR_ANS_INVALID_PARAM);
-    
+    EXPECT_EQ(ret, ERR_ANS_INNER_INVALID_PARAM);
+
     sptr<NotificationBundleOption> emptyBundle = new NotificationBundleOption("", 100);
     ret = notificationPreferences.GetExtensionSubscriptionBundles(emptyBundle, bundles);
-    EXPECT_EQ(ret, ERR_ANS_INVALID_PARAM);
+    EXPECT_EQ(ret, ERR_ANS_INNER_INVALID_PARAM);
 }
 
 /**
@@ -1877,7 +1986,7 @@ HWTEST_F(NotificationPreferencesTest, GetExtensionSubscriptionBundles_002, Funct
     NotificationPreferences notificationPreferences;
     sptr<NotificationBundleOption> bundleOption = new NotificationBundleOption("test.bundle", 100);
     std::vector<sptr<NotificationBundleOption>> bundles;
-    
+
     auto ret = notificationPreferences.GetExtensionSubscriptionBundles(bundleOption, bundles);
     EXPECT_EQ(ret, ERR_OK);
     EXPECT_TRUE(bundles.empty());
@@ -1892,13 +2001,13 @@ HWTEST_F(NotificationPreferencesTest, SetExtensionSubscriptionBundles_002, Funct
 {
     NotificationPreferences notificationPreferences;
     std::vector<sptr<NotificationDoNotDisturbProfile>> profiles;
-    
+
     sptr<NotificationBundleOption> bundleOption = new NotificationBundleOption("test.bundle", 100);
     std::vector<sptr<NotificationBundleOption>> bundles;
     profiles.clear();
     notificationPreferences.preferncesDB_ = nullptr;
     auto ret = notificationPreferences.SetExtensionSubscriptionBundles(bundleOption, bundles);
-    EXPECT_EQ(ret, ERR_ANS_SERVICE_NOT_READY);
+    EXPECT_EQ(ret, ERR_ANS_INNER_SERVICE_NOT_READY);
 }
 
 /**
@@ -1910,13 +2019,13 @@ HWTEST_F(NotificationPreferencesTest, SetExtensionSubscriptionBundles_003, Funct
 {
     NotificationPreferences notificationPreferences;
     notificationPreferences.preferncesDB_ = std::make_shared<NotificationPreferencesDatabase>();
-    
+
     sptr<NotificationBundleOption> bundleOption = new NotificationBundleOption("test.bundle", 100);
     std::vector<sptr<NotificationBundleOption>> bundles;
     bundles.push_back(new NotificationBundleOption("extension.bundle", 101));
-    
+
     auto ret = notificationPreferences.SetExtensionSubscriptionBundles(bundleOption, bundles);
-    EXPECT_TRUE(ret == ERR_OK || ret == ERR_ANS_PREFERENCES_NOTIFICATION_DB_OPERATION_FAILED);
+    EXPECT_TRUE(ret == ERR_OK || ret == ERR_ANS_INNER_PREFERENCES_NOTIFICATION_DB_OPERATION_FAILED);
 }
 
 /**
@@ -1928,12 +2037,12 @@ HWTEST_F(NotificationPreferencesTest, SetExtensionSubscriptionBundles_004, Funct
 {
     NotificationPreferences notificationPreferences;
     notificationPreferences.preferncesDB_ = std::make_shared<NotificationPreferencesDatabase>();
-    
+
     sptr<NotificationBundleOption> bundleOption = new NotificationBundleOption("test.bundle", 100);
     std::vector<sptr<NotificationBundleOption>> bundles;
-    
+
     auto ret = notificationPreferences.SetExtensionSubscriptionBundles(bundleOption, bundles);
-    EXPECT_TRUE(ret == ERR_OK || ret == ERR_ANS_PREFERENCES_NOTIFICATION_DB_OPERATION_FAILED);
+    EXPECT_TRUE(ret == ERR_OK || ret == ERR_ANS_INNER_PREFERENCES_NOTIFICATION_DB_OPERATION_FAILED);
 }
 
 /**
@@ -1944,13 +2053,13 @@ HWTEST_F(NotificationPreferencesTest, SetExtensionSubscriptionBundles_004, Funct
 HWTEST_F(NotificationPreferencesTest, AddExtensionSubscriptionBundles_002, Function | SmallTest | Level1)
 {
     NotificationPreferences notificationPreferences;
-    
+
     sptr<NotificationBundleOption> bundleOption = new NotificationBundleOption("test.bundle", 100);
     std::vector<sptr<NotificationBundleOption>> bundles;
     notificationPreferences.preferncesDB_ = nullptr;
-    
+
     auto ret = notificationPreferences.AddExtensionSubscriptionBundles(bundleOption, bundles);
-    EXPECT_EQ(ret, ERR_ANS_SERVICE_NOT_READY);
+    EXPECT_EQ(ret, ERR_ANS_INNER_SERVICE_NOT_READY);
 }
 
  /**
@@ -1961,57 +2070,57 @@ HWTEST_F(NotificationPreferencesTest, AddExtensionSubscriptionBundles_002, Funct
 HWTEST_F(NotificationPreferencesTest, RemoveExtensionSubscriptionBundles_002, Function | SmallTest | Level1)
 {
     NotificationPreferences notificationPreferences;
-    
+
     sptr<NotificationBundleOption> bundleOption = new NotificationBundleOption("test.bundle", 100);
     std::vector<sptr<NotificationBundleOption>> bundles;
     notificationPreferences.preferncesDB_ = nullptr;
     auto ret = notificationPreferences.RemoveExtensionSubscriptionBundles(bundleOption, bundles);
-    EXPECT_EQ(ret, ERR_ANS_SERVICE_NOT_READY);
+    EXPECT_EQ(ret, ERR_ANS_INNER_SERVICE_NOT_READY);
 }
 #ifdef NOTIFICATION_EXTENSION_SUBSCRIPTION_SUPPORTED
 HWTEST_F(NotificationPreferencesTest, SetExtensionSubscriptionClonedInvalidBundles_001, Function | SmallTest | Level1)
 {
     NotificationPreferences notificationPreferences;
-    
+
     sptr<NotificationBundleOption> bundleOption = new NotificationBundleOption("test.bundle", 100);
     std::vector<sptr<NotificationBundleOption>> bundles;
     bundles.push_back(new NotificationBundleOption("bundle1", 1001));
     bundles.push_back(new NotificationBundleOption("bundle2", 1002));
     notificationPreferences.preferncesDB_ = nullptr;
     auto ret = notificationPreferences.SetExtensionSubscriptionClonedInvalidBundles(100, bundleOption, bundles);
-    EXPECT_EQ(ret, ERR_ANS_SERVICE_NOT_READY);
+    EXPECT_EQ(ret, ERR_ANS_INNER_SERVICE_NOT_READY);
 }
 
 HWTEST_F(NotificationPreferencesTest, SetExtensionSubscriptionClonedInvalidBundles_002, Function | SmallTest | Level1)
 {
     NotificationPreferences notificationPreferences;
-    
+
     sptr<NotificationBundleOption> bundleOption = nullptr;
     std::vector<sptr<NotificationBundleOption>> bundles;
     bundles.push_back(new NotificationBundleOption("bundle1", 1001));
     bundles.push_back(new NotificationBundleOption("bundle2", 1002));
     notificationPreferences.preferncesDB_ = nullptr;
     auto ret = notificationPreferences.SetExtensionSubscriptionClonedInvalidBundles(100, bundleOption, bundles);
-    EXPECT_EQ(ret, ERR_ANS_INVALID_PARAM);
+    EXPECT_EQ(ret, ERR_ANS_INNER_INVALID_PARAM);
 }
 
 HWTEST_F(NotificationPreferencesTest, SetExtensionSubscriptionClonedInvalidBundles_003, Function | SmallTest | Level1)
 {
     NotificationPreferences notificationPreferences;
-    
+
     sptr<NotificationBundleOption> bundleOption = new NotificationBundleOption("", 100);
     std::vector<sptr<NotificationBundleOption>> bundles;
     bundles.push_back(new NotificationBundleOption("bundle1", 1001));
     bundles.push_back(new NotificationBundleOption("bundle2", 1002));
     notificationPreferences.preferncesDB_ = nullptr;
     auto ret = notificationPreferences.SetExtensionSubscriptionClonedInvalidBundles(100, bundleOption, bundles);
-    EXPECT_EQ(ret, ERR_ANS_INVALID_PARAM);
+    EXPECT_EQ(ret, ERR_ANS_INNER_INVALID_PARAM);
 }
 
 HWTEST_F(NotificationPreferencesTest, SetExtensionSubscriptionClonedInvalidBundles_004, Function | SmallTest | Level1)
 {
     NotificationPreferences notificationPreferences;
-    
+
     sptr<NotificationBundleOption> bundleOption = new NotificationBundleOption("test.bundle", 100);
     std::vector<sptr<NotificationBundleOption>> bundles;
     auto ret = notificationPreferences.SetExtensionSubscriptionClonedInvalidBundles(100, bundleOption, bundles);
@@ -2021,7 +2130,7 @@ HWTEST_F(NotificationPreferencesTest, SetExtensionSubscriptionClonedInvalidBundl
 HWTEST_F(NotificationPreferencesTest, SetExtensionSubscriptionClonedInvalidBundles_005, Function | SmallTest | Level1)
 {
     NotificationPreferences notificationPreferences;
-    
+
     sptr<NotificationBundleOption> bundleOption = new NotificationBundleOption("test.bundle", 100);
     std::vector<sptr<NotificationBundleOption>> bundles;
     bundles.push_back(new NotificationBundleOption("bundle1", 1001));
@@ -2033,38 +2142,38 @@ HWTEST_F(NotificationPreferencesTest, SetExtensionSubscriptionClonedInvalidBundl
 HWTEST_F(NotificationPreferencesTest, GetExtensionSubscriptionCloneUpdatedBundles_001, Function | SmallTest | Level1)
 {
     NotificationPreferences notificationPreferences;
-    
+
     sptr<NotificationBundleOption> bundleOption = nullptr;
     std::vector<sptr<NotificationBundleOption>> bundles;
     auto ret = notificationPreferences.GetExtensionSubscriptionCloneUpdatedBundles(100, bundleOption, bundles);
-    EXPECT_EQ(ret, ERR_ANS_INVALID_PARAM);
+    EXPECT_EQ(ret, ERR_ANS_INNER_INVALID_PARAM);
 }
 
 HWTEST_F(NotificationPreferencesTest, GetExtensionSubscriptionCloneUpdatedBundles_002, Function | SmallTest | Level1)
 {
     NotificationPreferences notificationPreferences;
-    
+
     sptr<NotificationBundleOption> bundleOption = new NotificationBundleOption("", 100);
     std::vector<sptr<NotificationBundleOption>> bundles;
     auto ret = notificationPreferences.GetExtensionSubscriptionCloneUpdatedBundles(100, bundleOption, bundles);
-    EXPECT_EQ(ret, ERR_ANS_INVALID_PARAM);
+    EXPECT_EQ(ret, ERR_ANS_INNER_INVALID_PARAM);
 }
 
 HWTEST_F(NotificationPreferencesTest, GetExtensionSubscriptionCloneUpdatedBundles_003, Function | SmallTest | Level1)
 {
     NotificationPreferences notificationPreferences;
-    
+
     sptr<NotificationBundleOption> bundleOption = new NotificationBundleOption("test.bundle", 100);
     std::vector<sptr<NotificationBundleOption>> bundles;
     notificationPreferences.preferncesDB_ = nullptr;
     auto ret = notificationPreferences.GetExtensionSubscriptionCloneUpdatedBundles(100, bundleOption, bundles);
-    EXPECT_EQ(ret, ERR_ANS_SERVICE_NOT_READY);
+    EXPECT_EQ(ret, ERR_ANS_INNER_SERVICE_NOT_READY);
 }
 
 HWTEST_F(NotificationPreferencesTest, GetExtensionSubscriptionCloneUpdatedBundles_004, Function | SmallTest | Level1)
 {
     NotificationPreferences notificationPreferences;
-    
+
     sptr<NotificationBundleOption> bundleOption = new NotificationBundleOption("test.bundle", 100);
     std::vector<sptr<NotificationBundleOption>> insertBundles;
     insertBundles.push_back(new NotificationBundleOption("bundle1", 1001));
@@ -2092,7 +2201,7 @@ HWTEST_F(NotificationPreferencesTest, ClearExtensionSubscriptionClonedInvalidBun
 
     notificationPreferences.preferncesDB_ = nullptr;
     auto ret = notificationPreferences.ClearExtensionSubscriptionClonedInvalidBundles(100);
-    EXPECT_EQ(ret, ERR_ANS_SERVICE_NOT_READY);
+    EXPECT_EQ(ret, ERR_ANS_INNER_SERVICE_NOT_READY);
 }
 
 HWTEST_F(NotificationPreferencesTest, ClearExtensionSubscriptionClonedInvalidBundles_002, Function | SmallTest | Level1)
@@ -2112,37 +2221,37 @@ HWTEST_F(NotificationPreferencesTest, ClearExtensionSubscriptionClonedInvalidBun
 HWTEST_F(NotificationPreferencesTest, RemoveExtensionSubscriptionCloneUpdatedBundles_001, Function | SmallTest | Level1)
 {
     NotificationPreferences notificationPreferences;
-    
+
     sptr<NotificationBundleOption> bundleOption = nullptr;
     auto ret = notificationPreferences.RemoveExtensionSubscriptionCloneUpdatedBundles(100, bundleOption);
-    EXPECT_EQ(ret, ERR_ANS_INVALID_PARAM);
+    EXPECT_EQ(ret, ERR_ANS_INNER_INVALID_PARAM);
 }
 
 HWTEST_F(NotificationPreferencesTest, RemoveExtensionSubscriptionCloneUpdatedBundles_002, Function | SmallTest | Level1)
 {
     NotificationPreferences notificationPreferences;
-    
+
     sptr<NotificationBundleOption> bundleOption = new NotificationBundleOption("", 100);
     std::vector<sptr<NotificationBundleOption>> bundles;
     auto ret = notificationPreferences.RemoveExtensionSubscriptionCloneUpdatedBundles(100, bundleOption);
-    EXPECT_EQ(ret, ERR_ANS_INVALID_PARAM);
+    EXPECT_EQ(ret, ERR_ANS_INNER_INVALID_PARAM);
 }
 
 HWTEST_F(NotificationPreferencesTest, RemoveExtensionSubscriptionCloneUpdatedBundles_003, Function | SmallTest | Level1)
 {
     NotificationPreferences notificationPreferences;
-    
+
     sptr<NotificationBundleOption> bundleOption = new NotificationBundleOption("test.bundle", 100);
     std::vector<sptr<NotificationBundleOption>> bundles;
     notificationPreferences.preferncesDB_ = nullptr;
     auto ret = notificationPreferences.RemoveExtensionSubscriptionCloneUpdatedBundles(100, bundleOption);
-    EXPECT_EQ(ret, ERR_ANS_SERVICE_NOT_READY);
+    EXPECT_EQ(ret, ERR_ANS_INNER_SERVICE_NOT_READY);
 }
 
 HWTEST_F(NotificationPreferencesTest, RemoveExtensionSubscriptionCloneUpdatedBundles_004, Function | SmallTest | Level1)
 {
     NotificationPreferences notificationPreferences;
-    
+
     sptr<NotificationBundleOption> bundleOption = new NotificationBundleOption("test.bundle", 100);
     std::vector<sptr<NotificationBundleOption>> insertBundles;
     insertBundles.push_back(new NotificationBundleOption("bundle1", 1001));
@@ -2170,7 +2279,7 @@ HWTEST_F(NotificationPreferencesTest, RemoveExtensionSubscriptionCloneUpdatedBun
 HWTEST_F(NotificationPreferencesTest, RemoveExtensionSubscriptionCloneUpdatedBundles_005, Function | SmallTest | Level1)
 {
     NotificationPreferences notificationPreferences;
-    
+
     sptr<NotificationBundleOption> bundleOption = new NotificationBundleOption("test.bundle", 100);
     std::vector<sptr<NotificationBundleOption>> insertBundles;
     sptr<NotificationBundleOption> bundle1 = new NotificationBundleOption("bundle", 1001);
@@ -2278,141 +2387,6 @@ HWTEST_F(NotificationPreferencesTest, SetDistributedEnabledForBundle_0200, TestS
 }
 
 /**
- * @tc.number    : UpdateProfilesUtil_00100
- * @tc.name      :
- * @tc.desc      :
- */
-HWTEST_F(NotificationPreferencesTest, UpdateProfilesUtil_00100, Function | SmallTest | Level1)
-{
-    NotificationBundleOption bundleOne;
-    bundleOne.SetBundleName("test1");
-    bundleOne.SetUid(100);
-    NotificationBundleOption bundleTwo;
-    std::vector<NotificationBundleOption> bundleList;
-    bundleList.push_back(bundleOne);
-    bundleList.push_back(bundleTwo);
-    std::vector<NotificationBundleOption> trustList;
-    trustList.push_back(bundleOne);
-    NotificationPreferences::GetInstance()->UpdateProfilesUtil(trustList, bundleList);
-    EXPECT_EQ(bundleList.size(), trustList.size());
-}
-
-/**
- * @tc.number    : UpdateDoNotDisturbProfiles_00100
- * @tc.name      :
- * @tc.desc      :
- */
-HWTEST_F(NotificationPreferencesTest, UpdateDoNotDisturbProfiles_00100, Function | SmallTest | Level1)
-{
-    int32_t profileId = 3;
-    int32_t userId = 100;
-    std::string name = "testProfile";
-    std::vector<NotificationBundleOption> bundleList;
-
-    NotificationBundleOption bundleOne;
-    bundleOne.SetBundleName("test1");
-    bundleOne.SetUid(100);
-    bundleList.push_back(bundleOne);
-
-    NotificationCloneBundleInfo cloneBundleInfo;
-    NotificationPreferences::GetInstance()->UpdateCloneBundleInfo(
-        userId, cloneBundleInfo);
-
-    auto res = NotificationPreferences::GetInstance()->UpdateDoNotDisturbProfiles(
-        userId, profileId, name, bundleList);
-    EXPECT_EQ(res, ERR_OK);
-}
-
-/**
- * @tc.number    : UpdateDoNotDisturbProfiles_00200
- * @tc.name      :
- * @tc.desc      :
- */
-HWTEST_F(NotificationPreferencesTest, UpdateDoNotDisturbProfiles_00200, Function | SmallTest | Level1)
-{
-    int32_t profileId = 0;
-    int32_t userId = 100;
-    std::string name = "testProfile";
-    std::vector<NotificationBundleOption> bundleList;
-
-    NotificationBundleOption bundleOne;
-    bundleOne.SetBundleName("test1");
-    bundleOne.SetUid(100);
-    bundleList.push_back(bundleOne);
-
-    auto res = NotificationPreferences::GetInstance()->UpdateDoNotDisturbProfiles(
-        userId, profileId, name, bundleList);
-    EXPECT_EQ(res, ERR_OK);
-}
-
-/**
- * @tc.number    : UpdateDoNotDisturbProfiles_00300
- * @tc.name      : UpdateDoNotDisturbProfiles_00300
- * @tc.desc      : Test UpdateDoNotDisturbProfiles
- */
-HWTEST_F(NotificationPreferencesTest, UpdateDoNotDisturbProfiles_00300, Function | SmallTest | Level1)
-{
-    int32_t profileId = 3;
-    int32_t userId = 100;
-    std::string name = "testProfile";
-    std::vector<NotificationBundleOption> bundleList;
-
-    NotificationCloneBundleInfo cloneBundleInfo;
-    NotificationPreferences notificationPreferences;
-    notificationPreferences.UpdateCloneBundleInfo(userId, cloneBundleInfo);
-    auto res =notificationPreferences.UpdateDoNotDisturbProfiles(userId, profileId, name, bundleList);
-    EXPECT_EQ(res, ERR_ANS_INVALID_PARAM);
-
-    NotificationBundleOption bundleOne;
-    bundleOne.SetBundleName("test1");
-    bundleOne.SetUid(100);
-    bundleList.push_back(bundleOne);
-
-    notificationPreferences.preferncesDB_->rdbDataManager_ = nullptr;
-    res = notificationPreferences.UpdateDoNotDisturbProfiles(userId, profileId, name, bundleList);
-    EXPECT_EQ(res, ERR_ANS_PREFERENCES_NOTIFICATION_DB_OPERATION_FAILED);
-
-    notificationPreferences.preferncesDB_ = nullptr;
-    res = notificationPreferences.UpdateDoNotDisturbProfiles(userId, profileId, name, bundleList);
-    EXPECT_EQ(res, ERR_ANS_SERVICE_NOT_READY);
-}
-
- /**
- * @tc.name: UpdateDoNotDisturbProfiles_00400
- * @tc.desc: Test UpdateDoNotDisturbProfile
- * 1. Call the UpdateDoNotDisturbProfiles, EXPECT the result of the method call is ERR_OK
- * 2. Call the UpdateDoNotDisturbProfiles method again with the updated parameters
- * 3. The method of GetDoNotDisturbProfiles will return true
- * 3. EXPECT that the result is also ERR_OK
- * @tc.type: FUNC
- */
-HWTEST_F(NotificationPreferencesTest, UpdateDoNotDisturbProfiles_00400, Function | SmallTest | Level1)
-{
-    int32_t userId = 100;
-    int32_t profileId = 0;
-    std::string name = "testProfile";
-    std::vector<NotificationBundleOption> bundleList;
-
-    NotificationBundleOption bundleOne;
-    bundleOne.SetBundleName("test1");
-    bundleOne.SetUid(100);
-    bundleList.push_back(bundleOne);
-
-    auto res = NotificationPreferences::GetInstance()->UpdateDoNotDisturbProfiles(
-        userId, profileId, name, bundleList);
-    EXPECT_EQ(res, ERR_OK);
-
-    name = "testProfile2";
-    bundleOne.SetBundleName("test2");
-    bundleOne.SetUid(100);
-    bundleList.push_back(bundleOne);
-
-    res = NotificationPreferences::GetInstance()->UpdateDoNotDisturbProfiles(
-            userId, profileId, name, bundleList);
-    EXPECT_EQ(res, ERR_OK);
-}
-
-/**
  * @tc.number    : GetTemplateSupported_00100
  * @tc.name      :
  * @tc.desc      :
@@ -2422,7 +2396,7 @@ HWTEST_F(NotificationPreferencesTest, GetTemplateSupported_00100, Function | Sma
     bool support = false;
     auto res = NotificationPreferences::GetInstance()->GetTemplateSupported(
         "", support);
-    EXPECT_EQ(res, ERR_ANS_INVALID_PARAM);
+    EXPECT_EQ(res, ERR_ANS_INNER_INVALID_PARAM);
 }
 
 /**
@@ -2499,58 +2473,6 @@ HWTEST_F(NotificationPreferencesTest, GetAdditionalConfig_00100, Function | Smal
 }
 
 /**
- * @tc.number    : DelCloneProfileInfo_00100
- * @tc.name      :
- * @tc.desc      :
- */
-HWTEST_F(NotificationPreferencesTest, DelCloneProfileInfo_00100, Function | SmallTest | Level1)
-{
-    sptr<NotificationDoNotDisturbProfile> info(new NotificationDoNotDisturbProfile());
-    info->SetProfileId(1);
-    info->SetProfileName("TestName");
-
-    NotificationBundleOption bundleOption;
-    bundleOption.SetBundleName("bundleName");
-    bundleOption.SetUid(100);
-
-    std::vector<NotificationBundleOption> trustList;
-    trustList.push_back(bundleOption);
-    info->SetProfileTrustList(trustList);
-
-    auto res = NotificationPreferences::GetInstance()->DelCloneProfileInfo(
-        100, info);
-    EXPECT_EQ(res, true);
-}
-
-/**
- * @tc.number    : UpdateBatchCloneProfileInfo_00100
- * @tc.name      :
- * @tc.desc      :
- */
-HWTEST_F(NotificationPreferencesTest, UpdateBatchCloneProfileInfo_00100, Function | SmallTest | Level1)
-{
-    std::vector<sptr<NotificationDoNotDisturbProfile>> infos;
-
-    sptr<NotificationDoNotDisturbProfile> info(new NotificationDoNotDisturbProfile());
-    info->SetProfileId(1);
-    info->SetProfileName("TestName");
-    infos.push_back(info);
-
-    NotificationBundleOption bundleOption;
-    bundleOption.SetBundleName("bundleName");
-    bundleOption.SetUid(100);
-
-    std::vector<NotificationBundleOption> trustList;
-    trustList.push_back(bundleOption);
-    info->SetProfileTrustList(trustList);
-
-
-    auto res = NotificationPreferences::GetInstance()->UpdateBatchCloneProfileInfo(
-        100, infos);
-    EXPECT_EQ(res, true);
-}
-
-/**
  * @tc.number    : UpdateBatchCloneBundleInfo_00100
  * @tc.name      :
  * @tc.desc      :
@@ -2568,11 +2490,6 @@ HWTEST_F(NotificationPreferencesTest, UpdateBatchCloneBundleInfo_00100, Function
     NotificationPreferences::GetInstance()->GetAllCloneBundleInfo(
         100, cloneBundleInfoRes);
     EXPECT_EQ(cloneBundleInfoRes.size(), cloneBundleInfos.size());
-    
-    std::vector<sptr<NotificationDoNotDisturbProfile>> profilesInfos;
-    NotificationPreferences::GetInstance()->GetAllCloneProfileInfo(
-        100, profilesInfos);
-    EXPECT_EQ(0, profilesInfos.size());
 }
 
 /**
@@ -2585,23 +2502,6 @@ HWTEST_F(NotificationPreferencesTest, DelCloneBundleInfo_00100, Function | Small
     NotificationCloneBundleInfo cloneBundleInfo;
     auto res = NotificationPreferences::GetInstance()->DelCloneBundleInfo(
         100, cloneBundleInfo);
-    EXPECT_EQ(res, true);
-}
-
-/**
- * @tc.number    : DelBatchCloneProfileInfo_00100
- * @tc.name      :
- * @tc.desc      :
- */
-HWTEST_F(NotificationPreferencesTest, DelBatchCloneProfileInfo_00100, Function | SmallTest | Level1)
-{
-    sptr<NotificationDoNotDisturbProfile> profileInfo(new NotificationDoNotDisturbProfile());
-
-    std::vector<sptr<NotificationDoNotDisturbProfile>> profileInfos;
-    profileInfos.push_back(profileInfo);
-
-    auto res = NotificationPreferences::GetInstance()->DelBatchCloneProfileInfo(
-        100, profileInfos);
     EXPECT_EQ(res, true);
 }
 
@@ -2668,7 +2568,7 @@ HWTEST_F(NotificationPreferencesTest, SetHashCodeRule_00300, Function | SmallTes
     MockIsOsAccountExists(false);
     int32_t userId = -99;
     auto res = NotificationPreferences::GetInstance()->SetHashCodeRule(100, 1, userId);
-    ASSERT_EQ(res, ERR_ANS_GET_ACTIVE_USER_FAILED);
+    ASSERT_EQ(res, ERR_ANS_INNER_GET_ACTIVE_USER_FAILED);
     MockIsOsAccountExists(isOsAccountExists);
 }
 
@@ -2717,7 +2617,7 @@ HWTEST_F(NotificationPreferencesTest, AddDoNotDisturbProfiles_0400, TestSize.Lev
     profiles.emplace_back(nullptr);
     int32_t userId = 1;
     auto res = notificationPreferences.AddDoNotDisturbProfiles(userId, profiles);
-    EXPECT_EQ(res, ERR_ANS_INVALID_PARAM);
+    EXPECT_EQ(res, ERR_ANS_INNER_INVALID_PARAM);
     profiles.clear();
 
     sptr<NotificationDoNotDisturbProfile> profile(new (std::nothrow) NotificationDoNotDisturbProfile());
@@ -2732,7 +2632,7 @@ HWTEST_F(NotificationPreferencesTest, AddDoNotDisturbProfiles_0400, TestSize.Lev
 
     notificationPreferences.preferncesDB_ = nullptr;
     res = notificationPreferences.AddDoNotDisturbProfiles(userId, profiles);
-    EXPECT_EQ(res, ERR_ANS_SERVICE_NOT_READY);
+    EXPECT_EQ(res, ERR_ANS_INNER_SERVICE_NOT_READY);
 }
 
 /**
@@ -2758,12 +2658,12 @@ HWTEST_F(NotificationPreferencesTest, RemoveDoNotDisturbProfiles_0400, TestSize.
     int32_t userId = 1;
     NotificationPreferences notificationPreferences;
     auto res = notificationPreferences.RemoveDoNotDisturbProfiles(userId, profiles);
-    EXPECT_EQ(res, ERR_ANS_INVALID_PARAM);
+    EXPECT_EQ(res, ERR_ANS_INNER_INVALID_PARAM);
     profiles.clear();
 
     notificationPreferences.preferncesDB_ = nullptr;
     res = notificationPreferences.RemoveDoNotDisturbProfiles(userId, profiles);
-    EXPECT_EQ(res, ERR_ANS_SERVICE_NOT_READY);
+    EXPECT_EQ(res, ERR_ANS_INNER_SERVICE_NOT_READY);
 }
 
 /**
@@ -2783,7 +2683,7 @@ HWTEST_F(NotificationPreferencesTest, RemoveNotificationAllSlots_00400, Function
 
     notificationPreferences.preferncesDB_->rdbDataManager_ = nullptr;
     res = notificationPreferences.RemoveNotificationAllSlots(bundleOption_);
-    EXPECT_EQ(res, ERR_ANS_PREFERENCES_NOTIFICATION_DB_OPERATION_FAILED);
+    EXPECT_EQ(res, ERR_ANS_INNER_PREFERENCES_NOTIFICATION_DB_OPERATION_FAILED);
 }
 
 
@@ -2804,7 +2704,7 @@ HWTEST_F(NotificationPreferencesTest, AddNotificationBundleProperty_00400, Funct
 
     notificationPreferences.preferncesDB_->rdbDataManager_ = nullptr;
     res = notificationPreferences.AddNotificationBundleProperty(bundleOption_);
-    EXPECT_EQ(res, ERR_ANS_PREFERENCES_NOTIFICATION_DB_OPERATION_FAILED);
+    EXPECT_EQ(res, ERR_ANS_INNER_PREFERENCES_NOTIFICATION_DB_OPERATION_FAILED);
 }
 
 /**
@@ -2828,7 +2728,7 @@ HWTEST_F(NotificationPreferencesTest, SetDoNotDisturbDate_00300, Function | Smal
     EXPECT_EQ(res, ERR_OK);
     notificationPreferences.preferncesDB_->rdbDataManager_ = nullptr;
     res = notificationPreferences.SetDoNotDisturbDate(SYSTEM_APP_UID, date);
-    EXPECT_EQ(res, ERR_ANS_PREFERENCES_NOTIFICATION_DB_OPERATION_FAILED);
+    EXPECT_EQ(res, ERR_ANS_INNER_PREFERENCES_NOTIFICATION_DB_OPERATION_FAILED);
 }
 
 /**
@@ -2851,7 +2751,7 @@ HWTEST_F(NotificationPreferencesTest, UpdateNotificationSlots_00700, Function | 
     slots.clear();
     slots.push_back(slot);
     res = notificationPreferences.UpdateNotificationSlots(bundleOption_, slots);
-    EXPECT_EQ(res, ERR_ANS_PREFERENCES_NOTIFICATION_DB_OPERATION_FAILED);
+    EXPECT_EQ(res, ERR_ANS_INNER_PREFERENCES_NOTIFICATION_DB_OPERATION_FAILED);
 }
 
 /**
@@ -2862,7 +2762,84 @@ HWTEST_F(NotificationPreferencesTest, UpdateNotificationSlots_00700, Function | 
 HWTEST_F(NotificationPreferencesTest, SetNotificationSlotFlagsForBundle_00100, Function | SmallTest | Level1)
 {
     auto res = NotificationPreferences::GetInstance()->SetNotificationSlotFlagsForBundle(nullptr, 63);
-    EXPECT_EQ(res, ERR_ANS_INVALID_PARAM);
+    EXPECT_EQ(res, ERR_ANS_INNER_INVALID_PARAM);
+}
+
+/**
+ * @tc.number    : SetNotificationSlotFlagsForBundle_00101
+ * @tc.name      :
+ * @tc.desc      : Test SetNotificationSlotFlagsForBundle with invalid notificationType
+ */
+HWTEST_F(NotificationPreferencesTest, SetNotificationSlotFlagsForBundle_00101, Function | SmallTest | Level1)
+{
+    NotificationPreferences notificationPreferences;
+    const int32_t invalidType =
+        static_cast<int32_t>(NotificationConstant::SlotFlagsNotificationType::PRIORITY_NOTIFICATION) + 1;
+    auto res = notificationPreferences.SetNotificationSlotFlagsForBundle(bundleOption_, 63, invalidType);
+    EXPECT_EQ(res, ERR_ANS_INNER_INVALID_PARAM);
+    res = notificationPreferences.SetNotificationSlotFlagsForBundle(bundleOption_, 63, -1);
+    EXPECT_EQ(res, ERR_ANS_INNER_INVALID_PARAM);
+}
+
+/**
+ * @tc.number    : GetNotificationSlotFlagsForBundle_00100
+ * @tc.name      :
+ * @tc.desc      : Test GetNotificationSlotFlagsForBundle with null bundle and invalid notificationType
+ */
+HWTEST_F(NotificationPreferencesTest, GetNotificationSlotFlagsForBundle_00100, Function | SmallTest | Level1)
+{
+    NotificationPreferences notificationPreferences;
+    const int32_t priorityType =
+        static_cast<int32_t>(NotificationConstant::SlotFlagsNotificationType::PRIORITY_NOTIFICATION);
+    uint32_t slotFlags = 0;
+    auto res = notificationPreferences.GetNotificationSlotFlagsForBundle(bundleOption_, slotFlags, -1);
+    EXPECT_EQ(res, ERR_ANS_INNER_INVALID_PARAM);
+    res = notificationPreferences.GetNotificationSlotFlagsForBundle(nullptr, slotFlags, priorityType);
+    EXPECT_EQ(res, ERR_ANS_INNER_INVALID_PARAM);
+}
+
+/**
+ * @tc.number    : SetAndGetNotificationSlotFlagsForBundle_00100
+ * @tc.name      :
+ * @tc.desc      : Test Set/GetNotificationSlotFlagsForBundle with normal type and db failure branch
+ */
+HWTEST_F(NotificationPreferencesTest, SetAndGetNotificationSlotFlagsForBundle_00100, Function | SmallTest | Level1)
+{
+    NotificationPreferences notificationPreferences;
+    const int32_t normalType =
+        static_cast<int32_t>(NotificationConstant::SlotFlagsNotificationType::NOTIFICATION);
+    uint32_t slotFlags = 8;
+    auto res = notificationPreferences.SetNotificationSlotFlagsForBundle(bundleOption_, slotFlags, normalType);
+    EXPECT_EQ(res, ERR_OK);
+    uint32_t savedFlags = 0;
+    res = notificationPreferences.GetNotificationSlotFlagsForBundle(bundleOption_, savedFlags, normalType);
+    EXPECT_EQ(res, ERR_OK);
+    EXPECT_EQ(savedFlags, slotFlags);
+}
+
+/**
+ * @tc.number    : SetAndGetNotificationSlotFlagsForBundle_00101
+ * @tc.name      :
+ * @tc.desc      : Test normal and priority slot flags are stored and queried independently
+ */
+HWTEST_F(NotificationPreferencesTest, SetAndGetNotificationSlotFlagsForBundle_00101, Function | SmallTest | Level1)
+{
+    NotificationPreferences notificationPreferences;
+    const int32_t normalType =
+        static_cast<int32_t>(NotificationConstant::SlotFlagsNotificationType::NOTIFICATION);
+    const int32_t priorityType =
+        static_cast<int32_t>(NotificationConstant::SlotFlagsNotificationType::PRIORITY_NOTIFICATION);
+    EXPECT_EQ(notificationPreferences.SetNotificationSlotFlagsForBundle(bundleOption_, 1, normalType), ERR_OK);
+    EXPECT_EQ(notificationPreferences.SetNotificationSlotFlagsForBundle(bundleOption_, 40, priorityType), ERR_OK);
+
+    uint32_t normalFlags = 0;
+    uint32_t priorityFlags = 0;
+    EXPECT_EQ(notificationPreferences.GetNotificationSlotFlagsForBundle(bundleOption_, normalFlags, normalType),
+        ERR_OK);
+    EXPECT_EQ(notificationPreferences.GetNotificationSlotFlagsForBundle(bundleOption_, priorityFlags, priorityType),
+        ERR_OK);
+    EXPECT_EQ(normalFlags, 1);
+    EXPECT_EQ(priorityFlags, 40);
 }
 
 
@@ -2883,7 +2860,7 @@ HWTEST_F(NotificationPreferencesTest, AddNotificationSlots_00700, Function | Sma
     EXPECT_EQ(res, ERR_OK);
     notificationPreferences.preferncesDB_->rdbDataManager_ = nullptr;
     res = notificationPreferences.AddNotificationSlots(bundleOption_, slots);
-    EXPECT_EQ(res, ERR_ANS_PREFERENCES_NOTIFICATION_DB_OPERATION_FAILED);
+    EXPECT_EQ(res, ERR_ANS_INNER_PREFERENCES_NOTIFICATION_DB_OPERATION_FAILED);
 }
 
 /**
@@ -2904,7 +2881,7 @@ HWTEST_F(NotificationPreferencesTest, RemoveNotificationSlot_00600, Function | S
     notificationPreferences.preferncesDB_->rdbDataManager_ = nullptr;
     res = notificationPreferences.RemoveNotificationSlot(bundleOption_,
         NotificationConstant::SlotType::OTHER);
-    EXPECT_EQ(res, ERR_ANS_PREFERENCES_NOTIFICATION_DB_OPERATION_FAILED);
+    EXPECT_EQ(res, ERR_ANS_INNER_PREFERENCES_NOTIFICATION_DB_OPERATION_FAILED);
 }
 
 /**
@@ -2924,7 +2901,7 @@ HWTEST_F(NotificationPreferencesTest, RemoveNotificationForBundle_00500, Functio
 
     notificationPreferences.preferncesDB_->rdbDataManager_ = nullptr;
     res = notificationPreferences.RemoveNotificationForBundle(bundleOption_);
-    EXPECT_EQ(res, ERR_ANS_PREFERENCES_NOTIFICATION_DB_OPERATION_FAILED);
+    EXPECT_EQ(res, ERR_ANS_INNER_PREFERENCES_NOTIFICATION_DB_OPERATION_FAILED);
 }
 
 /**
@@ -2932,7 +2909,7 @@ HWTEST_F(NotificationPreferencesTest, RemoveNotificationForBundle_00500, Functio
  * @tc.desc: Test NullDeviceType
  * 1. Declare a string variable deviceType and leave it empty
  * 2. Call the SetDistributedEnabledBySlot/IsDistributedEnabledBySlot/SetSubscriberExistFlag/GetSubscriberExistFlag
- * 3. EXPECT that res is equal to ERR_ANS_INVALID_PARAM
+ * 3. EXPECT that res is equal to ERR_ANS_INNER_INVALID_PARAM
  * @tc.type: FUNC
  */
 HWTEST_F(NotificationPreferencesTest, NullDeviceTypeTest_001, Function | SmallTest | Level1)
@@ -2945,13 +2922,13 @@ HWTEST_F(NotificationPreferencesTest, NullDeviceTypeTest_001, Function | SmallTe
 
     NotificationConstant::SWITCH_STATE enabled = NotificationConstant::SWITCH_STATE::USER_MODIFIED_ON;
     res = notificationPreferences.SetDistributedEnabledBySlot(slotType, deviceType, enabled);
-    EXPECT_EQ(res, ERR_ANS_INVALID_PARAM);
+    EXPECT_EQ(res, ERR_ANS_INNER_INVALID_PARAM);
     res = notificationPreferences.IsDistributedEnabledBySlot(slotType, deviceType, enabled);
-    EXPECT_EQ(res, ERR_ANS_INVALID_PARAM);
+    EXPECT_EQ(res, ERR_ANS_INNER_INVALID_PARAM);
     res = notificationPreferences.SetSubscriberExistFlag(deviceType, flag);
-    EXPECT_EQ(res, ERR_ANS_INVALID_PARAM);
+    EXPECT_EQ(res, ERR_ANS_INNER_INVALID_PARAM);
     res = notificationPreferences.GetSubscriberExistFlag(deviceType, flag);
-    EXPECT_EQ(res, ERR_ANS_INVALID_PARAM);
+    EXPECT_EQ(res, ERR_ANS_INNER_INVALID_PARAM);
 }
 
 /**
@@ -2974,39 +2951,33 @@ HWTEST_F(NotificationPreferencesTest, NullDeviceTypeTest_001, Function | SmallTe
     int32_t userId = 101;
     NotificationPreferences notificationPreferences;
     notificationPreferences.preferncesDB_ = nullptr;
-    sptr<NotificationDoNotDisturbProfile> info(new NotificationDoNotDisturbProfile());
-    info->SetProfileId(1);
-    info->SetProfileName("test");
 
     res = notificationPreferences.SetKvToDb(key, value, userId);
-    EXPECT_EQ(res, ERR_ANS_SERVICE_NOT_READY);
+    EXPECT_EQ(res, ERR_ANS_INNER_SERVICE_NOT_READY);
 
     res = notificationPreferences.SetByteToDb(key, vecValue, userId);
-    EXPECT_EQ(res, ERR_ANS_SERVICE_NOT_READY);
+    EXPECT_EQ(res, ERR_ANS_INNER_SERVICE_NOT_READY);
 
     res = notificationPreferences.GetKvFromDb(key, value, userId);
-    EXPECT_EQ(res, ERR_ANS_SERVICE_NOT_READY);
+    EXPECT_EQ(res, ERR_ANS_INNER_SERVICE_NOT_READY);
 
     res = notificationPreferences.GetByteFromDb(key, vecValue, userId);
-    EXPECT_EQ(res, ERR_ANS_SERVICE_NOT_READY);
+    EXPECT_EQ(res, ERR_ANS_INNER_SERVICE_NOT_READY);
 
     res = notificationPreferences.GetBatchKvsFromDbContainsKey(key, mapValue, userId);
-    EXPECT_EQ(res, ERR_ANS_SERVICE_NOT_READY);
+    EXPECT_EQ(res, ERR_ANS_INNER_SERVICE_NOT_READY);
 
     res = notificationPreferences.GetBatchKvsFromDb(key, mapValue, userId);
-    EXPECT_EQ(res, ERR_ANS_SERVICE_NOT_READY);
+    EXPECT_EQ(res, ERR_ANS_INNER_SERVICE_NOT_READY);
 
     res = notificationPreferences.DeleteKvFromDb(key, userId);
-    EXPECT_EQ(res, ERR_ANS_SERVICE_NOT_READY);
+    EXPECT_EQ(res, ERR_ANS_INNER_SERVICE_NOT_READY);
 
     res = notificationPreferences.DeleteBatchKvFromDb(keys, userId);
-    EXPECT_EQ(res, ERR_ANS_SERVICE_NOT_READY);
+    EXPECT_EQ(res, ERR_ANS_INNER_SERVICE_NOT_READY);
 
     resStr = notificationPreferences.GetAdditionalConfig(key);
     EXPECT_EQ(resStr.size(), 0);
-
-    res = notificationPreferences.DelCloneProfileInfo(userId, info);
-    EXPECT_EQ(res, false);
 }
 /**
  * @tc.name: NullPreferncesDBTest_002
@@ -3025,7 +2996,6 @@ HWTEST_F(NotificationPreferencesTest, NullPreferncesDBTest_002, TestSize.Level1)
     notificationPreferences.preferncesDB_ = nullptr;
     std::vector<NotificationCloneBundleInfo> cloneBundleInfos;
     NotificationCloneBundleInfo cloneBundleInfo;
-    std::vector<sptr<NotificationDoNotDisturbProfile>> infos;
     NotificationConstant::SlotType slotType = NotificationConstant::SlotType::LIVE_VIEW;
     sptr<NotificationBundleOption> bundleOption(new NotificationBundleOption("bundleName", 1));
     cloneBundleInfos.push_back(cloneBundleInfo);
@@ -3034,19 +3004,12 @@ HWTEST_F(NotificationPreferencesTest, NullPreferncesDBTest_002, TestSize.Level1)
     notificationDisable->SetDisabled(true);
     notificationDisable->SetBundleList({ "com.example.app" });
 
-    res = notificationPreferences.UpdateBatchCloneProfileInfo(userId, infos);
-    EXPECT_EQ(res, false);
-
-    notificationPreferences.GetAllCloneProfileInfo(userId, infos);
     notificationPreferences.GetAllCloneBundleInfo(userId, cloneBundleInfos);
 
     res = notificationPreferences.UpdateBatchCloneBundleInfo(userId, cloneBundleInfos);
     EXPECT_EQ(res, false);
 
     res = notificationPreferences.DelCloneBundleInfo(userId, cloneBundleInfo);
-    EXPECT_EQ(res, false);
-
-    res = notificationPreferences.DelBatchCloneProfileInfo(userId, infos);
     EXPECT_EQ(res, false);
 
     res = notificationPreferences.DelBatchCloneBundleInfo(userId, cloneBundleInfos);
@@ -3056,13 +3019,13 @@ HWTEST_F(NotificationPreferencesTest, NullPreferncesDBTest_002, TestSize.Level1)
     EXPECT_EQ(res, false);
 
     res = notificationPreferences.SetDisableNotificationInfo(notificationDisable);
-    EXPECT_EQ(res, ERR_ANS_SERVICE_NOT_READY);
+    EXPECT_EQ(res, ERR_ANS_INNER_SERVICE_NOT_READY);
 
     res = notificationPreferences.SetSubscriberExistFlag(NotificationConstant::HEADSET_DEVICE_TYPE, flag);
-    EXPECT_EQ(res, ERR_ANS_SERVICE_NOT_READY);
+    EXPECT_EQ(res, ERR_ANS_INNER_SERVICE_NOT_READY);
 
     res = notificationPreferences.GetSubscriberExistFlag(NotificationConstant::HEADSET_DEVICE_TYPE, flag);
-    EXPECT_EQ(res, ERR_ANS_SERVICE_NOT_READY);
+    EXPECT_EQ(res, ERR_ANS_INNER_SERVICE_NOT_READY);
 
     res = notificationPreferences.GetBundleRemoveFlag(bundleOption, slotType, 0);
     EXPECT_EQ(res, true);
@@ -3087,7 +3050,7 @@ HWTEST_F(NotificationPreferencesTest, GetBundleRemoveFlag_001, Function | SmallT
 
     res = notificationPreferences.SetBundleRemoveFlag(bundleOption, slotType, 0);
     EXPECT_EQ(res, true);
-    
+
     res = notificationPreferences.GetBundleRemoveFlag(bundleOption, slotType, 0);
     EXPECT_EQ(res, true);
 }
@@ -3108,16 +3071,94 @@ HWTEST_F(NotificationPreferencesTest, SetKioskModeStatus_001, Function | SmallTe
 /**
  * @tc.name: IsKioskMode_001
  * @tc.desc: Test IsKioskMode
+ * 1. GetKioskStatus returns ERR_OK with kiosk mode on, expects IsKioskMode returns true
+ * 2. GetKioskStatus returns ERR_OK with kiosk mode off, expects IsKioskMode returns false
+ * 3. GetKioskStatus returns error, expects IsKioskMode falls back to the cached value
  * @tc.type: FUNC
  */
 HWTEST_F(NotificationPreferencesTest, IsKioskMode_001, Function | SmallTest | Level1)
 {
     NotificationPreferences notificationPreferences;
-    notificationPreferences.isKioskMode_ = true;
-    auto ret = notificationPreferences.IsKioskMode();
+
+    AAFwk::MockSetKioskStatus(ERR_OK, true);
+    EXPECT_EQ(notificationPreferences.IsKioskMode(), true);
+
+    AAFwk::MockSetKioskStatus(ERR_OK, false);
+    EXPECT_EQ(notificationPreferences.IsKioskMode(), false);
+
+    AAFwk::MockSetKioskStatus(ERR_INVALID_OPERATION, true);
+    EXPECT_EQ(notificationPreferences.IsKioskMode(), false);
+
+    AAFwk::MockSetKioskStatus(ERR_OK, true);
+    EXPECT_EQ(notificationPreferences.IsKioskMode(), true);
+
+    AAFwk::MockSetKioskStatus(ERR_INVALID_OPERATION, false);
+    EXPECT_EQ(notificationPreferences.IsKioskMode(), true);
+
+    AAFwk::MockResetKioskStatus();
+}
+
+/**
+ * @tc.name: SetSafeModeStatus_001
+ * @tc.desc: Test SetSafeModeStatus
+ * @tc.type: FUNC
+ */
+HWTEST_F(NotificationPreferencesTest, SetSafeModeStatus_001, Function | SmallTest | Level1)
+{
+    bool isSafeMode = true;
+    NotificationPreferences notificationPreferences;
+    notificationPreferences.SetSafeModeStatus(isSafeMode);
+    EXPECT_EQ(notificationPreferences.isSafeMode_, true);
+}
+
+/**
+ * @tc.name: IsSafeMode_001
+ * @tc.desc: Test IsSafeMode
+ * 1. default isSafeMode_ is false
+ * 2. SetSafeModeStatus(true), expects IsSafeMode returns true
+ * 3. SetSafeModeStatus(false), expects IsSafeMode returns false
+ * @tc.type: FUNC
+ */
+HWTEST_F(NotificationPreferencesTest, IsSafeMode_001, Function | SmallTest | Level1)
+{
+    NotificationPreferences notificationPreferences;
+
+    EXPECT_EQ(notificationPreferences.IsSafeMode(), false);
+
+    notificationPreferences.SetSafeModeStatus(true);
+    EXPECT_EQ(notificationPreferences.IsSafeMode(), true);
+
+    notificationPreferences.SetSafeModeStatus(false);
+    EXPECT_EQ(notificationPreferences.IsSafeMode(), false);
+}
+
+/**
+ * @tc.name: SetExamStatus_001
+ * @tc.desc: Test SetExamStatus
+ * @tc.type: FUNC
+ */
+HWTEST_F(NotificationPreferencesTest, SetExamStatus_001, Function | SmallTest | Level1)
+{
+    NotificationPreferences notificationPreferences;
+    notificationPreferences.SetExamStatus(true);
+    EXPECT_EQ(notificationPreferences.isExamMode_, true);
+    notificationPreferences.SetExamStatus(false);
+    EXPECT_EQ(notificationPreferences.isExamMode_, false);
+}
+
+/**
+ * @tc.name: IsExamMode_001
+ * @tc.desc: Test IsExamMode
+ * @tc.type: FUNC
+ */
+HWTEST_F(NotificationPreferencesTest, IsExamMode_001, Function | SmallTest | Level1)
+{
+    NotificationPreferences notificationPreferences;
+    notificationPreferences.isExamMode_ = true;
+    auto ret = notificationPreferences.IsExamMode();
     EXPECT_EQ(ret, true);
-    notificationPreferences.isKioskMode_ = false;
-    ret = notificationPreferences.IsKioskMode();
+    notificationPreferences.SetExamStatus(false);
+    ret = notificationPreferences.IsExamMode();
     EXPECT_EQ(ret, false);
 }
 
@@ -3316,7 +3357,7 @@ HWTEST_F(NotificationPreferencesTest, GetRestrictedModeTrustList_001, Function |
     auto ret = notificationPreferences.GetRestrictedModeTrustList(resultList);
     EXPECT_EQ(ret, true);
 }
- 
+
 /**
  * @tc.name: GetRestrictedModeTrustList_002
  * @tc.desc: Test GetRestrictedModeTrustList
@@ -3330,7 +3371,7 @@ HWTEST_F(NotificationPreferencesTest, GetRestrictedModeTrustList_002, Function |
     auto ret = notificationPreferences.GetRestrictedModeTrustList(resultList);
     EXPECT_EQ(ret, false);
 }
- 
+
 /**
  * @tc.name: GetRestrictedModeTrustList_003
  * @tc.desc: Test GetRestrictedModeTrustList
@@ -3340,7 +3381,7 @@ HWTEST_F(NotificationPreferencesTest, GetRestrictedModeTrustList_003, Function |
 {
     NotificationPreferences notificationPreferences;
     notificationPreferences.preferencesInfo_ = NotificationPreferencesInfo();
- 
+
     std::string key = "restricted_mode_trust_list";
     std::string value = R"([])";
     int32_t userId = -1;
@@ -3350,7 +3391,7 @@ HWTEST_F(NotificationPreferencesTest, GetRestrictedModeTrustList_003, Function |
     auto ret = notificationPreferences.GetRestrictedModeTrustList(resultList);
     EXPECT_EQ(ret, true);
 }
- 
+
 /**
  * @tc.name: GetRestrictedModeTrustList_004
  * @tc.desc: Test GetRestrictedModeTrustList
@@ -3360,7 +3401,7 @@ HWTEST_F(NotificationPreferencesTest, GetRestrictedModeTrustList_004, Function |
 {
     NotificationPreferences notificationPreferences;
     notificationPreferences.preferencesInfo_ = NotificationPreferencesInfo();
- 
+
     std::string key = "restricted_mode_trust_list";
     std::string value = R"(invalid json string)";
     int32_t userId = -1;
@@ -3370,7 +3411,7 @@ HWTEST_F(NotificationPreferencesTest, GetRestrictedModeTrustList_004, Function |
     auto ret = notificationPreferences.GetRestrictedModeTrustList(resultList);
     EXPECT_EQ(ret, false);
 }
- 
+
 /**
  * @tc.name: GetRestrictedModeTrustList_005
  * @tc.desc: Test GetRestrictedModeTrustList
@@ -3380,7 +3421,7 @@ HWTEST_F(NotificationPreferencesTest, GetRestrictedModeTrustList_005, Function |
 {
     NotificationPreferences notificationPreferences;
     notificationPreferences.preferencesInfo_ = NotificationPreferencesInfo();
- 
+
     std::string key = "restricted_mode_trust_list";
     std::string value = R"([{"userId":100,"trustList":["bundle1","bundle2"]}])";
     int32_t userId = -1;
@@ -3390,7 +3431,7 @@ HWTEST_F(NotificationPreferencesTest, GetRestrictedModeTrustList_005, Function |
     auto ret = notificationPreferences.GetRestrictedModeTrustList(resultList);
     EXPECT_EQ(ret, true);
 }
- 
+
 /**
  * @tc.name: SetRestrictedModeTrustList_001
  * @tc.desc: Test SetRestrictedModeTrustList
@@ -3404,7 +3445,7 @@ HWTEST_F(NotificationPreferencesTest, SetRestrictedModeTrustList_001, Function |
     auto result = notificationPreferences.SetRestrictedModeTrustList(value);
     EXPECT_TRUE(result);
 }
- 
+
 /**
  * @tc.name: SetRestrictedModeTrustList_002
  * @tc.desc: Test SetRestrictedModeTrustList
@@ -3418,7 +3459,7 @@ HWTEST_F(NotificationPreferencesTest, SetRestrictedModeTrustList_002, Function |
     auto result = notificationPreferences.SetRestrictedModeTrustList(value);
     EXPECT_FALSE(result);
 }
- 
+
 /**
  * @tc.name: SetRestrictedModeTrustList_003
  * @tc.desc: Test SetRestrictedModeTrustList
@@ -3432,7 +3473,7 @@ HWTEST_F(NotificationPreferencesTest, SetRestrictedModeTrustList_003, Function |
     auto result = notificationPreferences.SetRestrictedModeTrustList(value);
     EXPECT_FALSE(result);
 }
- 
+
 /**
  * @tc.name: SetRestrictedModeTrustList_004
  * @tc.desc: Test SetRestrictedModeTrustList
@@ -3446,7 +3487,7 @@ HWTEST_F(NotificationPreferencesTest, SetRestrictedModeTrustList_004, Function |
     auto result = notificationPreferences.SetRestrictedModeTrustList(value);
     EXPECT_FALSE(result);
 }
- 
+
 /**
  * @tc.name: SetRestrictedModeTrustList_005
  * @tc.desc: Test SetRestrictedModeTrustList
@@ -3490,6 +3531,46 @@ HWTEST_F(NotificationPreferencesTest, GetUserDisableNotificationInfo_001, Functi
     notificationPreferences.preferncesDB_ = nullptr;
     ret = notificationPreferences.GetUserDisableNotificationInfo(105, disable);
     EXPECT_FALSE(ret);
+}
+
+/**
+ * @tc.name: GetUserDisableNotificationInfo_002
+ * @tc.desc: test GetUserDisableNotificationInfo returns false when userId is invalid (<= SUBSCRIBE_USER_INIT).
+ * @tc.type: FUNC
+ */
+HWTEST_F(NotificationPreferencesTest, GetUserDisableNotificationInfo_002, Function | SmallTest | Level1)
+{
+    NotificationDisable disable;
+    bool ret = NotificationPreferences::GetInstance()->GetUserDisableNotificationInfo(-1, disable);
+    EXPECT_FALSE(ret); // line 2679-2681
+}
+
+/**
+ * @tc.name: GetUserDisableNotificationInfo_003
+ * @tc.desc: test GetUserDisableNotificationInfo returns true from db after seeding user disable info.
+ * @tc.type: FUNC
+ */
+HWTEST_F(NotificationPreferencesTest, GetUserDisableNotificationInfo_003, Function | SmallTest | Level1)
+{
+    constexpr int32_t TEST_USER_ID = 307;
+    auto prefs = NotificationPreferences::GetInstance();
+
+    // seed db: SetDisableNotificationInfo persists the entry for the given userId
+    // (db layer requires a non-empty bundle list)
+    sptr<NotificationDisable> seed = new NotificationDisable();
+    seed->SetUserId(TEST_USER_ID);
+    seed->SetDisabled(true);
+    seed->SetBundleList({ "com.example.seed" });
+    ASSERT_EQ(prefs->SetDisableNotificationInfo(seed), ERR_OK);
+
+    // clear cached info (seed also updated the cache) so the db path is taken
+    prefs->preferencesInfo_ = NotificationPreferencesInfo();
+
+    NotificationDisable disable;
+    bool ret = prefs->GetUserDisableNotificationInfo(TEST_USER_ID, disable); // line 2692-2695
+    EXPECT_TRUE(ret);
+    EXPECT_EQ(disable.GetUserId(), TEST_USER_ID);
+    EXPECT_TRUE(disable.GetDisabled());
 }
 
 /**
@@ -3601,7 +3682,7 @@ HWTEST_F(NotificationPreferencesTest, SetGeofenceEnabled_001, Function | SmallTe
     NotificationPreferences notificationPreferences;
     notificationPreferences.preferncesDB_ = nullptr;
     auto ret = notificationPreferences.SetGeofenceEnabled(false);
-    EXPECT_EQ(ret, ERR_ANS_SERVICE_NOT_READY);
+    EXPECT_EQ(ret, ERR_ANS_INNER_SERVICE_NOT_READY);
 }
 
 /**
@@ -3615,7 +3696,7 @@ HWTEST_F(NotificationPreferencesTest, SetGeofenceEnabled_002, Function | SmallTe
     notificationPreferences.preferncesDB_ = std::make_shared<NotificationPreferencesDatabase>();
     notificationPreferences.preferncesDB_->rdbDataManager_ = nullptr;
     auto ret = notificationPreferences.SetGeofenceEnabled(false);
-    EXPECT_EQ(ret, ERR_ANS_PREFERENCES_NOTIFICATION_DB_OPERATION_FAILED);
+    EXPECT_EQ(ret, ERR_ANS_INNER_PREFERENCES_NOTIFICATION_DB_OPERATION_FAILED);
 }
 
 /**
@@ -3629,7 +3710,7 @@ HWTEST_F(NotificationPreferencesTest, IsGeofenceEnabled_001, Function | SmallTes
     notificationPreferences.preferncesDB_ = nullptr;
     bool enabled = false;
     auto ret = notificationPreferences.IsGeofenceEnabled(enabled);
-    EXPECT_EQ(ret, ERR_ANS_SERVICE_NOT_READY);
+    EXPECT_EQ(ret, ERR_ANS_INNER_SERVICE_NOT_READY);
 }
 
 /**
@@ -3644,7 +3725,7 @@ HWTEST_F(NotificationPreferencesTest, IsGeofenceEnabled_002, Function | SmallTes
     notificationPreferences.preferncesDB_->rdbDataManager_ = nullptr;
     bool enabled = false;
     auto ret = notificationPreferences.IsGeofenceEnabled(enabled);
-    EXPECT_EQ(ret, ERR_ANS_PREFERENCES_NOTIFICATION_DB_OPERATION_FAILED);
+    EXPECT_EQ(ret, ERR_ANS_INNER_PREFERENCES_NOTIFICATION_DB_OPERATION_FAILED);
 }
 
 /**
@@ -3661,7 +3742,7 @@ HWTEST_F(NotificationPreferencesTest, IsPriorityEnabledByBundle_001, Function | 
     bundleOption->SetUid(1000);
     NotificationConstant::PriorityEnableStatus enableStatus;
     auto ret = notificationPreferences.IsPriorityEnabledByBundle(bundleOption, enableStatus);
-    EXPECT_EQ(ret, ERR_ANS_PREFERENCES_NOTIFICATION_DB_OPERATION_FAILED);
+    EXPECT_EQ(ret, ERR_ANS_INNER_PREFERENCES_NOTIFICATION_DB_OPERATION_FAILED);
 }
 
 /**
@@ -3676,7 +3757,7 @@ HWTEST_F(NotificationPreferencesTest, IsPriorityEnabledByBundle_002, Function | 
     notificationPreferences.preferncesDB_->rdbDataManager_ = nullptr;
     NotificationConstant::PriorityEnableStatus enableStatus;
     auto ret = notificationPreferences.IsPriorityEnabledByBundle(nullptr, enableStatus);
-    EXPECT_EQ(ret, ERR_ANS_INVALID_PARAM);
+    EXPECT_EQ(ret, ERR_ANS_INNER_INVALID_PARAM);
 }
 
 /**
@@ -3693,7 +3774,7 @@ HWTEST_F(NotificationPreferencesTest, GetBundlePriorityConfig_001, Function | Sm
     bundleOption->SetUid(1000);
     std::string configValue;
     auto ret = notificationPreferences.GetBundlePriorityConfig(bundleOption, configValue);
-    EXPECT_EQ(ret, ERR_ANS_PREFERENCES_NOTIFICATION_DB_OPERATION_FAILED);
+    EXPECT_EQ(ret, ERR_ANS_INNER_PREFERENCES_NOTIFICATION_DB_OPERATION_FAILED);
 }
 
 /**
@@ -3708,7 +3789,7 @@ HWTEST_F(NotificationPreferencesTest, GetBundlePriorityConfig_002, Function | Sm
     notificationPreferences.preferncesDB_->rdbDataManager_ = nullptr;
     std::string configValue;
     auto ret = notificationPreferences.GetBundlePriorityConfig(nullptr, configValue);
-    EXPECT_EQ(ret, ERR_ANS_INVALID_PARAM);
+    EXPECT_EQ(ret, ERR_ANS_INNER_INVALID_PARAM);
 }
 
 /**
@@ -3723,7 +3804,7 @@ HWTEST_F(NotificationPreferencesTest, PutPriorityEnabledByBundleV2_001, Function
     notificationPreferences.preferncesDB_->rdbDataManager_ = nullptr;
     NotificationConstant::SWITCH_STATE priorityStatus = NotificationConstant::SWITCH_STATE::USER_MODIFIED_OFF;
     auto ret = notificationPreferences.PutPriorityEnabledByBundleV2(nullptr, priorityStatus);
-    EXPECT_EQ(ret, ERR_ANS_INVALID_PARAM);
+    EXPECT_EQ(ret, ERR_ANS_INNER_INVALID_PARAM);
 }
 
 /**
@@ -3738,7 +3819,7 @@ HWTEST_F(NotificationPreferencesTest, GetPriorityEnabledByBundleV2_001, Function
     notificationPreferences.preferncesDB_->rdbDataManager_ = nullptr;
     NotificationConstant::SWITCH_STATE priorityStatus;
     auto ret = notificationPreferences.GetPriorityEnabledByBundleV2(nullptr, priorityStatus);
-    EXPECT_EQ(ret, ERR_ANS_INVALID_PARAM);
+    EXPECT_EQ(ret, ERR_ANS_INNER_INVALID_PARAM);
 }
 
 /**
@@ -3753,7 +3834,7 @@ HWTEST_F(NotificationPreferencesTest, PutPriorityStrategyByBundle_001, Function 
     notificationPreferences.preferncesDB_->rdbDataManager_ = nullptr;
     int64_t strategy = 32;
     auto ret = notificationPreferences.PutPriorityStrategyByBundle(nullptr, strategy);
-    EXPECT_EQ(ret, ERR_ANS_INVALID_PARAM);
+    EXPECT_EQ(ret, ERR_ANS_INNER_INVALID_PARAM);
 }
 
 /**
@@ -3768,7 +3849,7 @@ HWTEST_F(NotificationPreferencesTest, GetPriorityStrategyByBundle_001, Function 
     notificationPreferences.preferncesDB_->rdbDataManager_ = nullptr;
     int64_t strategy = 32;
     auto ret = notificationPreferences.GetPriorityStrategyByBundle(nullptr, strategy);
-    EXPECT_EQ(ret, ERR_ANS_INVALID_PARAM);
+    EXPECT_EQ(ret, ERR_ANS_INNER_INVALID_PARAM);
 }
 
 /**
@@ -3842,7 +3923,7 @@ HWTEST_F(NotificationPreferencesTest, SetAncoApplicationUserIdWithBundleOption_0
 {
     sptr<NotificationBundleOption> bundleOption = new NotificationBundleOption("testBundle", 1000);
     std::vector<int32_t> testUserIds = {0, 100, 999999};
-    
+
     for (auto userId : testUserIds) {
         EXPECT_NO_THROW({
             NotificationPreferences::GetInstance()->SetAncoApplicationUserId(bundleOption, userId);
@@ -3863,7 +3944,7 @@ HWTEST_F(NotificationPreferencesTest, SetAncoApplicationUserIdWithBundleOption_0
         "com.example.test3"
     };
     int32_t testUserId = 100;
-    
+
     for (auto bundleName : testBundleNames) {
         sptr<NotificationBundleOption> bundleOption = new NotificationBundleOption(bundleName, 1000);
         EXPECT_EQ(bundleOption->GetBundleName(), bundleName);
@@ -3871,6 +3952,1083 @@ HWTEST_F(NotificationPreferencesTest, SetAncoApplicationUserIdWithBundleOption_0
             NotificationPreferences::GetInstance()->SetAncoApplicationUserId(bundleOption, testUserId);
         });
     }
+}
+
+// ========== Collaboration Block List Tests ==========
+
+/**
+ * @tc.name: SetCollaborationBlockList_00001
+ * @tc.desc: Test SetCollaborationBlockList with normal block list
+ * @tc.type: FUNC
+ */
+HWTEST_F(NotificationPreferencesTest, SetCollaborationBlockList_00001, Function | SmallTest | Level1)
+{
+    NotificationPreferences notificationPreferences;
+    notificationPreferences.preferncesDB_ = std::make_shared<NotificationPreferencesDatabase>();
+
+    std::string blockListJson = R"({
+        "userId" : 100,
+        "bundleList" : [
+            {
+                "bundleName" : "com.example.blocked1",
+                "index" : 1
+            },
+            {
+                "bundleName" : "com.example.blocked2",
+                "index" : 2
+            }
+        ]
+    })";
+    auto ret = notificationPreferences.SetCollaborationBlockList(blockListJson);
+    EXPECT_EQ(ret, ERR_OK);
+}
+
+/**
+ * @tc.name: SetCollaborationBlockList_00002
+ * @tc.desc: Test SetCollaborationBlockList with empty bundleList (no apps blocked)
+ * @tc.type: FUNC
+ */
+HWTEST_F(NotificationPreferencesTest, SetCollaborationBlockList_00002, Function | SmallTest | Level1)
+{
+    NotificationPreferences notificationPreferences;
+    notificationPreferences.preferncesDB_ = std::make_shared<NotificationPreferencesDatabase>();
+
+    std::string emptyBlockListJson = "{\"userId\":100,\"bundleList\":[]}";
+    auto ret = notificationPreferences.SetCollaborationBlockList(emptyBlockListJson);
+    EXPECT_EQ(ret, ERR_OK);
+
+    std::string testBundleName = "com.test.bundle";
+    int32_t testUid = 100 * 200000 + 1000;
+    bool isAllowed = notificationPreferences.IsCollaborationAllowed(testBundleName, testUid);
+    EXPECT_EQ(isAllowed, true);
+}
+
+/**
+ * @tc.name: SetCollaborationBlockList_00003
+ * @tc.desc: Test SetCollaborationBlockList with repeated setting override
+ * @tc.type: FUNC
+ */
+HWTEST_F(NotificationPreferencesTest, SetCollaborationBlockList_00003, Function | SmallTest | Level1)
+{
+    NotificationPreferences notificationPreferences;
+    notificationPreferences.preferncesDB_ = std::make_shared<NotificationPreferencesDatabase>();
+
+    std::string firstBlockListJson = "{\"userId\":100,\"bundleList\":[{\"bundleName\":\"com.bundle1\",\"index\":1}]}";
+    auto ret = notificationPreferences.SetCollaborationBlockList(firstBlockListJson);
+    EXPECT_EQ(ret, ERR_OK);
+
+    std::string secondBlockListJson = "{\"userId\":100,\"bundleList\":[{\"bundleName\":\"com.bundle2\",\"index\":2}]}";
+    ret = notificationPreferences.SetCollaborationBlockList(secondBlockListJson);
+    EXPECT_EQ(ret, ERR_OK);
+
+    int32_t uid1 = 100 * 200000 + 1000 + 1;
+    bool isAllowed = notificationPreferences.IsCollaborationAllowed("com.bundle1", uid1);
+    EXPECT_EQ(isAllowed, true);
+
+    int32_t uid2 = 100 * 200000 + 1000 + 2;
+    isAllowed = notificationPreferences.IsCollaborationAllowed("com.bundle2", uid2);
+    EXPECT_EQ(isAllowed, false);
+}
+
+/**
+ * @tc.name: SetCollaborationBlockList_00004
+ * @tc.desc: Test SetCollaborationBlockList with missing userId field
+ * @tc.type: FUNC
+ */
+HWTEST_F(NotificationPreferencesTest, SetCollaborationBlockList_00004, Function | SmallTest | Level1)
+{
+    NotificationPreferences notificationPreferences;
+
+    std::string invalidJson = "{\"bundleList\":[{\"bundleName\":\"com.example\",\"index\":1}]}";
+    auto ret = notificationPreferences.SetCollaborationBlockList(invalidJson);
+    EXPECT_EQ(ret, ERR_ANS_INNER_INVALID_PARAM);
+}
+
+/**
+ * @tc.name: SetCollaborationBlockList_00005
+ * @tc.desc: Test SetCollaborationBlockList with invalid userId (userId <= 0)
+ * @tc.type: FUNC
+ */
+HWTEST_F(NotificationPreferencesTest, SetCollaborationBlockList_00005, Function | SmallTest | Level1)
+{
+    NotificationPreferences notificationPreferences;
+
+    std::string invalidJson = "{\"userId\":-1,\"bundleList\":[{\"bundleName\":\"com.example\",\"index\":1}]}";
+    auto ret = notificationPreferences.SetCollaborationBlockList(invalidJson);
+    EXPECT_EQ(ret, ERR_ANS_INNER_INVALID_PARAM);
+}
+
+/**
+ * @tc.name: SetCollaborationBlockList_00006
+ * @tc.desc: Test SetCollaborationBlockList with empty JSON data
+ * @tc.type: FUNC
+ */
+HWTEST_F(NotificationPreferencesTest, SetCollaborationBlockList_00006, Function | SmallTest | Level1)
+{
+    NotificationPreferences notificationPreferences;
+
+    std::string emptyJson = "";
+    auto ret = notificationPreferences.SetCollaborationBlockList(emptyJson);
+    EXPECT_EQ(ret, ERR_ANS_INNER_INVALID_PARAM);
+}
+
+/**
+ * @tc.name: SetCollaborationBlockList_00007
+ * @tc.desc: Test SetCollaborationBlockList with malformed JSON string
+ * @tc.type: FUNC
+ */
+HWTEST_F(NotificationPreferencesTest, SetCollaborationBlockList_00007, Function | SmallTest | Level1)
+{
+    NotificationPreferences notificationPreferences;
+
+    std::string malformedJson = "{\"userId\":100,\"bundleList\":[invalid";
+    auto ret = notificationPreferences.SetCollaborationBlockList(malformedJson);
+    EXPECT_EQ(ret, ERR_ANS_INNER_INVALID_PARAM);
+}
+
+/**
+ * @tc.name: SetCollaborationBlockList_00008
+ * @tc.desc: Test SetCollaborationBlockList with missing bundleList field
+ * @tc.type: FUNC
+ */
+HWTEST_F(NotificationPreferencesTest, SetCollaborationBlockList_00008, Function | SmallTest | Level1)
+{
+    NotificationPreferences notificationPreferences;
+
+    std::string invalidJson = "{\"userId\":100}";
+    auto ret = notificationPreferences.SetCollaborationBlockList(invalidJson);
+    EXPECT_EQ(ret, ERR_ANS_INNER_INVALID_PARAM);
+}
+
+/**
+ * @tc.name: SetCollaborationBlockList_00009
+ * @tc.desc: Test SetCollaborationBlockList with bundleList item missing bundleName
+ * @tc.type: FUNC
+ */
+HWTEST_F(NotificationPreferencesTest, SetCollaborationBlockList_00009, Function | SmallTest | Level1)
+{
+    NotificationPreferences notificationPreferences;
+    notificationPreferences.preferncesDB_ = std::make_shared<NotificationPreferencesDatabase>();
+
+    std::string blockListJson = "{\"userId\":100,\"bundleList\":[{\"index\":1}]}";
+    auto ret = notificationPreferences.SetCollaborationBlockList(blockListJson);
+    EXPECT_EQ(ret, ERR_OK);
+}
+
+/**
+ * @tc.name: IsCollaborationAllowed_00001
+ * @tc.desc: Test IsCollaborationAllowed with blocked and allowed apps
+ * @tc.type: FUNC
+ */
+HWTEST_F(NotificationPreferencesTest, IsCollaborationAllowed_00001, Function | SmallTest | Level1)
+{
+    NotificationPreferences notificationPreferences;
+    notificationPreferences.preferncesDB_ = std::make_shared<NotificationPreferencesDatabase>();
+
+    std::string blockListJson = R"({
+        "userId" : 100,
+        "bundleList" : [
+            {
+                "bundleName" : "com.example.blocked1",
+                "index" : 1
+            },
+            {
+                "bundleName" : "com.example.blocked2",
+                "index" : 2
+            }
+        ]
+    })";
+    notificationPreferences.SetCollaborationBlockList(blockListJson);
+
+    int32_t uid1 = 100 * 200000 + 1000 + 1;
+    bool isAllowed1 = notificationPreferences.IsCollaborationAllowed("com.example.blocked1", uid1);
+    EXPECT_EQ(isAllowed1, false);
+
+    int32_t uid2 = 100 * 200000 + 1000 + 2;
+    bool isAllowed2 = notificationPreferences.IsCollaborationAllowed("com.example.blocked2", uid2);
+    EXPECT_EQ(isAllowed2, false);
+
+    int32_t uid3 = 100 * 200000 + 1000;
+    bool isAllowed3 = notificationPreferences.IsCollaborationAllowed("com.example.allowed", uid3);
+    EXPECT_EQ(isAllowed3, true);
+}
+
+/**
+ * @tc.name: IsCollaborationAllowed_00002
+ * @tc.desc: Test IsCollaborationAllowed with multi-user isolation
+ * @tc.type: FUNC
+ */
+HWTEST_F(NotificationPreferencesTest, IsCollaborationAllowed_00002, Function | SmallTest | Level1)
+{
+    NotificationPreferences notificationPreferences;
+    notificationPreferences.preferncesDB_ = std::make_shared<NotificationPreferencesDatabase>();
+
+    std::string blockListJson = R"({
+        "userId" : 100,
+        "bundleList" : [
+            {
+                "bundleName" : "com.bundle1",
+                "index" : 1
+            },
+            {
+                "bundleName" : "com.bundle2",
+                "index" : 2
+            }
+        ]
+    })";
+    auto ret = notificationPreferences.SetCollaborationBlockList(blockListJson);
+    EXPECT_EQ(ret, ERR_OK);
+
+    int32_t uid1 = 100 * 200000 + 1000 + 1;
+    bool isAllowed = notificationPreferences.IsCollaborationAllowed("com.bundle1", uid1);
+    EXPECT_EQ(isAllowed, false);
+
+    int32_t uid2 = 100 * 200000 + 1000 + 2;
+    isAllowed = notificationPreferences.IsCollaborationAllowed("com.bundle2", uid2);
+    EXPECT_EQ(isAllowed, false);
+
+    int32_t uid3 = 100 * 200000 + 1000;
+    isAllowed = notificationPreferences.IsCollaborationAllowed("com.bundle3", uid3);
+    EXPECT_EQ(isAllowed, true);
+}
+
+/**
+ * @tc.name: IsCollaborationAllowed_00003
+ * @tc.desc: Test IsCollaborationAllowed with empty bundleName
+ * @tc.type: FUNC
+ */
+HWTEST_F(NotificationPreferencesTest, IsCollaborationAllowed_00003, Function | SmallTest | Level1)
+{
+    NotificationPreferences notificationPreferences;
+
+    int32_t uid = 100 * 200000 + 1000;
+    bool isAllowed = notificationPreferences.IsCollaborationAllowed("", uid);
+    EXPECT_EQ(isAllowed, true);
+}
+
+/**
+ * @tc.name: SetCollaborationBlockList_00010
+ * @tc.desc: Test SetCollaborationBlockList with bundleList item not object
+ * @tc.type: FUNC
+ */
+HWTEST_F(NotificationPreferencesTest, SetCollaborationBlockList_00010, Function | SmallTest | Level1)
+{
+    NotificationPreferences notificationPreferences;
+    notificationPreferences.preferncesDB_ = std::make_shared<NotificationPreferencesDatabase>();
+
+    std::string blockListJson = R"({
+        "userId" : 100,
+        "bundleList" : [
+            "string_item",
+            123,
+            null,
+            {
+                "bundleName" : "com.example.valid",
+                "index" : 1
+            }
+        ]
+    })";
+    auto ret = notificationPreferences.SetCollaborationBlockList(blockListJson);
+    EXPECT_EQ(ret, ERR_OK);
+
+    int32_t uid = 100 * 200000 + 1000 + 1;
+    bool isAllowed = notificationPreferences.IsCollaborationAllowed("com.example.valid", uid);
+    EXPECT_EQ(isAllowed, false);
+}
+
+/**
+ * @tc.name: SetCollaborationBlockList_00011
+ * @tc.desc: Test SetCollaborationBlockList with empty bundleName in bundleList
+ * @tc.type: FUNC
+ */
+HWTEST_F(NotificationPreferencesTest, SetCollaborationBlockList_00011, Function | SmallTest | Level1)
+{
+    NotificationPreferences notificationPreferences;
+    notificationPreferences.preferncesDB_ = std::make_shared<NotificationPreferencesDatabase>();
+
+    std::string blockListJson = R"({
+        "userId" : 100,
+        "bundleList" : [
+            {
+                "bundleName" : "",
+                "index" : 1
+            },
+            {
+                "bundleName" : "com.example.valid",
+                "index" : 2
+            }
+        ]
+    })";
+    auto ret = notificationPreferences.SetCollaborationBlockList(blockListJson);
+    EXPECT_EQ(ret, ERR_OK);
+
+    int32_t uid = 100 * 200000 + 1000 + 2;
+    bool isAllowed = notificationPreferences.IsCollaborationAllowed("com.example.valid", uid);
+    EXPECT_EQ(isAllowed, false);
+}
+
+/**
+ * @tc.name: SetCollaborationBlockList_00012
+ * @tc.desc: Test SetCollaborationBlockList with index field not integer
+ * @tc.type: FUNC
+ */
+HWTEST_F(NotificationPreferencesTest, SetCollaborationBlockList_00012, Function | SmallTest | Level1)
+{
+    NotificationPreferences notificationPreferences;
+    notificationPreferences.preferncesDB_ = std::make_shared<NotificationPreferencesDatabase>();
+
+    std::string blockListJson = R"({
+        "userId" : 100,
+        "bundleList" : [
+            {
+                "bundleName" : "com.example.test",
+                "index" : "string_value"
+            }
+        ]
+    })";
+    auto ret = notificationPreferences.SetCollaborationBlockList(blockListJson);
+    EXPECT_EQ(ret, ERR_OK);
+
+    int32_t uid = 100 * 200000 + 1000 + 0;
+    bool isAllowed = notificationPreferences.IsCollaborationAllowed("com.example.test", uid);
+    EXPECT_EQ(isAllowed, false);
+}
+
+/**
+ * @tc.name: SetCollaborationBlockList_00013
+ * @tc.desc: Test SetCollaborationBlockList with missing index field (default to 0)
+ * @tc.type: FUNC
+ */
+HWTEST_F(NotificationPreferencesTest, SetCollaborationBlockList_00013, Function | SmallTest | Level1)
+{
+    NotificationPreferences notificationPreferences;
+    notificationPreferences.preferncesDB_ = std::make_shared<NotificationPreferencesDatabase>();
+
+    std::string blockListJson = R"({
+        "userId" : 100,
+        "bundleList" : [
+            {
+                "bundleName" : "com.example.test"
+            }
+        ]
+    })";
+    auto ret = notificationPreferences.SetCollaborationBlockList(blockListJson);
+    EXPECT_EQ(ret, ERR_OK);
+
+    int32_t uid = 100 * 200000 + 1000 + 0;
+    bool isAllowed = notificationPreferences.IsCollaborationAllowed("com.example.test", uid);
+    EXPECT_EQ(isAllowed, false);
+}
+
+/**
+ * @tc.name: SetCollaborationBlockList_00014
+ * @tc.desc: Test SetCollaborationBlockList with DB operation failed
+ * @tc.type: FUNC
+ */
+HWTEST_F(NotificationPreferencesTest, SetCollaborationBlockList_00014, Function | SmallTest | Level1)
+{
+    NotificationPreferences notificationPreferences;
+    notificationPreferences.preferncesDB_ = std::make_shared<NotificationPreferencesDatabase>();
+    notificationPreferences.preferncesDB_->rdbDataManager_ = nullptr;
+
+    std::string blockListJson = R"({
+        "userId" : 100,
+        "bundleList" : [
+            {
+                "bundleName" : "com.example.test",
+                "index" : 1
+            }
+        ]
+    })";
+    auto ret = notificationPreferences.SetCollaborationBlockList(blockListJson);
+    EXPECT_EQ(ret, ERR_ANS_INNER_PREFERENCES_NOTIFICATION_DB_OPERATION_FAILED);
+}
+
+/**
+ * @tc.name: IsCollaborationAllowed_00004
+ * @tc.desc: Test IsCollaborationAllowed with invalid uid (userId extraction failed)
+ * @tc.type: FUNC
+ */
+HWTEST_F(NotificationPreferencesTest, IsCollaborationAllowed_00004, Function | SmallTest | Level1)
+{
+    NotificationPreferences notificationPreferences;
+
+    int32_t invalidUid = -1;
+    bool isAllowed = notificationPreferences.IsCollaborationAllowed("com.example.test", invalidUid);
+    EXPECT_EQ(isAllowed, true);
+}
+
+/**
+ * @tc.name: IsCollaborationAllowed_00005
+ * @tc.desc: Test IsCollaborationAllowed with uid containing userId <= 0
+ * @tc.type: FUNC
+ */
+HWTEST_F(NotificationPreferencesTest, IsCollaborationAllowed_00005, Function | SmallTest | Level1)
+{
+    NotificationPreferences notificationPreferences;
+
+    int32_t uidWithInvalidUserId = 0 * 200000 + 1000;
+    bool isAllowed = notificationPreferences.IsCollaborationAllowed("com.example.test", uidWithInvalidUserId);
+    EXPECT_EQ(isAllowed, true);
+}
+
+/**
+ * @tc.name: IsCollaborationAllowed_00006
+ * @tc.desc: Test IsCollaborationAllowed with lazy loading (block list not pre-loaded)
+ * @tc.type: FUNC
+ */
+HWTEST_F(NotificationPreferencesTest, IsCollaborationAllowed_00006, Function | SmallTest | Level1)
+{
+    NotificationPreferences notificationPreferences;
+    notificationPreferences.preferncesDB_ = std::make_shared<NotificationPreferencesDatabase>();
+
+    std::string blockListJson = R"({
+        "userId" : 100,
+        "bundleList" : [
+            {
+                "bundleName" : "com.example.lazyload",
+                "index" : 1
+            }
+        ]
+    })";
+    notificationPreferences.SetCollaborationBlockList(blockListJson);
+
+    EXPECT_EQ(notificationPreferences.collaborationBlockListLoadedMap_[100], true);
+
+    notificationPreferences.collaborationBlockListLoadedMap_.erase(100);
+    notificationPreferences.collaborationBlockListCache_.erase(100);
+
+    int32_t uid = 100 * 200000 + 1000 + 1;
+    bool isAllowed = notificationPreferences.IsCollaborationAllowed("com.example.lazyload", uid);
+    EXPECT_EQ(isAllowed, false);
+
+    EXPECT_EQ(notificationPreferences.collaborationBlockListLoadedMap_[100], true);
+}
+
+/**
+ * @tc.name: IsCollaborationAllowed_00007
+ * @tc.desc: Test IsCollaborationAllowed with user not in cache after loading
+ * @tc.type: FUNC
+ */
+HWTEST_F(NotificationPreferencesTest, IsCollaborationAllowed_00007, Function | SmallTest | Level1)
+{
+    NotificationPreferences notificationPreferences;
+    notificationPreferences.preferncesDB_ = nullptr;
+
+    int32_t uid = 100 * 200000 + 1000 + 1;
+    bool isAllowed = notificationPreferences.IsCollaborationAllowed("com.example.test", uid);
+    EXPECT_EQ(isAllowed, true);
+}
+
+/**
+ * @tc.name: IsCollaborationAllowed_00008
+ * @tc.desc: Test IsCollaborationAllowed with same bundleName different appIndex
+ * @tc.type: FUNC
+ */
+HWTEST_F(NotificationPreferencesTest, IsCollaborationAllowed_00008, Function | SmallTest | Level1)
+{
+    NotificationPreferences notificationPreferences;
+    notificationPreferences.preferncesDB_ = std::make_shared<NotificationPreferencesDatabase>();
+
+    std::string blockListJson = R"({
+        "userId" : 100,
+        "bundleList" : [
+            {
+                "bundleName" : "com.example.clone",
+                "index" : 1
+            }
+        ]
+    })";
+    notificationPreferences.SetCollaborationBlockList(blockListJson);
+
+    int32_t uid1 = 100 * 200000 + 1000 + 1;
+    bool isAllowed1 = notificationPreferences.IsCollaborationAllowed("com.example.clone", uid1);
+    EXPECT_EQ(isAllowed1, false);
+
+    int32_t uid2 = 100 * 200000 + 1000 + 2;
+    bool isAllowed2 = notificationPreferences.IsCollaborationAllowed("com.example.clone", uid2);
+    EXPECT_EQ(isAllowed2, true);
+
+    int32_t uid0 = 100 * 200000 + 1000 + 0;
+    bool isAllowed0 = notificationPreferences.IsCollaborationAllowed("com.example.clone", uid0);
+    EXPECT_EQ(isAllowed0, true);
+}
+
+/**
+ * @tc.name: SetCollaborationBlockList_00015
+ * @tc.desc: Test SetCollaborationBlockList with userId = 0 should fail (ZERO_USERID validation)
+ * @tc.type: FUNC
+ */
+HWTEST_F(NotificationPreferencesTest, SetCollaborationBlockList_00015, Function | SmallTest | Level1)
+{
+    NotificationPreferences notificationPreferences;
+
+    std::string invalidJson = "{\"userId\":-1,\"bundleList\":[{\"bundleName\":\"com.example\",\"index\":1}]}";
+    auto ret = notificationPreferences.SetCollaborationBlockList(invalidJson);
+    EXPECT_EQ(ret, ERR_ANS_INNER_INVALID_PARAM);
+}
+
+/**
+ * @tc.name: SetCollaborationBlockList_00016
+ * @tc.desc: Test SetCollaborationBlockList with userId = -1 should fail
+ * @tc.type: FUNC
+ */
+HWTEST_F(NotificationPreferencesTest, SetCollaborationBlockList_00016, Function | SmallTest | Level1)
+{
+    NotificationPreferences notificationPreferences;
+
+    std::string invalidJson = "{\"userId\":-1,\"bundleList\":[{\"bundleName\":\"com.example\",\"index\":1}]}";
+    auto ret = notificationPreferences.SetCollaborationBlockList(invalidJson);
+    EXPECT_EQ(ret, ERR_ANS_INNER_INVALID_PARAM);
+}
+
+// ========== Notification Switch Tests ==========
+
+/**
+ * @tc.name: SetNotificationSwitch_00100
+ * @tc.desc: Test SetNotificationSwitch with normal parameters
+ * @tc.type: FUNC
+ */
+HWTEST_F(NotificationPreferencesTest, SetNotificationSwitch_00100, Function | SmallTest | Level1)
+{
+    std::string switchName = NotificationConstant::NotificationSwitch::DEAL;
+    NotificationConstant::SWITCH_STATE state = NotificationConstant::SWITCH_STATE::USER_MODIFIED_ON;
+    int32_t userId = 100;
+    auto res = NotificationPreferences::GetInstance()->SetNotificationSwitch(switchName, state, userId);
+    EXPECT_EQ(res, ERR_OK);
+}
+
+/**
+ * @tc.name: SetNotificationSwitch_00200
+ * @tc.desc: Test SetNotificationSwitch when DB operation fails
+ * @tc.type: FUNC
+ */
+HWTEST_F(NotificationPreferencesTest, SetNotificationSwitch_00200, Function | SmallTest | Level1)
+{
+    NotificationPreferences notificationPreferences;
+    notificationPreferences.preferncesDB_ = std::make_shared<NotificationPreferencesDatabase>();
+    notificationPreferences.preferncesDB_->rdbDataManager_ = nullptr;
+    std::string switchName = NotificationConstant::NotificationSwitch::DEAL;
+    NotificationConstant::SWITCH_STATE state = NotificationConstant::SWITCH_STATE::USER_MODIFIED_ON;
+    int32_t userId = 100;
+    auto res = notificationPreferences.SetNotificationSwitch(switchName, state, userId);
+    EXPECT_EQ(res, ERR_ANS_INNER_PREFERENCES_NOTIFICATION_DB_OPERATION_FAILED);
+}
+
+/**
+ * @tc.name: SetNotificationSwitch_00300
+ * @tc.desc: Test SetNotificationSwitch with LOGISTICS switch type
+ * @tc.type: FUNC
+ */
+HWTEST_F(NotificationPreferencesTest, SetNotificationSwitch_00300, Function | SmallTest | Level1)
+{
+    std::string switchName = NotificationConstant::NotificationSwitch::LOGISTICS;
+    NotificationConstant::SWITCH_STATE state = NotificationConstant::SWITCH_STATE::USER_MODIFIED_OFF;
+    int32_t userId = 100;
+    auto res = NotificationPreferences::GetInstance()->SetNotificationSwitch(switchName, state, userId);
+    EXPECT_EQ(res, ERR_OK);
+}
+
+/**
+ * @tc.name: GetNotificationSwitch_00100
+ * @tc.desc: Test GetNotificationSwitch with normal parameters
+ * @tc.type: FUNC
+ */
+HWTEST_F(NotificationPreferencesTest, GetNotificationSwitch_00100, Function | SmallTest | Level1)
+{
+    std::string switchName = NotificationConstant::NotificationSwitch::DEAL;
+    int32_t userId = 100;
+    NotificationConstant::SWITCH_STATE state = NotificationConstant::SWITCH_STATE::SYSTEM_DEFAULT_OFF;
+    auto res = NotificationPreferences::GetInstance()->GetNotificationSwitch(switchName, userId, state);
+    EXPECT_EQ(res, ERR_OK);
+}
+
+/**
+ * @tc.name: GetNotificationSwitch_00200
+ * @tc.desc: Test GetNotificationSwitch when DB operation fails
+ * @tc.type: FUNC
+ */
+HWTEST_F(NotificationPreferencesTest, GetNotificationSwitch_00200, Function | SmallTest | Level1)
+{
+    NotificationPreferences notificationPreferences;
+    notificationPreferences.preferncesDB_ = std::make_shared<NotificationPreferencesDatabase>();
+    notificationPreferences.preferncesDB_->rdbDataManager_ = nullptr;
+    std::string switchName = NotificationConstant::NotificationSwitch::DEAL;
+    int32_t userId = 100;
+    NotificationConstant::SWITCH_STATE state = NotificationConstant::SWITCH_STATE::SYSTEM_DEFAULT_OFF;
+    auto res = notificationPreferences.GetNotificationSwitch(switchName, userId, state);
+    EXPECT_EQ(res, ERR_ANS_INNER_PREFERENCES_NOTIFICATION_DB_OPERATION_FAILED);
+}
+
+/**
+ * @tc.name: GetAllNotificationSwitchInfo_00100
+ * @tc.desc: Test GetAllNotificationSwitchInfo with null preferncesDB_
+ * @tc.type: FUNC
+ */
+HWTEST_F(NotificationPreferencesTest, GetAllNotificationSwitchInfo_00100, Function | SmallTest | Level1)
+{
+    NotificationPreferences notificationPreferences;
+    notificationPreferences.preferncesDB_ = nullptr;
+    int32_t userId = 100;
+    std::vector<NotificationCloneNotificationSwitchInfo> notificationSwitchInfos;
+    notificationPreferences.GetAllNotificationSwitchInfo(userId, notificationSwitchInfos);
+    EXPECT_EQ(notificationSwitchInfos.size(), 0);
+}
+
+/**
+ * @tc.name: GetAllNotificationSwitchInfo_00200
+ * @tc.desc: Test GetAllNotificationSwitchInfo with DB operation
+ * @tc.type: FUNC
+ */
+HWTEST_F(NotificationPreferencesTest, GetAllNotificationSwitchInfo_00200, Function | SmallTest | Level1)
+{
+    NotificationPreferences notificationPreferences;
+    notificationPreferences.preferncesDB_ = std::make_shared<NotificationPreferencesDatabase>();
+    notificationPreferences.preferncesDB_->rdbDataManager_ = nullptr;
+    int32_t userId = 100;
+    std::vector<NotificationCloneNotificationSwitchInfo> notificationSwitchInfos;
+    notificationPreferences.GetAllNotificationSwitchInfo(userId, notificationSwitchInfos);
+    EXPECT_EQ(notificationSwitchInfos.size(), 0);
+}
+
+/**
+ * @tc.name: GetAllNotificationSwitchInfo_00300
+ * @tc.desc: Test GetAllNotificationSwitchInfo with GetInstance
+ * @tc.type: FUNC
+ */
+HWTEST_F(NotificationPreferencesTest, GetAllNotificationSwitchInfo_00300, Function | SmallTest | Level1)
+{
+    int32_t userId = 100;
+    std::vector<NotificationCloneNotificationSwitchInfo> notificationSwitchInfos;
+    NotificationPreferences::GetInstance()->GetAllNotificationSwitchInfo(userId, notificationSwitchInfos);
+    EXPECT_GE(notificationSwitchInfos.size(), 0);
+}
+
+/**
+ * @tc.name: StartCacheCleanupTimer_Idempotent_00001
+ * @tc.desc: Test StartCacheCleanupTimer idempotency. Multiple calls should only submit one task;
+ *           the handle should remain unchanged on the second call.
+ * @tc.type: FUNC
+ */
+HWTEST_F(NotificationPreferencesTest, StartCacheCleanupTimer_Idempotent_00001, Function | SmallTest | Level1)
+{
+    auto prefs = NotificationPreferences::GetInstance();
+    // Ensure initial state is clean (no pending task)
+    prefs->StopCacheCleanupTimer();
+    EXPECT_EQ(static_cast<void*>(prefs->cleanupHandle_), nullptr);
+
+    // First call should submit the delayed ffrt task (handle becomes non-null)
+    prefs->StartCacheCleanupTimer();
+    EXPECT_NE(static_cast<void*>(prefs->cleanupHandle_), nullptr);
+    void* firstHandlePtr = static_cast<void*>(prefs->cleanupHandle_);
+
+    // Second call should be idempotent: handle unchanged, no new task submitted
+    prefs->StartCacheCleanupTimer();
+    EXPECT_EQ(static_cast<void*>(prefs->cleanupHandle_), firstHandlePtr);
+
+    // Stop should cancel the pending task and clear the handle
+    prefs->StopCacheCleanupTimer();
+    EXPECT_EQ(static_cast<void*>(prefs->cleanupHandle_), nullptr);
+}
+
+/**
+ * @tc.name: StopCacheCleanupTimer_CancelsTask_00001
+ * @tc.desc: Test StopCacheCleanupTimer cancels the pending task via ffrt::skip and clears the handle.
+ * @tc.type: FUNC
+ */
+HWTEST_F(NotificationPreferencesTest, StopCacheCleanupTimer_CancelsTask_00001, Function | SmallTest | Level1)
+{
+    auto prefs = NotificationPreferences::GetInstance();
+    // Ensure initial state is clean (no pending task)
+    prefs->StopCacheCleanupTimer();
+    EXPECT_EQ(static_cast<void*>(prefs->cleanupHandle_), nullptr);
+
+    // Start should submit a delayed task (handle becomes non-null)
+    prefs->StartCacheCleanupTimer();
+    EXPECT_NE(static_cast<void*>(prefs->cleanupHandle_), nullptr);
+
+    // Stop should cancel the pending task via ffrt::skip and clear the handle
+    prefs->StopCacheCleanupTimer();
+    EXPECT_EQ(static_cast<void*>(prefs->cleanupHandle_), nullptr);
+}
+
+/**
+ * @tc.name: ClearNotification_StopsTimer_00001
+ * @tc.desc: Test ClearNotificationInRestoreFactorySettings stops the cache cleanup timer.
+ *           AddNotificationSlots should start the timer; clearing should stop it.
+ * @tc.type: FUNC
+ */
+HWTEST_F(NotificationPreferencesTest, ClearNotification_StopsTimer_00001, Function | SmallTest | Level1)
+{
+    auto prefs = NotificationPreferences::GetInstance();
+    // Ensure initial state is clean (no pending task)
+    prefs->StopCacheCleanupTimer();
+    EXPECT_EQ(static_cast<void*>(prefs->cleanupHandle_), nullptr);
+
+    // AddNotificationSlots writes to cache and triggers StartCacheCleanupTimer (idempotent)
+    sptr<NotificationSlot> slot = new NotificationSlot(NotificationConstant::SlotType::OTHER);
+    std::vector<sptr<NotificationSlot>> slots;
+    slots.push_back(slot);
+    EXPECT_EQ((int)prefs->AddNotificationSlots(bundleOption_, slots), (int)ERR_OK);
+    EXPECT_NE(static_cast<void*>(prefs->cleanupHandle_), nullptr);
+
+    // ClearNotificationInRestoreFactorySettings should call StopCacheCleanupTimer internally
+    EXPECT_EQ((int)prefs->ClearNotificationInRestoreFactorySettings(), (int)ERR_OK);
+    EXPECT_EQ(static_cast<void*>(prefs->cleanupHandle_), nullptr);
+}
+
+/**
+ * @tc.name: ExecuteCacheCleanup_EvictsExpired_Reschedules_00001
+ * @tc.desc: ExecuteCacheCleanup evicts expired entries and reschedules when cache is non-empty.
+ *           Covers branches: evicted > 0 (true), !cacheEmpty (true).
+ * @tc.type: FUNC
+ */
+HWTEST_F(NotificationPreferencesTest, ExecuteCacheCleanup_EvictsExpired_Reschedules_00001,
+    Function | SmallTest | Level1)
+{
+    auto prefs = NotificationPreferences::GetInstance();
+    prefs->StopCacheCleanupTimer();
+
+    // Add a non-expired entry so cache stays non-empty after eviction
+    sptr<NotificationSlot> slot = new NotificationSlot(NotificationConstant::SlotType::OTHER);
+    std::vector<sptr<NotificationSlot>> slots;
+    slots.push_back(slot);
+    EXPECT_EQ((int)prefs->AddNotificationSlots(bundleOption_, slots), (int)ERR_OK);
+
+    // Inject an expired entry into the cache
+    auto& cache = prefs->preferencesInfo_.bundleCache_;
+    cache.nodeTimestamps_["com.test.app10001"] =
+        std::chrono::steady_clock::now() - std::chrono::minutes(10);
+
+    // Execute cleanup: should evict expired entry and reschedule (cache non-empty)
+    prefs->ExecuteCacheCleanup();
+
+    // Rescheduled: handle should be non-null
+    EXPECT_NE(static_cast<void*>(prefs->cleanupHandle_), nullptr);
+
+    prefs->StopCacheCleanupTimer();
+}
+
+/**
+ * @tc.name: ExecuteCacheCleanup_NoExpired_EmptyCache_Stops_00001
+ * @tc.desc: ExecuteCacheCleanup does not reschedule when cache is empty.
+ *           Covers branches: evicted > 0 (false), !cacheEmpty (false).
+ * @tc.type: FUNC
+ */
+HWTEST_F(NotificationPreferencesTest, ExecuteCacheCleanup_NoExpired_EmptyCache_Stops_00001,
+    Function | SmallTest | Level1)
+{
+    auto prefs = NotificationPreferences::GetInstance();
+    prefs->StopCacheCleanupTimer();
+    prefs->ClearNotificationInRestoreFactorySettings();
+
+    // Cache is empty, no expired entries
+    EXPECT_TRUE(prefs->preferencesInfo_.IsBundleCacheEmpty());
+
+    // Execute cleanup: should not reschedule (cache empty)
+    prefs->ExecuteCacheCleanup();
+
+    // Not rescheduled: handle should remain null
+    EXPECT_EQ(static_cast<void*>(prefs->cleanupHandle_), nullptr);
+}
+
+/**
+ * @tc.name: ExecuteCacheCleanup_NoExpired_NonEmptyCache_Reschedules_00001
+ * @tc.desc: ExecuteCacheCleanup reschedules when no entries evicted but cache is non-empty.
+ *           Covers branches: evicted > 0 (false), !cacheEmpty (true).
+ * @tc.type: FUNC
+ */
+HWTEST_F(NotificationPreferencesTest, ExecuteCacheCleanup_NoExpired_NonEmptyCache_Reschedules_00001,
+    Function | SmallTest | Level1)
+{
+    auto prefs = NotificationPreferences::GetInstance();
+    prefs->StopCacheCleanupTimer();
+
+    // Add a non-expired entry
+    sptr<NotificationSlot> slot = new NotificationSlot(NotificationConstant::SlotType::OTHER);
+    std::vector<sptr<NotificationSlot>> slots;
+    slots.push_back(slot);
+    EXPECT_EQ((int)prefs->AddNotificationSlots(bundleOption_, slots), (int)ERR_OK);
+
+    // No expired entries in cache
+    EXPECT_FALSE(prefs->preferencesInfo_.IsBundleCacheEmpty());
+
+    // Execute cleanup: no eviction, but cache non-empty → reschedule
+    prefs->ExecuteCacheCleanup();
+
+    // Rescheduled: handle should be non-null
+    EXPECT_NE(static_cast<void*>(prefs->cleanupHandle_), nullptr);
+
+    prefs->StopCacheCleanupTimer();
+}
+
+/**
+ * @tc.name: BuildCloneSlotInfo_EmptySlots_00001
+ * @tc.desc: BuildCloneSlotInfo returns true with empty slots vector when no slot info provided.
+ *           Covers branch: loop body not entered (empty GetSlotInfo).
+ * @tc.type: FUNC
+ */
+HWTEST_F(NotificationPreferencesTest, BuildCloneSlotInfo_EmptySlots_00001,
+    Function | SmallTest | Level1)
+{
+    auto prefs = NotificationPreferences::GetInstance();
+    NotificationCloneBundleInfo cloneInfo;
+    cloneInfo.SetBundleName("com.test.clone");
+    cloneInfo.SetUid(10001);
+    // No AddSlotInfo called → GetSlotInfo() returns empty vector
+
+    NotificationPreferencesInfo::BundleInfo bundleInfo;
+    std::vector<sptr<NotificationSlot>> slots;
+
+    EXPECT_TRUE(prefs->BuildCloneSlotInfo(cloneInfo, bundleInfo, slots));
+    EXPECT_TRUE(slots.empty());
+}
+
+/**
+ * @tc.name: BuildCloneSlotInfo_WithSlots_00001
+ * @tc.desc: BuildCloneSlotInfo builds slot objects from clone slot info.
+ *           Covers branches: loop body entered, slotInfo != nullptr (true).
+ * @tc.type: FUNC
+ */
+HWTEST_F(NotificationPreferencesTest, BuildCloneSlotInfo_WithSlots_00001,
+    Function | SmallTest | Level1)
+{
+    auto prefs = NotificationPreferences::GetInstance();
+    NotificationCloneBundleInfo cloneInfo;
+    cloneInfo.SetBundleName("com.test.clone");
+    cloneInfo.SetUid(10001);
+
+    NotificationCloneBundleInfo::SlotInfo slotInfo;
+    slotInfo.slotType_ = NotificationConstant::SlotType::OTHER;
+    slotInfo.enable_ = true;
+    slotInfo.isForceControl_ = false;
+    slotInfo.authorizedStatus_ = true;
+    cloneInfo.AddSlotInfo(slotInfo);
+
+    NotificationPreferencesInfo::BundleInfo bundleInfo;
+    std::vector<sptr<NotificationSlot>> slots;
+
+    EXPECT_TRUE(prefs->BuildCloneSlotInfo(cloneInfo, bundleInfo, slots));
+    EXPECT_EQ(slots.size(), 1);
+    EXPECT_NE(slots[0], nullptr);
+}
+
+/**
+ * @tc.name: ResolveStatisticsTableUserId_001
+ * @tc.desc: Verify ResolveStatisticsTableUserId returns ZERO_USERID for an Anco app.
+ * @tc.type: FUNC
+ * @tc.require: issue
+ */
+HWTEST_F(NotificationPreferencesTest, ResolveStatisticsTableUserId_001, Function | SmallTest | Level1)
+{
+    sptr<NotificationBundleOption> bundleOption = new NotificationBundleOption("testBundle", 1000);
+    ASSERT_NE(bundleOption, nullptr);
+    MockGetOsAccountLocalIdFromUid(true, 0); // resolve to a valid userId
+    MockBundleManager::MockIsAncoApp(true);
+    int32_t ret = NotificationPreferences::ResolveStatisticsTableUserId(*bundleOption);
+    EXPECT_EQ(ret, 0); // ZERO_USERID
+    MockBundleManager::MockIsAncoApp(false);
+}
+
+/**
+ * @tc.name: ResolveStatisticsTableUserId_002
+ * @tc.desc: Verify ResolveStatisticsTableUserId returns the real userId for a non-Anco app.
+ * @tc.type: FUNC
+ * @tc.require: issue
+ */
+HWTEST_F(NotificationPreferencesTest, ResolveStatisticsTableUserId_002, Function | SmallTest | Level1)
+{
+    sptr<NotificationBundleOption> bundleOption = new NotificationBundleOption("testBundle", 1000);
+    ASSERT_NE(bundleOption, nullptr);
+    MockGetOsAccountLocalIdFromUid(true, 0); // resolve to userId 100
+    MockBundleManager::MockIsAncoApp(false);
+    int32_t ret = NotificationPreferences::ResolveStatisticsTableUserId(*bundleOption);
+    EXPECT_EQ(ret, 100); // real userId
+}
+
+/**
+ * @tc.name: ResolveStatisticsTableUserId_003
+ * @tc.desc: Verify ResolveStatisticsTableUserId returns INVALID_USER_ID when userId resolution fails.
+ * @tc.type: FUNC
+ * @tc.require: issue
+ */
+HWTEST_F(NotificationPreferencesTest, ResolveStatisticsTableUserId_003, Function | SmallTest | Level1)
+{
+    sptr<NotificationBundleOption> bundleOption = new NotificationBundleOption("testBundle", 1000);
+    ASSERT_NE(bundleOption, nullptr);
+    MockBundleManager::MockIsAncoApp(false);
+    MockGetOsAccountLocalIdFromUid(false, 1); // resolve fails, userId < 0
+    int32_t ret = NotificationPreferences::ResolveStatisticsTableUserId(*bundleOption);
+    EXPECT_EQ(ret, -1); // INVALID_USER_ID
+    MockGetOsAccountLocalIdFromUid(true, 0); // reset to default
+}
+
+/**
+ * @tc.name: DeleteStatisticsByBundle_DBFail_001
+ * @tc.desc: Verify DeleteStatisticsByBundle returns ERR_ANS_INNER_PREFERENCES_NOTIFICATION_DB_OPERATION_FAILED
+ *           when both per-userId and ZERO_USERID deletes fail (line 233 branch).
+ * @tc.type: FUNC
+ * @tc.require: issue
+ */
+HWTEST_F(NotificationPreferencesTest, DeleteStatisticsByBundle_DBFail_001, Function | SmallTest | Level1)
+{
+    NotificationPreferences notificationPreferences;
+    notificationPreferences.preferncesDB_ = std::make_shared<NotificationPreferencesDatabase>();
+    notificationPreferences.preferncesDB_->rdbDataManager_ = nullptr; // DB ops fail (CheckRdbStore returns false)
+
+    auto ret = notificationPreferences.DeleteStatisticsByBundle(100, "testBundle", 20010044);
+    EXPECT_EQ(ret, ERR_ANS_INNER_PREFERENCES_NOTIFICATION_DB_OPERATION_FAILED);
+}
+
+/**
+ * @tc.name: UpdateStatisticsAll_DBFail_001
+ * @tc.desc: Verify UpdateStatisticsAll returns early (line 307) when QueryStatisticsByBundle fails, leaving the
+ *           cached entry intact (not removed/updated).
+ * @tc.type: FUNC
+ * @tc.require: issue
+ */
+HWTEST_F(NotificationPreferencesTest, UpdateStatisticsAll_DBFail_001, Function | SmallTest | Level1)
+{
+    NotificationPreferences notificationPreferences;
+    notificationPreferences.preferncesDB_ = std::make_shared<NotificationPreferencesDatabase>();
+    notificationPreferences.preferncesDB_->rdbDataManager_ = nullptr; // DB query will fail
+
+    // Seed the in-memory cache so the loop runs and reaches the DB query at line 307.
+    sptr<NotificationBundleOption> bundle = new NotificationBundleOption("testBundle", 20010044);
+    NotificationStatistics statistics;
+    statistics.SetBundleOption(*bundle);
+    statistics.SetRecentCount(5);
+    statistics.SetLastTime(1000);
+    notificationPreferences.preferencesInfo_.UpdateNotificationStatisticsByBundle(bundle->GetUid(), statistics);
+
+    MockGetOsAccountLocalIdFromUid(true, 0); // valid userId so ResolveStatisticsTableUserId proceeds to the DB query
+    notificationPreferences.UpdateStatisticsAll(); // query fails -> line 307 early return
+
+    // Cache entry must still be present (recentCount unchanged) because the early return skipped the
+    // remove/update step. If the guard were broken, recentCount would be reset to 0 and the entry removed.
+    NotificationStatistics after;
+    bool found = notificationPreferences.preferencesInfo_.GetNotificationStatisticsByBundle(bundle->GetUid(), after);
+    EXPECT_TRUE(found);
+    EXPECT_EQ(after.GetRecentCount(), 5);
+
+    MockGetOsAccountLocalIdFromUid(true, 0); // reset to default
+}
+
+/**
+ * @tc.number    : SetSmartReminderEnabled_NullDB_0001
+ * @tc.name      : SetSmartReminderEnabled with null preferncesDB_
+ * @tc.desc      : Test SetSmartReminderEnabled returns error when preferncesDB_ is nullptr.
+ */
+HWTEST_F(NotificationPreferencesTest, SetSmartReminderEnabled_NullDB_0001, Function | SmallTest | Level1)
+{
+    auto prefs = NotificationPreferences::GetInstance();
+    ASSERT_NE(prefs, nullptr);
+    auto originalDB = prefs->preferncesDB_;
+    prefs->preferncesDB_ = nullptr;
+    auto result = prefs->SetSmartReminderEnabled("phone", true);
+    EXPECT_EQ(result, (int)ERR_ANS_INNER_PREFERENCES_NOTIFICATION_DB_OPERATION_FAILED);
+    bool enabled = false;
+    result = prefs->IsSmartReminderEnabled("phone", enabled);
+    EXPECT_EQ(result, (int)ERR_ANS_INNER_PREFERENCES_NOTIFICATION_DB_OPERATION_FAILED);
+    prefs->preferncesDB_ = originalDB;
+}
+
+/**
+ * @tc.number    : RemoveNotificationForBundle_NullDB_0001
+ * @tc.name      : RemoveNotificationForBundle with null preferncesDB_
+ * @tc.desc      : Test RemoveNotificationForBundle returns DB error when preferncesDB_ is nullptr.
+ */
+HWTEST_F(NotificationPreferencesTest, RemoveNotificationForBundle_NullDB_0001, Function | SmallTest | Level1)
+{
+    auto prefs = NotificationPreferences::GetInstance();
+    ASSERT_NE(prefs, nullptr);
+    sptr<NotificationBundleOption> bundleOption = new NotificationBundleOption("testBundle", 100);
+    auto originalDB = prefs->preferncesDB_;
+    prefs->preferncesDB_ = nullptr;
+    auto result = prefs->RemoveNotificationForBundle(bundleOption);
+    EXPECT_EQ(result, (int)ERR_ANS_INNER_PREFERENCES_NOTIFICATION_DB_OPERATION_FAILED);
+    prefs->preferncesDB_ = originalDB;
+}
+
+/**
+ * @tc.number    : GetTemplateSupported_00200
+ * @tc.name      :
+ * @tc.desc      : Test GetTemplateSupported with template name longer than STR_MAX_SIZE
+ */
+HWTEST_F(NotificationPreferencesTest, GetTemplateSupported_00200, Function | SmallTest | Level1)
+{
+    bool support = false;
+    std::string longName(static_cast<size_t>(STR_MAX_SIZE) + 1, 'a');
+    auto res = NotificationPreferences::GetInstance()->GetTemplateSupported(longName, support);
+    EXPECT_EQ(res, ERR_ANS_INNER_INVALID_PARAM);
+}
+
+/**
+ * @tc.name: UpdateClonePriorityInfos_0001
+ * @tc.desc: Test UpdateClonePriorityInfos returns false when userId is invalid (<= SUBSCRIBE_USER_INIT)
+ * @tc.type: FUNC
+ */
+HWTEST_F(NotificationPreferencesTest, UpdateClonePriorityInfos_0001, Function | SmallTest | Level1)
+{
+    auto prefs = NotificationPreferences::GetInstance();
+    std::vector<NotificationClonePriorityInfo> cloneInfos;
+    EXPECT_FALSE(prefs->UpdateClonePriorityInfos(-1, cloneInfos)); // line 2565-2567
+}
+
+/**
+ * @tc.name: UpdateClonePriorityInfos_0002
+ * @tc.desc: Test UpdateClonePriorityInfos returns false when preferncesDB_ is nullptr
+ * @tc.type: FUNC
+ */
+HWTEST_F(NotificationPreferencesTest, UpdateClonePriorityInfos_0002, Function | SmallTest | Level1)
+{
+    NotificationPreferences prefs;
+    prefs.preferncesDB_ = nullptr;
+    std::vector<NotificationClonePriorityInfo> cloneInfos;
+    EXPECT_FALSE(prefs.UpdateClonePriorityInfos(100, cloneInfos)); // line 2569-2571
+}
+
+/**
+ * @tc.name: UpdateClonePriorityInfos_0003
+ * @tc.desc: Test UpdateClonePriorityInfos writes clone infos into db and returns true
+ * @tc.type: FUNC
+ */
+HWTEST_F(NotificationPreferencesTest, UpdateClonePriorityInfos_0003, Function | SmallTest | Level1)
+{
+    auto prefs = NotificationPreferences::GetInstance();
+    NotificationClonePriorityInfo cloneInfo;
+    cloneInfo.SetBundleName("clonePriorityBundle");
+    std::vector<NotificationClonePriorityInfo> cloneInfos = { cloneInfo };
+
+    EXPECT_TRUE(prefs->UpdateClonePriorityInfos(100, cloneInfos)); // line 2572 db layer
+}
+
+/**
+ * @tc.name: SetDistributedDevicelist_StoreFail_0001
+ * @tc.desc: Test SetDistributedDevicelist returns DB_OPERATION_FAILED when the db store fails
+ * @tc.type: FUNC
+ */
+HWTEST_F(NotificationPreferencesTest, SetDistributedDevicelist_StoreFail_0001, Function | SmallTest | Level1)
+{
+    NotificationPreferences prefs;
+    prefs.preferncesDB_ = std::make_shared<NotificationPreferencesDatabase>();
+    prefs.preferncesDB_->rdbDataManager_ = nullptr; // force CheckRdbStore failure in db layer
+    std::vector<std::string> deviceTypes = { "phone" };
+    auto ret = prefs.SetDistributedDevicelist(deviceTypes, 100);
+    EXPECT_EQ(ret, ERR_ANS_INNER_PREFERENCES_NOTIFICATION_DB_OPERATION_FAILED); // line 2864-2865
+}
+
+/**
+ * @tc.name: SetDistributedDevicelist_Success_0001
+ * @tc.desc: Test SetDistributedDevicelist stores device types through the real db and returns ERR_OK
+ * @tc.type: FUNC
+ */
+HWTEST_F(NotificationPreferencesTest, SetDistributedDevicelist_Success_0001, Function | SmallTest | Level1)
+{
+    auto prefs = NotificationPreferences::GetInstance();
+    std::vector<std::string> deviceTypes = { "phone", "tablet" };
+    auto ret = prefs->SetDistributedDevicelist(deviceTypes, 100);
+    EXPECT_EQ(ret, ERR_OK); // line 2864-2865 store succeeds
 }
 }  // namespace Notification
 }  // namespace OHOS

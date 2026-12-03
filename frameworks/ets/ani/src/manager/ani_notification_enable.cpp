@@ -14,7 +14,7 @@
  */
 #include "ani_notification_enable.h"
 
-#include "notification_helper.h"
+#include "ans_notification.h"
 #include "ans_log_wrapper.h"
 #include "sts_throw_erro.h"
 #include "sts_common.h"
@@ -22,6 +22,8 @@
 namespace OHOS {
 namespace NotificationManagerSts {
 using namespace arkts::concurrency_helpers;
+using namespace OHOS::Notification;
+using OHOS::Notification::AnsNotification;
 void DeleteCallBackInfoWithoutPromise(ani_env* env, AsyncCallbackEnabledInfo* asyncCallbackInfo)
 {
     ANS_LOGD("Delete AsyncCallbackEnabledInfo Without Promise");
@@ -30,7 +32,10 @@ void DeleteCallBackInfoWithoutPromise(ani_env* env, AsyncCallbackEnabledInfo* as
     }
     if (asyncCallbackInfo->info.callback != nullptr) {
         ANS_LOGD("Delete callback reference");
-        env->GlobalReference_Delete(asyncCallbackInfo->info.callback);
+        ani_status status = env->GlobalReference_Delete(asyncCallbackInfo->info.callback);
+        if (status != ANI_OK) {
+            ANS_LOGW("GlobalReference_Delete failed, status: %{public}d", status);
+        }
     }
     if (asyncCallbackInfo->asyncWork != nullptr) {
         ANS_LOGD("DeleteAsyncWork");
@@ -49,7 +54,10 @@ void DeleteCallBackInfo(ani_env* env, AsyncCallbackEnabledInfo* asyncCallbackInf
     }
     if (asyncCallbackInfo->info.resolve != nullptr) {
         ANS_LOGD("Delete resolve reference");
-        env->GlobalReference_Delete(reinterpret_cast<ani_ref>(asyncCallbackInfo->info.resolve));
+        ani_status status = env->GlobalReference_Delete(reinterpret_cast<ani_ref>(asyncCallbackInfo->info.resolve));
+        if (status != ANI_OK) {
+            ANS_LOGW("GlobalReference_Delete failed, status: %{public}d", status);
+        }
     }
     DeleteCallBackInfoWithoutPromise(env, asyncCallbackInfo);
 }
@@ -59,7 +67,6 @@ bool SetCallbackObject(ani_env* env, ani_object callback, AsyncCallbackEnabledIn
     if (!NotificationSts::IsUndefine(env, callback)) {
         ani_ref globalRef;
         if (env->GlobalReference_Create(static_cast<ani_ref>(callback), &globalRef) != ANI_OK) {
-            NotificationSts::ThrowInternerErrorWithLogE(env, "create callback ref failed");
             return false;
         }
         asyncCallbackInfo->info.callback = globalRef;
@@ -69,8 +76,10 @@ bool SetCallbackObject(ani_env* env, ani_object callback, AsyncCallbackEnabledIn
 
 bool CheckCompleteEnvironment(ani_env **envCurr, AsyncCallbackEnabledInfo* asyncCallbackInfo)
 {
-    if (asyncCallbackInfo->vm->GetEnv(ANI_VERSION_1, envCurr) != ANI_OK || envCurr == nullptr) {
+    if (asyncCallbackInfo->vm->GetEnv(ANI_VERSION_1, envCurr) != ANI_OK || *envCurr == nullptr) {
         ANS_LOGE("GetEnv failed");
+        delete asyncCallbackInfo;
+        asyncCallbackInfo = nullptr;
         return false;
     }
     if (asyncCallbackInfo->info.returnCode != ERR_OK) {
@@ -102,7 +111,7 @@ void HandleNotificationEnabledCallbackComplete(ani_env* env, WorkStatus status, 
                 OHOS::NotificationSts::CreateBoolean(envCurr, asyncCallbackInfo->isAllowed);
             if (asyncCallbackInfo->info.result == nullptr) {
                 ANS_LOGE("CreateBoolean for isAllowed failed");
-                asyncCallbackInfo->info.returnCode = Notification::ERROR_INTERNAL_ERROR;
+                asyncCallbackInfo->info.returnCode = ERR_ANS_INNER_TASK_ERR;
             }
             break;
         }
@@ -112,7 +121,7 @@ void HandleNotificationEnabledCallbackComplete(ani_env* env, WorkStatus status, 
                 NotificationSts::GetAniArrayBundleOption(envCurr, asyncCallbackInfo->bundleOptions);
             if (asyncCallbackInfo->info.result == nullptr) {
                 ANS_LOGE("GetAniArrayBundleOption failed");
-                asyncCallbackInfo->info.returnCode = Notification::ERROR_INTERNAL_ERROR;
+                asyncCallbackInfo->info.returnCode = ERR_ANS_INNER_TASK_ERR;
             }
             break;
         }
@@ -125,144 +134,163 @@ void HandleNotificationEnabledCallbackComplete(ani_env* env, WorkStatus status, 
 
 ani_object AniIsNotificationEnabled(ani_env *env, ani_object callback)
 {
-    ANS_LOGD("AniIsNotificationEnabled called");
     auto asyncCallbackInfo = new (std::nothrow)AsyncCallbackEnabledInfo{.asyncWork = nullptr};
     if (!asyncCallbackInfo) {
-        NotificationSts::ThrowInternerErrorWithLogE(env, "asyncCallbackInfo is null");
-        return nullptr;
+        ANS_LOGE("asyncCallbackInfo is null");
+        return NotificationSts::AniJumpCbError(env, callback, OHOS::Notification::ERR_ANS_INNER_TASK_ERR);
     }
     if (!SetCallbackObject(env, callback, asyncCallbackInfo)) {
         DeleteCallBackInfo(env, asyncCallbackInfo);
-        return nullptr;
+        return NotificationSts::AniJumpCbError(env, callback, OHOS::Notification::ERR_ANS_INNER_TASK_ERR);
     }
 
-    ani_object promise;
+    ani_object promise = nullptr;
     NotificationSts::PaddingCallbackPromiseInfo(env, asyncCallbackInfo->info.callback,
         asyncCallbackInfo->info, promise);
-    env->GetVM(&asyncCallbackInfo->vm);
+    ani_status aniStatus = env->GetVM(&asyncCallbackInfo->vm);
+    if (aniStatus != ANI_OK) {
+        ANS_LOGE("GetVM failed, status: %{public}d", aniStatus);
+        DeleteCallBackInfo(env, asyncCallbackInfo);
+        return NotificationSts::AniJumpCbError(env, callback, OHOS::Notification::ERR_ANS_INNER_TASK_ERR);
+    }
     asyncCallbackInfo->functionType = IS_NOTIFICATION_ENABLED;
     WorkStatus status = CreateAsyncWork(env,
         [](ani_env* env, void* data) {
             auto asyncCallbackInfo = static_cast<AsyncCallbackEnabledInfo*>(data);
             if (asyncCallbackInfo) {
-                asyncCallbackInfo->info.returnCode = Notification::NotificationHelper::IsAllowedNotifySelf(
-                    asyncCallbackInfo->isAllowed);
+                asyncCallbackInfo->info.returnCode =
+                    AnsNotification::GetInstance()->IsAllowedNotifySelf(
+                        asyncCallbackInfo->isAllowed);
             }
         },
         HandleNotificationEnabledCallbackComplete, (void*)asyncCallbackInfo, &(asyncCallbackInfo->asyncWork));
     if (status != WorkStatus::OK || WorkStatus::OK != QueueAsyncWork(env, asyncCallbackInfo->asyncWork)) {
-        NotificationSts::ThrowInternerErrorWithLogE(env, "CreateAsyncWork or QueueAsyncWork failed");
+        ANS_LOGE("CreateAsyncWork or QueueAsyncWork failed");
         DeleteCallBackInfo(env, asyncCallbackInfo);
-        return nullptr;
+        return NotificationSts::AniJumpCbError(env, callback, OHOS::Notification::ERR_ANS_INNER_TASK_ERR);
     }
     if (asyncCallbackInfo->info.callback == nullptr) {
         return promise;
     }
-    return nullptr;
+    return NotificationSts::GetNullObject(env);
 }
 
 ani_object AniIsNotificationEnabledWithId(ani_env *env, ani_int userId, ani_object callback)
 {
-    ANS_LOGD("AniIsNotificationEnabledWithId called");
     auto asyncCallbackInfo = new (std::nothrow)AsyncCallbackEnabledInfo{.asyncWork = nullptr};
     if (!asyncCallbackInfo) {
-        NotificationSts::ThrowInternerErrorWithLogE(env, "asyncCallbackInfo is null");
-        return nullptr;
+        ANS_LOGE("asyncCallbackInfo is null");
+        return NotificationSts::AniJumpCbError(env, callback, OHOS::Notification::ERR_ANS_INNER_TASK_ERR);
     }
     if (!SetCallbackObject(env, callback, asyncCallbackInfo)) {
         DeleteCallBackInfo(env, asyncCallbackInfo);
-        return nullptr;
+        return NotificationSts::AniJumpCbError(env, callback, OHOS::Notification::ERR_ANS_INNER_TASK_ERR);
     }
-    ani_object promise;
+    ani_object promise = nullptr;
     NotificationSts::PaddingCallbackPromiseInfo(env, asyncCallbackInfo->info.callback,
         asyncCallbackInfo->info, promise);
-    env->GetVM(&asyncCallbackInfo->vm);
+    ani_status aniStatus = env->GetVM(&asyncCallbackInfo->vm);
+    if (aniStatus != ANI_OK) {
+        ANS_LOGE("GetVM failed, status: %{public}d", aniStatus);
+        DeleteCallBackInfo(env, asyncCallbackInfo);
+        return NotificationSts::AniJumpCbError(env, callback, OHOS::Notification::ERR_ANS_INNER_TASK_ERR);
+    }
     asyncCallbackInfo->userId = userId;
     asyncCallbackInfo->functionType = IS_NOTIFICATION_ENABLED_WITH_ID;
     WorkStatus status = CreateAsyncWork(env,
         [](ani_env* env, void* data) {
             auto asyncCallbackInfo = static_cast<AsyncCallbackEnabledInfo*>(data);
             if (asyncCallbackInfo) {
-                asyncCallbackInfo->info.returnCode = Notification::NotificationHelper::IsAllowedNotify(
-                    asyncCallbackInfo->userId, asyncCallbackInfo->isAllowed);
+                asyncCallbackInfo->info.returnCode =
+                    AnsNotification::GetInstance()->IsAllowedNotify(
+                        asyncCallbackInfo->userId, asyncCallbackInfo->isAllowed);
             }
         },
         HandleNotificationEnabledCallbackComplete, (void*)asyncCallbackInfo, &(asyncCallbackInfo->asyncWork));
     if (status != WorkStatus::OK || WorkStatus::OK != QueueAsyncWork(env, asyncCallbackInfo->asyncWork)) {
-        NotificationSts::ThrowInternerErrorWithLogE(env, "CreateAsyncWork or QueueAsyncWork failed");
+        ANS_LOGE("CreateAsyncWork or QueueAsyncWork failed");
         DeleteCallBackInfo(env, asyncCallbackInfo);
-        return nullptr;
+        return NotificationSts::AniJumpCbError(env, callback, OHOS::Notification::ERR_ANS_INNER_TASK_ERR);
     }
     if (asyncCallbackInfo->info.callback == nullptr) {
         return promise;
     }
-    return nullptr;
+    return NotificationSts::GetNullObject(env);
 }
 
 ani_object AniIsNotificationEnabledWithBundleOption(ani_env *env, ani_object bundleOption, ani_object callback)
 {
-    ANS_LOGD("AniIsNotificationEnabledWithBundleOption called");
     auto asyncCallbackInfo = new (std::nothrow)AsyncCallbackEnabledInfo{.asyncWork = nullptr};
     if (!asyncCallbackInfo) {
-        NotificationSts::ThrowInternerErrorWithLogE(env, "asyncCallbackInfo is null");
-        return nullptr;
+        ANS_LOGE("asyncCallbackInfo is null");
+        return NotificationSts::AniJumpCbError(env, callback, OHOS::Notification::ERR_ANS_INNER_TASK_ERR);
     }
     if (!NotificationSts::UnwrapBundleOption(env, bundleOption, asyncCallbackInfo->notificationOption)) {
-        NotificationSts::ThrowInternerErrorWithLogE(env, "UnwrapBundleOption failed");
+        ANS_LOGE("UnwrapBundleOption failed");
         DeleteCallBackInfo(env, asyncCallbackInfo);
-        return nullptr;
+        return NotificationSts::AniJumpCbError(env, callback, OHOS::Notification::ERR_ANS_INNER_TASK_ERR);
     }
     if (!SetCallbackObject(env, callback, asyncCallbackInfo)) {
         DeleteCallBackInfo(env, asyncCallbackInfo);
-        return nullptr;
+        return NotificationSts::AniJumpCbError(env, callback, OHOS::Notification::ERR_ANS_INNER_TASK_ERR);
     }
-    ani_object promise;
+    ani_object promise = nullptr;
     NotificationSts::PaddingCallbackPromiseInfo(env, asyncCallbackInfo->info.callback,
         asyncCallbackInfo->info, promise);
-    env->GetVM(&asyncCallbackInfo->vm);
+    ani_status aniStatus = env->GetVM(&asyncCallbackInfo->vm);
+    if (aniStatus != ANI_OK) {
+        ANS_LOGE("GetVM failed, status: %{public}d", aniStatus);
+        DeleteCallBackInfo(env, asyncCallbackInfo);
+        return NotificationSts::AniJumpCbError(env, callback, OHOS::Notification::ERR_ANS_INNER_TASK_ERR);
+    }
     asyncCallbackInfo->functionType = IS_NOTIFICATION_ENABLED_WITH_BUNDLE_OPTION;
     WorkStatus status = CreateAsyncWork(env,
         [](ani_env* env, void* data) {
             auto asyncCallbackInfo = static_cast<AsyncCallbackEnabledInfo*>(data);
             if (asyncCallbackInfo) {
-                asyncCallbackInfo->info.returnCode = Notification::NotificationHelper::IsAllowedNotify(
-                    asyncCallbackInfo->notificationOption, asyncCallbackInfo->isAllowed);
+                asyncCallbackInfo->info.returnCode =
+                    AnsNotification::GetInstance()->IsAllowedNotify(
+                        asyncCallbackInfo->notificationOption, asyncCallbackInfo->isAllowed);
             }
         },
         HandleNotificationEnabledCallbackComplete, (void*)asyncCallbackInfo, &(asyncCallbackInfo->asyncWork));
     if (status != WorkStatus::OK || WorkStatus::OK != QueueAsyncWork(env, asyncCallbackInfo->asyncWork)) {
-        NotificationSts::ThrowInternerErrorWithLogE(env, "CreateAsyncWork or QueueAsyncWork failed");
+        ANS_LOGE("CreateAsyncWork or QueueAsyncWork failed");
         DeleteCallBackInfo(env, asyncCallbackInfo);
-        return nullptr;
+        return NotificationSts::AniJumpCbError(env, callback, OHOS::Notification::ERR_ANS_INNER_TASK_ERR);
     }
     if (asyncCallbackInfo->info.callback == nullptr) {
         return promise;
     }
-    return nullptr;
+    return NotificationSts::GetNullObject(env);
 }
 
 ani_object AniSetNotificationEnable(ani_env *env, ani_object bundleOption, ani_boolean enable, ani_object callback)
 {
-    ANS_LOGD("AniSetNotificationEnable called");
     auto asyncCallbackInfo = new (std::nothrow)AsyncCallbackEnabledInfo{.asyncWork = nullptr};
     if (!asyncCallbackInfo) {
-        NotificationSts::ThrowInternerErrorWithLogE(env, "asyncCallbackInfo is null");
-        return nullptr;
+        ANS_LOGE("asyncCallbackInfo is null");
+        return NotificationSts::AniJumpCbError(env, callback, OHOS::Notification::ERR_ANS_INNER_TASK_ERR);
     }
     if (!NotificationSts::UnwrapBundleOption(env, bundleOption, asyncCallbackInfo->notificationOption)) {
-        NotificationSts::ThrowInternerErrorWithLogE(env, "UnwrapBundleOption failed");
+        ANS_LOGE("UnwrapBundleOption failed");
         DeleteCallBackInfo(env, asyncCallbackInfo);
-        return nullptr;
+        return NotificationSts::AniJumpCbError(env, callback, OHOS::Notification::ERR_ANS_INNER_TASK_ERR);
     }
     asyncCallbackInfo->isAllowed = NotificationSts::AniBooleanToBool(enable);
     if (!SetCallbackObject(env, callback, asyncCallbackInfo)) {
         DeleteCallBackInfo(env, asyncCallbackInfo);
-        return nullptr;
+        return NotificationSts::AniJumpCbError(env, callback, OHOS::Notification::ERR_ANS_INNER_TASK_ERR);
     }
-    ani_object promise;
+    ani_object promise = nullptr;
     NotificationSts::PaddingCallbackPromiseInfo(env, asyncCallbackInfo->info.callback,
         asyncCallbackInfo->info, promise);
-    env->GetVM(&asyncCallbackInfo->vm);
+    ani_status aniStatus = env->GetVM(&asyncCallbackInfo->vm);
+    if (aniStatus != ANI_OK) {
+        ANS_LOGE("GetVM failed, status: %{public}d", aniStatus);
+        DeleteCallBackInfo(env, asyncCallbackInfo);
+        return NotificationSts::AniJumpCbError(env, callback, OHOS::Notification::ERR_ANS_INNER_TASK_ERR);
+    }
 
     WorkStatus status = CreateAsyncWork(env,
         [](ani_env* env, void* data) {
@@ -270,149 +298,164 @@ ani_object AniSetNotificationEnable(ani_env *env, ani_object bundleOption, ani_b
             if (asyncCallbackInfo) {
                 std::string deviceId {""};
                 asyncCallbackInfo->info.returnCode =
-                    Notification::NotificationHelper::SetNotificationsEnabledForSpecifiedBundle(
+                    AnsNotification::GetInstance()->SetNotificationsEnabledForSpecifiedBundle(
                         asyncCallbackInfo->notificationOption, deviceId, asyncCallbackInfo->isAllowed);
             }
         },
         HandleNotificationEnabledCallbackComplete, (void*)asyncCallbackInfo, &(asyncCallbackInfo->asyncWork));
     if (status != WorkStatus::OK || WorkStatus::OK != QueueAsyncWork(env, asyncCallbackInfo->asyncWork)) {
-        NotificationSts::ThrowInternerErrorWithLogE(env, "CreateAsyncWork or QueueAsyncWork failed");
+        ANS_LOGE("CreateAsyncWork or QueueAsyncWork failed");
         DeleteCallBackInfo(env, asyncCallbackInfo);
-        return nullptr;
+        return NotificationSts::AniJumpCbError(env, callback, OHOS::Notification::ERR_ANS_INNER_TASK_ERR);
     }
     if (asyncCallbackInfo->info.callback == nullptr) {
         return promise;
     }
-    return nullptr;
+    return NotificationSts::GetNullObject(env);
 }
 
 ani_object AniSetSyncNotificationEnabledWithoutApp(ani_env *env, ani_int userId, ani_boolean enabled,
     ani_object callback)
 {
-    ANS_LOGD("AniSetSyncNotificationEnabledWithoutApp called");
+#ifdef ANS_FEATURE_ORIGINAL_DISTRIBUTED
     auto asyncCallbackInfo = new (std::nothrow)AsyncCallbackEnabledInfo{.asyncWork = nullptr};
     if (!asyncCallbackInfo) {
-        NotificationSts::ThrowInternerErrorWithLogE(env, "asyncCallbackInfo is null");
-        return nullptr;
+        ANS_LOGE("asyncCallbackInfo is null");
+        return NotificationSts::AniJumpCbError(env, callback, OHOS::Notification::ERR_ANS_INNER_TASK_ERR);
     }
     asyncCallbackInfo->userId = userId;
     asyncCallbackInfo->isAllowed = NotificationSts::AniBooleanToBool(enabled);
     if (!SetCallbackObject(env, callback, asyncCallbackInfo)) {
         DeleteCallBackInfo(env, asyncCallbackInfo);
-        return nullptr;
+        return NotificationSts::AniJumpCbError(env, callback, OHOS::Notification::ERR_ANS_INNER_TASK_ERR);
     }
-    ani_object promise;
+    ani_object promise = nullptr;
     NotificationSts::PaddingCallbackPromiseInfo(env, asyncCallbackInfo->info.callback,
         asyncCallbackInfo->info, promise);
-    env->GetVM(&asyncCallbackInfo->vm);
+    ani_status aniStatus = env->GetVM(&asyncCallbackInfo->vm);
+    if (aniStatus != ANI_OK) {
+        ANS_LOGE("GetVM failed, status: %{public}d", aniStatus);
+        DeleteCallBackInfo(env, asyncCallbackInfo);
+        return NotificationSts::AniJumpCbError(env, callback, OHOS::Notification::ERR_ANS_INNER_TASK_ERR);
+    }
 
     WorkStatus status = CreateAsyncWork(env,
         [](ani_env* env, void* data) {
             auto asyncCallbackInfo = static_cast<AsyncCallbackEnabledInfo*>(data);
             if (asyncCallbackInfo) {
                 asyncCallbackInfo->info.returnCode =
-                    Notification::NotificationHelper::SetSyncNotificationEnabledWithoutApp(
+                    AnsNotification::GetInstance()->SetSyncNotificationEnabledWithoutApp(
                         asyncCallbackInfo->userId, asyncCallbackInfo->isAllowed);
             }
         },
         HandleNotificationEnabledCallbackComplete, (void*)asyncCallbackInfo, &(asyncCallbackInfo->asyncWork));
     if (status != WorkStatus::OK || WorkStatus::OK != QueueAsyncWork(env, asyncCallbackInfo->asyncWork)) {
-        NotificationSts::ThrowInternerErrorWithLogE(env, "CreateAsyncWork or QueueAsyncWork failed");
+        ANS_LOGE("CreateAsyncWork or QueueAsyncWork failed");
         DeleteCallBackInfo(env, asyncCallbackInfo);
-        return nullptr;
+        return NotificationSts::AniJumpCbError(env, callback, OHOS::Notification::ERR_ANS_INNER_TASK_ERR);
     }
     if (asyncCallbackInfo->info.callback == nullptr) {
         return promise;
     }
-    return nullptr;
+    return NotificationSts::GetNullObject(env);
+#else
+    return NotificationSts::AniJumpCbError(env, callback, OHOS::Notification::ERR_ANS_INNER_DEVICE_NOT_SUPPORT);
+#endif
 }
 
 ani_object AniGetAllNotificationEnabledBundles(ani_env *env, ani_object callback)
 {
-    ANS_LOGD("AniGetAllNotificationEnabledBundles called");
     auto asyncCallbackInfo = new (std::nothrow)AsyncCallbackEnabledInfo{.asyncWork = nullptr};
     if (!asyncCallbackInfo) {
-        NotificationSts::ThrowInternerErrorWithLogE(env, "asyncCallbackInfo is null");
-        return nullptr;
+        ANS_LOGE("asyncCallbackInfo is null");
+        return NotificationSts::AniJumpCbError(env, callback, OHOS::Notification::ERR_ANS_INNER_TASK_ERR);
     }
     if (!SetCallbackObject(env, callback, asyncCallbackInfo)) {
         DeleteCallBackInfo(env, asyncCallbackInfo);
-        return nullptr;
+        return NotificationSts::AniJumpCbError(env, callback, OHOS::Notification::ERR_ANS_INNER_TASK_ERR);
     }
-    ani_object promise;
+    ani_object promise = nullptr;
     NotificationSts::PaddingCallbackPromiseInfo(env, asyncCallbackInfo->info.callback,
         asyncCallbackInfo->info, promise);
-    env->GetVM(&asyncCallbackInfo->vm);
+    ani_status aniStatus = env->GetVM(&asyncCallbackInfo->vm);
+    if (aniStatus != ANI_OK) {
+        ANS_LOGE("GetVM failed, status: %{public}d", aniStatus);
+        DeleteCallBackInfo(env, asyncCallbackInfo);
+        return NotificationSts::AniJumpCbError(env, callback, OHOS::Notification::ERR_ANS_INNER_TASK_ERR);
+    }
     asyncCallbackInfo->functionType = GET_ALL_NOTIFICATION_ENABLED_BUNDLES;
     WorkStatus status = CreateAsyncWork(env,
         [](ani_env* env, void* data) {
             auto asyncCallbackInfo = static_cast<AsyncCallbackEnabledInfo*>(data);
             if (asyncCallbackInfo) {
                 asyncCallbackInfo->info.returnCode =
-                    Notification::NotificationHelper::GetAllNotificationEnabledBundles(
+                    AnsNotification::GetInstance()->GetAllNotificationEnabledBundles(
                         asyncCallbackInfo->bundleOptions);
             }
         },
         HandleNotificationEnabledCallbackComplete, (void*)asyncCallbackInfo, &(asyncCallbackInfo->asyncWork));
     if (status != WorkStatus::OK || WorkStatus::OK != QueueAsyncWork(env, asyncCallbackInfo->asyncWork)) {
-        NotificationSts::ThrowInternerErrorWithLogE(env, "CreateAsyncWork or QueueAsyncWork failed");
+        ANS_LOGE("CreateAsyncWork or QueueAsyncWork failed");
         DeleteCallBackInfo(env, asyncCallbackInfo);
-        return nullptr;
+        return NotificationSts::AniJumpCbError(env, callback, OHOS::Notification::ERR_ANS_INNER_TASK_ERR);
     }
     if (asyncCallbackInfo->info.callback == nullptr) {
         return promise;
     }
-    return nullptr;
+    return NotificationSts::GetNullObject(env);
 }
 
 ani_object AniGetAllNotificationEnabledBundlesByUserId(ani_env *env, ani_int userId, ani_object callback)
 {
-    ANS_LOGD("AniGetAllNotificationEnabledBundlesByUserId called");
     auto asyncCallbackInfo = new (std::nothrow)AsyncCallbackEnabledInfo{.asyncWork = nullptr};
     if (!asyncCallbackInfo) {
-        NotificationSts::ThrowInternerErrorWithLogE(env, "asyncCallbackInfo is null");
-        return nullptr;
+        ANS_LOGE("asyncCallbackInfo is null");
+        return NotificationSts::AniJumpCbError(env, callback, OHOS::Notification::ERR_ANS_INNER_TASK_ERR);
     }
     asyncCallbackInfo->userId = userId;
     if (!SetCallbackObject(env, callback, asyncCallbackInfo)) {
         DeleteCallBackInfo(env, asyncCallbackInfo);
-        return nullptr;
+        return NotificationSts::AniJumpCbError(env, callback, OHOS::Notification::ERR_ANS_INNER_TASK_ERR);
     }
-    ani_object promise;
+    ani_object promise = nullptr;
     NotificationSts::PaddingCallbackPromiseInfo(env, asyncCallbackInfo->info.callback,
         asyncCallbackInfo->info, promise);
-    env->GetVM(&asyncCallbackInfo->vm);
+    ani_status aniStatus = env->GetVM(&asyncCallbackInfo->vm);
+    if (aniStatus != ANI_OK) {
+        ANS_LOGE("GetVM failed, status: %{public}d", aniStatus);
+        DeleteCallBackInfo(env, asyncCallbackInfo);
+        return NotificationSts::AniJumpCbError(env, callback, OHOS::Notification::ERR_ANS_INNER_TASK_ERR);
+    }
     asyncCallbackInfo->functionType = GET_ALL_NOTIFICATION_ENABLED_BUNDLES_BY_USER_ID;
     WorkStatus status = CreateAsyncWork(env,
         [](ani_env* env, void* data) {
             auto asyncCallbackInfo = static_cast<AsyncCallbackEnabledInfo*>(data);
             if (asyncCallbackInfo) {
                 asyncCallbackInfo->info.returnCode =
-                    Notification::NotificationHelper::GetAllNotificationEnabledBundles(
+                    AnsNotification::GetInstance()->GetAllNotificationEnabledBundles(
                         asyncCallbackInfo->bundleOptions, asyncCallbackInfo->userId);
             }
         },
         HandleNotificationEnabledCallbackComplete, (void*)asyncCallbackInfo, &(asyncCallbackInfo->asyncWork));
     if (status != WorkStatus::OK || WorkStatus::OK != QueueAsyncWork(env, asyncCallbackInfo->asyncWork)) {
-        NotificationSts::ThrowInternerErrorWithLogE(env, "CreateAsyncWork or QueueAsyncWork failed");
+        ANS_LOGE("CreateAsyncWork or QueueAsyncWork failed");
         DeleteCallBackInfo(env, asyncCallbackInfo);
-        return nullptr;
+        return NotificationSts::AniJumpCbError(env, callback, OHOS::Notification::ERR_ANS_INNER_TASK_ERR);
     }
     if (asyncCallbackInfo->info.callback == nullptr) {
         return promise;
     }
-    return nullptr;
+    return NotificationSts::GetNullObject(env);
 }
 
 ani_boolean AniIsNotificationEnabledSync(ani_env *env)
 {
-    ANS_LOGD("AniIsNotificationEnabledSync called");
     bool allowed = false;
-    int returnCode = Notification::NotificationHelper::IsAllowedNotifySelf(allowed);
-    if (returnCode != ERR_OK) {
-        int externalCode = NotificationSts::GetExternalCode(returnCode);
-        ANS_LOGE("AniIsNotificationEnabledSync error, errorCode: %{public}d", externalCode);
-        OHOS::NotificationSts::ThrowErrorWithCode(env, externalCode);
+    uint32_t svcCode =
+        AnsNotification::GetInstance()->IsAllowedNotifySelf(allowed);
+    if (svcCode != ERR_ANS_INNER_OK) {
+        ANS_LOGE("AniIsNotificationEnabledSync error, errorCode: %{public}u", svcCode);
+        OHOS::NotificationSts::ThrowErrorWithCode(env, svcCode);
         return NotificationSts::BoolToAniBoolean(false);
     }
     return NotificationSts::BoolToAniBoolean(allowed);
@@ -420,133 +463,158 @@ ani_boolean AniIsNotificationEnabledSync(ani_env *env)
 
 ani_object AniGetSyncNotificationEnabledWithoutApp(ani_env *env, ani_int userId, ani_object callback)
 {
-    ANS_LOGD("AniGetSyncNotificationEnabledWithoutApp called");
+#ifdef ANS_FEATURE_ORIGINAL_DISTRIBUTED
     auto asyncCallbackInfo = new (std::nothrow)AsyncCallbackEnabledInfo{.asyncWork = nullptr};
     if (!asyncCallbackInfo) {
-        NotificationSts::ThrowInternerErrorWithLogE(env, "asyncCallbackInfo is null");
-        return nullptr;
+        ANS_LOGE("asyncCallbackInfo is null");
+        return NotificationSts::AniJumpCbError(env, callback, OHOS::Notification::ERR_ANS_INNER_TASK_ERR);
     }
     asyncCallbackInfo->userId = userId;
     if (!SetCallbackObject(env, callback, asyncCallbackInfo)) {
         DeleteCallBackInfo(env, asyncCallbackInfo);
-        return nullptr;
+        return NotificationSts::AniJumpCbError(env, callback, OHOS::Notification::ERR_ANS_INNER_TASK_ERR);
     }
-    ani_object promise;
+    ani_object promise = nullptr;
     NotificationSts::PaddingCallbackPromiseInfo(env, asyncCallbackInfo->info.callback,
         asyncCallbackInfo->info, promise);
-    env->GetVM(&asyncCallbackInfo->vm);
+    ani_status aniStatus = env->GetVM(&asyncCallbackInfo->vm);
+    if (aniStatus != ANI_OK) {
+        ANS_LOGE("GetVM failed, status: %{public}d", aniStatus);
+        DeleteCallBackInfo(env, asyncCallbackInfo);
+        return NotificationSts::AniJumpCbError(env, callback, OHOS::Notification::ERR_ANS_INNER_TASK_ERR);
+    }
     asyncCallbackInfo->functionType = GET_SYNC_NOTIFICATION_ENABLED_WITHOUT_APP;
     WorkStatus status = CreateAsyncWork(env,
         [](ani_env* env, void* data) {
             auto asyncCallbackInfo = static_cast<AsyncCallbackEnabledInfo*>(data);
             if (asyncCallbackInfo) {
                 asyncCallbackInfo->info.returnCode =
-                    Notification::NotificationHelper::GetSyncNotificationEnabledWithoutApp(
+                    AnsNotification::GetInstance()->GetSyncNotificationEnabledWithoutApp(
                         asyncCallbackInfo->userId, asyncCallbackInfo->isAllowed);
             }
         },
         HandleNotificationEnabledCallbackComplete, (void*)asyncCallbackInfo, &(asyncCallbackInfo->asyncWork));
     if (status != WorkStatus::OK || WorkStatus::OK != QueueAsyncWork(env, asyncCallbackInfo->asyncWork)) {
-        NotificationSts::ThrowInternerErrorWithLogE(env, "CreateAsyncWork or QueueAsyncWork failed");
+        ANS_LOGE("CreateAsyncWork or QueueAsyncWork failed");
         DeleteCallBackInfo(env, asyncCallbackInfo);
-        return nullptr;
+        return NotificationSts::AniJumpCbError(env, callback, OHOS::Notification::ERR_ANS_INNER_TASK_ERR);
     }
     if (asyncCallbackInfo->info.callback == nullptr) {
         return promise;
     }
-    return nullptr;
+    return NotificationSts::GetNullObject(env);
+#else
+    return NotificationSts::AniJumpCbError(env, callback, OHOS::Notification::ERR_ANS_INNER_DEVICE_NOT_SUPPORT);
+#endif
 }
 
 ani_object AniDisableNotificationFeature(ani_env *env, ani_boolean disabled, ani_object bundleList,
     ani_object callback)
 {
-    ANS_LOGD("AniDisableNotificationFeature called");
+#ifdef DISABLE_NOTIFICATION_FEATURE_ENABLE
     auto asyncCallbackInfo = new (std::nothrow)AsyncCallbackEnabledInfo{.asyncWork = nullptr};
     if (!asyncCallbackInfo) {
-        NotificationSts::ThrowInternerErrorWithLogE(env, "asyncCallbackInfo is null");
-        return nullptr;
+        ANS_LOGE("asyncCallbackInfo is null");
+        return NotificationSts::AniJumpCbError(env, callback, OHOS::Notification::ERR_ANS_INNER_TASK_ERR);
     }
     std::vector<std::string> bundles;
     if (!NotificationSts::GetStringArrayByAniObj(env, bundleList, bundles)) {
-        NotificationSts::ThrowInternerErrorWithLogE(env, "Parse bundleList failed");
+        ANS_LOGE("Parse bundleList failed");
         DeleteCallBackInfo(env, asyncCallbackInfo);
-        return nullptr;
+        return NotificationSts::AniJumpCbError(env, callback, OHOS::Notification::ERR_ANS_INNER_TASK_ERR);
     }
     asyncCallbackInfo->param.SetDisabled(NotificationSts::AniBooleanToBool(disabled));
     asyncCallbackInfo->param.SetBundleList(bundles);
     if (!SetCallbackObject(env, callback, asyncCallbackInfo)) {
         DeleteCallBackInfo(env, asyncCallbackInfo);
-        return nullptr;
+        return NotificationSts::AniJumpCbError(env, callback, OHOS::Notification::ERR_ANS_INNER_TASK_ERR);
     }
-    ani_object promise;
+    ani_object promise = nullptr;
     NotificationSts::PaddingCallbackPromiseInfo(env, asyncCallbackInfo->info.callback,
         asyncCallbackInfo->info, promise);
-    env->GetVM(&asyncCallbackInfo->vm);
+    ani_status aniStatus = env->GetVM(&asyncCallbackInfo->vm);
+    if (aniStatus != ANI_OK) {
+        ANS_LOGE("GetVM failed, status: %{public}d", aniStatus);
+        DeleteCallBackInfo(env, asyncCallbackInfo);
+        return NotificationSts::AniJumpCbError(env, callback, OHOS::Notification::ERR_ANS_INNER_TASK_ERR);
+    }
 
     WorkStatus status = CreateAsyncWork(env,
         [](ani_env* env, void* data) {
             auto asyncCallbackInfo = static_cast<AsyncCallbackEnabledInfo*>(data);
             if (asyncCallbackInfo) {
-                asyncCallbackInfo->info.returnCode = Notification::NotificationHelper::DisableNotificationFeature(
-                    asyncCallbackInfo->param);
+                asyncCallbackInfo->info.returnCode =
+                    AnsNotification::GetInstance()->DisableNotificationFeature(
+                        asyncCallbackInfo->param);
             }
         },
         HandleNotificationEnabledCallbackComplete, (void*)asyncCallbackInfo, &(asyncCallbackInfo->asyncWork));
     if (status != WorkStatus::OK || WorkStatus::OK != QueueAsyncWork(env, asyncCallbackInfo->asyncWork)) {
-        NotificationSts::ThrowInternerErrorWithLogE(env, "CreateAsyncWork or QueueAsyncWork failed");
+        ANS_LOGE("CreateAsyncWork or QueueAsyncWork failed");
         DeleteCallBackInfo(env, asyncCallbackInfo);
-        return nullptr;
+        return NotificationSts::AniJumpCbError(env, callback, OHOS::Notification::ERR_ANS_INNER_TASK_ERR);
     }
     if (asyncCallbackInfo->info.callback == nullptr) {
         return promise;
     }
-    return nullptr;
+    return NotificationSts::GetNullObject(env);
+#else
+    return NotificationSts::AniJumpCbError(env, callback, OHOS::Notification::ERR_ANS_INNER_DEVICE_NOT_SUPPORT);
+#endif
 }
 
 ani_object AniDisableNotificationFeatureWithId(ani_env *env, ani_boolean disabled, ani_object bundleList,
     ani_int userId, ani_object callback)
 {
-    ANS_LOGD("AniDisableNotificationFeatureWithId called");
+#ifdef DISABLE_NOTIFICATION_FEATURE_ENABLE
     auto asyncCallbackInfo = new (std::nothrow)AsyncCallbackEnabledInfo{.asyncWork = nullptr};
     if (!asyncCallbackInfo) {
-        NotificationSts::ThrowInternerErrorWithLogE(env, "asyncCallbackInfo is null");
-        return nullptr;
+        ANS_LOGE("asyncCallbackInfo is null");
+        return NotificationSts::AniJumpCbError(env, callback, OHOS::Notification::ERR_ANS_INNER_TASK_ERR);
     }
     std::vector<std::string> bundles;
     if (!NotificationSts::GetStringArrayByAniObj(env, bundleList, bundles)) {
-        NotificationSts::ThrowInternerErrorWithLogE(env, "Parse bundleList failed");
         DeleteCallBackInfo(env, asyncCallbackInfo);
-        return nullptr;
+        return NotificationSts::AniJumpCbError(env, callback, OHOS::Notification::ERR_ANS_INNER_TASK_ERR);
     }
     asyncCallbackInfo->param.SetDisabled(NotificationSts::AniBooleanToBool(disabled));
     asyncCallbackInfo->param.SetBundleList(bundles);
     asyncCallbackInfo->param.SetUserId(userId);
     if (!SetCallbackObject(env, callback, asyncCallbackInfo)) {
         DeleteCallBackInfo(env, asyncCallbackInfo);
-        return nullptr;
+        return NotificationSts::AniJumpCbError(env, callback, OHOS::Notification::ERR_ANS_INNER_TASK_ERR);
     }
-    ani_object promise;
+    ani_object promise = nullptr;
     NotificationSts::PaddingCallbackPromiseInfo(env, asyncCallbackInfo->info.callback,
         asyncCallbackInfo->info, promise);
-    env->GetVM(&asyncCallbackInfo->vm);
+    ani_status aniStatus = env->GetVM(&asyncCallbackInfo->vm);
+    if (aniStatus != ANI_OK) {
+        ANS_LOGE("GetVM failed, status: %{public}d", aniStatus);
+        DeleteCallBackInfo(env, asyncCallbackInfo);
+        return NotificationSts::AniJumpCbError(env, callback, OHOS::Notification::ERR_ANS_INNER_TASK_ERR);
+    }
     WorkStatus status = CreateAsyncWork(env,
         [](ani_env* env, void* data) {
             auto asyncCallbackInfo = static_cast<AsyncCallbackEnabledInfo*>(data);
             if (asyncCallbackInfo) {
-                asyncCallbackInfo->info.returnCode = Notification::NotificationHelper::DisableNotificationFeature(
-                    asyncCallbackInfo->param);
+                asyncCallbackInfo->info.returnCode =
+                    AnsNotification::GetInstance()->DisableNotificationFeature(
+                        asyncCallbackInfo->param);
             }
         },
         HandleNotificationEnabledCallbackComplete, (void*)asyncCallbackInfo, &(asyncCallbackInfo->asyncWork));
     if (status != WorkStatus::OK || WorkStatus::OK != QueueAsyncWork(env, asyncCallbackInfo->asyncWork)) {
-        NotificationSts::ThrowInternerErrorWithLogE(env, "CreateAsyncWork or QueueAsyncWork failed");
+        ANS_LOGE("CreateAsyncWork or QueueAsyncWork failed");
         DeleteCallBackInfo(env, asyncCallbackInfo);
-        return nullptr;
+        return NotificationSts::AniJumpCbError(env, callback, OHOS::Notification::ERR_ANS_INNER_TASK_ERR);
     }
     if (asyncCallbackInfo->info.callback == nullptr) {
         return promise;
     }
-    return nullptr;
+    return NotificationSts::GetNullObject(env);
+#else
+    return NotificationSts::AniJumpCbError(env, callback, OHOS::Notification::ERR_ANS_INNER_DEVICE_NOT_SUPPORT);
+#endif
 }
 } // namespace NotificationManagerSts
 } // namespace OHOS

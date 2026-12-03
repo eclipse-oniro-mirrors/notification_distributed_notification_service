@@ -25,7 +25,7 @@ struct CallbackPromiseInfo {
     ani_resolver resolve = nullptr;
     ani_ref callback = nullptr;
     bool isCallback = false;
-    int returnCode = 0;
+    int32_t returnCode = 0;
     ani_object result = nullptr;
 };
 
@@ -36,6 +36,14 @@ void CreateReturnData(ani_env *env, const CallbackPromiseInfo &info);
 void SetCallback(ani_env *env, const ani_ref &callback, const int32_t &errorCode, const ani_object &result);
 
 void SetPromise(ani_env *env, const ani_resolver &resolver, const int32_t &errorCode, const ani_object &result);
+
+void AniPromiseReject(ani_env *env, const ani_resolver &resolver, const int32_t &errorCode);
+
+void AniPromiseResolve(ani_env *env, const ani_resolver &resolver, const ani_object &result);
+
+ani_object AniGetPromiseWithReject(ani_env *env, const int32_t errorCode);
+
+ani_object AniJumpCbError(ani_env *env, const ani_object &callback, const int32_t errorCode);
 } // namespace NotificationSts
 } // OHOS
 #endif

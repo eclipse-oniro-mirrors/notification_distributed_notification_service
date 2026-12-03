@@ -20,8 +20,8 @@
 #include "ipc_types.h"
 #include "message_parcel.h"
 #include "push_callback_proxy.h"
-#include "singleton.h"
 #include "ans_inner_errors.h"
+#include "ans_service_errors.h"
 #include "nlohmann/json.hpp"
 
 using namespace OHOS::AppExecFwk;
@@ -52,25 +52,25 @@ ErrCode PushCallBackStub::ConvertPushCheckCodeToErrCode(int32_t pushCheckCode)
             errCode = ERR_OK;
             break;
         case PushCheckErrCode::FIXED_PARAMETER_INVALID:
-            errCode = ERR_ANS_TASK_ERR;
+            errCode = ERR_ANS_INNER_TASK_ERR;
             break;
         case PushCheckErrCode::NETWORK_UNREACHABLE:
-            errCode = ERR_ANS_PUSH_CHECK_NETWORK_UNREACHABLE;
+            errCode = ERR_ANS_INNER_PUSH_CHECK_NETWORK_UNREACHABLE;
             break;
         case PushCheckErrCode::SPECIFIED_NOTIFICATIONS_FAILED:
-            errCode = ERR_ANS_PUSH_CHECK_FAILED;
+            errCode = ERR_ANS_INNER_PUSH_CHECK_FAILED;
             break;
         case PushCheckErrCode::SYSTEM_ERROR:
-            errCode = ERR_ANS_TASK_ERR;
+            errCode = ERR_ANS_INNER_TASK_ERR;
             break;
         case PushCheckErrCode::OPTIONAL_PARAMETER_INVALID:
-            errCode = ERR_ANS_PUSH_CHECK_EXTRAINFO_INVALID;
+            errCode = ERR_ANS_INNER_PUSH_CHECK_EXTRAINFO_INVALID;
             break;
         case PushCheckErrCode::PUSH_CHECK_WEAK_NETWORK:
-            errCode = ERR_ANS_CHECK_WEAK_NETWORK;
+            errCode = ERR_ANS_INNER_CHECK_WEAK_NETWORK;
             break;
         default:
-            errCode = ERR_ANS_PUSH_CHECK_FAILED;
+            errCode = ERR_ANS_INNER_PUSH_CHECK_FAILED;
             break;
     }
     return errCode;
@@ -86,7 +86,7 @@ int PushCallBackStub::OnRemoteRequest(uint32_t code, MessageParcel &data, Messag
     switch (code) {
         case static_cast<uint32_t>(NotificationInterfaceCode::ON_CHECK_NOTIFICATION): {
             auto notificationData = data.ReadString();
-            int32_t checkResult = ERR_ANS_TASK_ERR;
+            int32_t checkResult = ERR_ANS_INNER_TASK_ERR;
 
             std::shared_ptr<PushCallBackParam> pushCallBackParam = std::make_shared<PushCallBackParam>();
             int32_t result = this->OnCheckNotification(notificationData, pushCallBackParam);
@@ -136,25 +136,25 @@ int32_t PushCallBackProxy::OnCheckNotification(
 
     if (!data.WriteInterfaceToken(PushCallBackProxy::GetDescriptor())) {
         ANS_LOGE("Write interface token failed.");
-        return false;
+        return ERR_ANS_INNER_INVALID_PARAM;
     }
 
     if (!data.WriteString(notificationData)) {
         ANS_LOGE("Connect done element error.");
-        return false;
+        return ERR_ANS_INNER_INVALID_PARAM;
     }
 
     auto remote = Remote();
     if (remote == nullptr) {
         ANS_LOGE("null remote");
-        return false;
+        return ERR_ANS_INNER_INVALID_PARAM;
     }
 
     int error = remote->SendRequest(static_cast<uint32_t>(NotificationInterfaceCode::ON_CHECK_NOTIFICATION),
         data, reply, option);
     if (error != NO_ERROR) {
         ANS_LOGE("error: %{public}d", error);
-        return false;
+        return ERR_ANS_INNER_INVALID_PARAM;
     }
 
     int result = reply.ReadInt32();
@@ -218,10 +218,6 @@ void PushCallBackProxy::HandleEventControl(
         return;
     }
     std::string event = pushCallBackParam->event;
-    if (event.empty()) {
-        ANS_LOGE("null event");
-        return;
-    }
     ANS_LOGI("eventControl:%{public}s,event:%{public}s", eventControl.c_str(), event.c_str());
     if (eventControl.empty() || !nlohmann::json::accept(eventControl)) {
         return;
@@ -231,11 +227,17 @@ void PushCallBackProxy::HandleEventControl(
         ANS_LOGE("jsonObject is not right");
         return;
     }
-    if (jsonObject.find(event)  == jsonObject.cend()) {
-        ANS_LOGE("This event has not eventControl");
-        return;
+    std::string key = event;
+    if (event.empty() || jsonObject.find(event) == jsonObject.cend()) {
+        ANS_LOGW("Event is empty or not found, fallback to ALL");
+        if (jsonObject.find("ALL") == jsonObject.cend()) {
+            ANS_LOGW("ALL has not eventControl");
+            return;
+        }
+        key = "ALL";
     }
-    pushCallBackParam->eventControl = jsonObject.at(event).dump();
+    pushCallBackParam->eventControl = jsonObject.at(key).dump(-1, ' ',
+        false, nlohmann::json::error_handler_t::replace);
 }
 } // namespace Notification
 } // namespace OHOS

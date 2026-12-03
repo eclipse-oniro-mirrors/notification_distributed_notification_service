@@ -15,22 +15,12 @@
 import("//base/notification/distributed_notification_service/notification.gni")
 import("//build/ohos.gni")
 
-cflags = [
-  "-fno-math-errno",
-  "-fno-unroll-loops",
-  "-fmerge-all-constants",
-  "-fno-ident",
-  "-Oz",
-  "-flto",
-  "-ffunction-sections",
-  "-fdata-sections",
-]
-
 config("native_module_config") {
   visibility = [ ":*" ]
 
   include_dirs = []
 
+  cflags = []
   if (target_cpu == "arm") {
     cflags += [ "-DBINDER_IPC_32BIT" ]
   }
@@ -54,15 +44,21 @@ ohos_shared_library("notificationextensionsubscription") {
 
   configs = [ ":native_module_config" ]
 
+  cflags = notification_size_opt_cflags
+  ldflags = notification_size_opt_ldflags
+  cflags_cc = notification_size_opt_cflags_cc
+
   sources = [
-    "../common.cpp",
-    "../common_utils.cpp",
-    "../constant.cpp",
     "init_module.cpp",
     "napi_notification_extension.cpp",
   ]
 
-  deps = [ "${frameworks_module_ans_path}:ans_innerkits" ]
+  version_script = "libnotificationextensionsubscription.map"
+
+  deps = [
+    "${frameworks_path}/js/napi:notification_napi_common",
+    "${frameworks_module_ans_path}:ans_innerkits",
+  ]
 
   external_deps = [
     "ability_base:want",
@@ -86,9 +82,21 @@ ohos_shared_library("notificationextensionsubscription") {
     "image_framework:image",
     "ipc:ipc_single",
     "napi:ace_napi",
+    "node:node_header_notice",
     "os_account:os_account_innerkits",
     "relational_store:native_rdb",
   ]
+
+  defines = []
+
+  if (distributed_notification_service_feature_notification_extension_subscription) {
+    defines += [ "NOTIFICATION_EXTENSION_SUBSCRIPTION_SUPPORTED" ]
+  }
+
+  if (distributed_notification_service_feature_api_metrics) {
+    external_deps += [ "api_metrics:histogrammanager" ]
+    defines += [ "ANS_FEATURE_API_METRICS_HISTOGRAM" ]
+  }
 
   relative_install_dir = "module"
   subsystem_name = "${subsystem_name}"

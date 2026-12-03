@@ -37,10 +37,21 @@ SYMBOL_EXPORT void Shutdown()
     NotificationExtensionService::GetInstance().DestroyService();
 }
 
+SYMBOL_EXPORT void SetLifecycleDestroyTime(uint32_t destroyTime)
+{
+    NotificationExtensionService::GetInstance().SetLifecycleDestroyTime(destroyTime);
+}
+
 SYMBOL_EXPORT void Subscribe(
     const sptr<NotificationBundleOption> bundle, const std::vector<sptr<NotificationBundleOption>>& subscribedBundles)
 {
     NotificationExtensionService::GetInstance().SubscribeNotification(bundle, subscribedBundles);
+}
+
+SYMBOL_EXPORT void SubscribeWithStrategy(
+    const sptr<NotificationBundleOption> bundle, int32_t priorityStrategy)
+{
+    NotificationExtensionService::GetInstance().SubscribeNotification(bundle, priorityStrategy);
 }
 
 SYMBOL_EXPORT void Unsubscribe(const sptr<NotificationBundleOption> bundle)

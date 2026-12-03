@@ -17,6 +17,7 @@
 #include "reminder/reminder_state_listener.h"
 
 #include "ans_log_wrapper.h"
+#include "ans_service_errors.h"
 #include "common.h"
 #include "napi_common.h"
 #include "reminder_request.h"
@@ -24,9 +25,13 @@
 #include "reminder_request_calendar.h"
 #include "reminder_request_timer.h"
 #include "securec.h"
+#ifdef ANS_FEATURE_API_METRICS_HISTOGRAM
+#include "histogram_plugin_macros.h"
+#endif
 
 namespace OHOS {
 namespace ReminderAgentNapi {
+using OHOS::Notification::AnsNotification;
 static const int32_t PUBLISH_PARAM_LEN = 2;
 static const int32_t CANCEL_PARAM_LEN = 2;
 static const int32_t CANCEL_ALL_PARAM_LEN = 1;
@@ -73,6 +78,13 @@ struct Parameters {
         = NotificationNapi::NotificationConstant::SlotType::CONTENT_INFORMATION;
     std::shared_ptr<ReminderRequest> reminder = nullptr;
 };
+
+void HistogramBoolReport(const std::string& name, const bool isSuccess)
+{
+#ifdef ANS_FEATURE_API_METRICS_HISTOGRAM
+    HISTOGRAM_BOOLEAN(name.c_str(), isSuccess);
+#endif
+}
 
 napi_value GetCallback(const napi_env &env, const napi_value &value, AsyncCallbackInfo &asyncCallbackInfo)
 {
@@ -272,8 +284,8 @@ napi_value DealErrorReturn(const napi_env &env, const napi_ref &callbackIn, cons
         return nullptr;
     }
     if (callbackIn) {
-        NotificationNapi::Common::SetCallback(env, callbackIn, ERR_REMINDER_INVALID_PARAM,
-            result, false);
+        ReminderCommon::SetCallback(env, callbackIn, ERR_REMINDER_INVALID_PARAM, result);
+        return NotificationNapi::Common::NapiGetNull(env);
     }
     return NotificationNapi::Common::JSParaError(env, callbackIn);
 }
@@ -421,6 +433,10 @@ void ParseReminderTimer(const napi_env &env, const ReminderRequest &reminder, na
     ReminderRequestTimer& timer = (ReminderRequestTimer&)reminder;
     napi_create_uint32(env, timer.GetInitInfo(), &value);
     napi_set_named_property(env, result, TIMER_COUNT_DOWN_TIME, value);
+    napi_create_int64(env, static_cast<int64_t>(timer.GetRepeatInterval()), &value);
+    napi_set_named_property(env, result, TIMER_REPEAT_INTERVAL, value);
+    napi_create_int32(env, timer.GetRepeatCount(), &value);
+    napi_set_named_property(env, result, TIMER_REPEAT_COUNT, value);
 }
 
 void ParseReminderAlarm(const napi_env &env, const ReminderRequest &reminder, napi_value &result)
@@ -620,6 +636,10 @@ void ParseButtonDataShareUpdate(const napi_env &env,
     napi_value buttonDataShareUpdate = nullptr;
     napi_create_object(env, &buttonDataShareUpdate);
     napi_set_named_property(env, result, BUTTON_DATA_SHARE_UPDATE, buttonDataShareUpdate);
+    if (dataShareUpdate == nullptr) {
+        ANSR_LOGW("null dataShareUpdate");
+        return;
+    }
     // uri
     napi_value uriInfo = nullptr;
     napi_create_string_utf8(env, dataShareUpdate->uri.c_str(), NAPI_AUTO_LENGTH, &uriInfo);
@@ -662,7 +682,7 @@ void ParseActionButtons(const napi_env &env, const ReminderRequest &reminder, na
         napi_create_object(env, &wantAgentInfo);
         napi_set_named_property(env, actionButton, WANT_AGENT, wantAgentInfo);
 
-        if (it->second.type == ReminderRequest::ActionButtonType::CUSTOM) {
+        if (it->second.type == ReminderRequest::ActionButtonType::CUSTOM && it->second.wantAgent != nullptr) {
             napi_value info = nullptr;
             napi_create_string_utf8(env, (it->second.wantAgent->pkgName).c_str(), NAPI_AUTO_LENGTH, &info);
             napi_set_named_property(env, wantAgentInfo, WANT_AGENT_PKG, info);
@@ -688,16 +708,21 @@ void ParseWantAgent(const napi_env &env, const ReminderRequest &reminder, napi_v
     napi_create_object(env, &wantAgentInfo);
     napi_set_named_property(env, result, WANT_AGENT, wantAgentInfo);
 
+    auto wantAgent = reminder.GetWantAgentInfo();
+    if (wantAgent == nullptr) {
+        ANSR_LOGW("null wantAgent");
+        return;
+    }
     napi_value info = nullptr;
-    napi_create_string_utf8(env, (reminder.GetWantAgentInfo()->pkgName).c_str(), NAPI_AUTO_LENGTH, &info);
+    napi_create_string_utf8(env, (wantAgent->pkgName).c_str(), NAPI_AUTO_LENGTH, &info);
     napi_set_named_property(env, wantAgentInfo, WANT_AGENT_PKG, info);
-    napi_create_string_utf8(env, (reminder.GetWantAgentInfo()->abilityName).c_str(), NAPI_AUTO_LENGTH, &info);
+    napi_create_string_utf8(env, (wantAgent->abilityName).c_str(), NAPI_AUTO_LENGTH, &info);
     napi_set_named_property(env, wantAgentInfo, WANT_AGENT_ABILITY, info);
 
-    napi_create_string_utf8(env, (reminder.GetWantAgentInfo()->uri).c_str(), NAPI_AUTO_LENGTH, &info);
+    napi_create_string_utf8(env, (wantAgent->uri).c_str(), NAPI_AUTO_LENGTH, &info);
     napi_set_named_property(env, wantAgentInfo, WANT_AGENT_URI, info);
 
-    napi_value params = AppExecFwk::WrapWantParams(env, reminder.GetWantAgentInfo()->parameters);
+    napi_value params = AppExecFwk::WrapWantParams(env, wantAgent->parameters);
     napi_set_named_property(env, wantAgentInfo, WANT_AGENT_PARAMETERS, params);
 }
 
@@ -708,28 +733,44 @@ void ParseMaxScreenWantAgent(const napi_env &env, const ReminderRequest &reminde
     napi_create_object(env, &maxScreenWantAgentInfo);
     napi_set_named_property(env, result, MAX_SCREEN_WANT_AGENT, maxScreenWantAgentInfo);
 
+    auto maxScreenWantAgent = reminder.GetMaxScreenWantAgentInfo();
+    if (maxScreenWantAgent == nullptr) {
+        ANSR_LOGW("null maxScreenWantAgent");
+        return;
+    }
     napi_value info = nullptr;
-    napi_create_string_utf8(env, (reminder.GetMaxScreenWantAgentInfo()->pkgName).c_str(), NAPI_AUTO_LENGTH, &info);
+    napi_create_string_utf8(env, (maxScreenWantAgent->pkgName).c_str(), NAPI_AUTO_LENGTH, &info);
     napi_set_named_property(env, maxScreenWantAgentInfo, MAX_SCREEN_WANT_AGENT_PKG, info);
-    napi_create_string_utf8(env, (reminder.GetMaxScreenWantAgentInfo()->abilityName).c_str(), NAPI_AUTO_LENGTH, &info);
+    napi_create_string_utf8(env, (maxScreenWantAgent->abilityName).c_str(), NAPI_AUTO_LENGTH, &info);
     napi_set_named_property(env, maxScreenWantAgentInfo, MAX_SCREEN_WANT_AGENT_ABILITY, info);
+}
+
+void ParseNotificationRequestProxyOut(const napi_env &env, const ReminderRequest &reminder, napi_value &result)
+{
+    napi_value proxyObj = nullptr;
+    napi_create_object(env, &proxyObj);
+    napi_set_named_property(env, result, REMINDER_NOTIFICATION_REQUEST_PROXY, proxyObj);
+
+    ReminderRequest::NotificationRequestProxy proxy = reminder.GetNotificationRequestProxy();
+    napi_value field = nullptr;
+    napi_create_string_utf8(env, proxy.appMessageId.c_str(), NAPI_AUTO_LENGTH, &field);
+    napi_set_named_property(env, proxyObj, REMINDER_NOTIFICATION_REQUEST_PROXY_APP_MESSAGE_ID, field);
+    napi_get_boolean(env, proxy.isAlertOnce, &field);
+    napi_set_named_property(env, proxyObj, REMINDER_NOTIFICATION_REQUEST_PROXY_IS_ALERT_ONCE, field);
 }
 
 napi_value SetValidReminder(const napi_env &env, ReminderRequest &reminder, napi_value &result)
 {
-    ANSR_LOGD("called");
     napi_value value = nullptr;
-
     napi_create_string_utf8(env, reminder.Dump().c_str(), NAPI_AUTO_LENGTH, &value);
     napi_set_named_property(env, result, "reminder", value);
 
     // type
-    ReminderRequest::ReminderType type = reminder.GetReminderType();
-    napi_create_int32(env, static_cast<int32_t>(type), &value);
+    napi_create_int32(env, static_cast<int32_t>(reminder.GetReminderType()), &value);
     napi_set_named_property(env, result, REMINDER_TYPE, value);
 
     // reminder
-    ParseReminder(env, type, reminder, result);
+    ParseReminder(env, reminder.GetReminderType(), reminder, result);
 
     // title
     napi_create_string_utf8(env, reminder.GetTitle().c_str(), NAPI_AUTO_LENGTH, &value);
@@ -792,9 +833,14 @@ napi_value SetValidReminder(const napi_env &env, ReminderRequest &reminder, napi
     napi_set_named_property(env, result, CUSTOM_RING_URI, value);
 
     // type
-    ReminderRequest::RingChannel channel = reminder.GetRingChannel();
-    napi_create_int32(env, static_cast<int32_t>(channel), &value);
+    napi_create_int32(env, static_cast<int32_t>(reminder.GetRingChannel()), &value);
     napi_set_named_property(env, result, RING_CHANNEL, value);
+
+    napi_create_int32(env, static_cast<int32_t>(reminder.GetTimeZoneType()), &value);
+    napi_set_named_property(env, result, REMINDER_TIME_ZONE_TYPE, value);
+
+    // notificationRequestProxy (aligns with NotificationRequest appMessageId / alertOneTime)
+    ParseNotificationRequestProxyOut(env, reminder, result);
 
     // wantAgent
     ParseWantAgent(env, reminder, result);
@@ -835,6 +881,10 @@ void GetAllValidRemindersInner(napi_env env,
     int32_t count = 0;
     napi_create_array(env, &arr);
     for (auto& reminderRequestAdaptation : validReminders) {
+        if (reminderRequestAdaptation.reminderRequest_ == nullptr) {
+            ANSR_LOGW("null reminder");
+            continue;
+        }
         napi_value result = nullptr;
         napi_create_object(env, &result);
         napi_value reminderReq = nullptr;
@@ -940,7 +990,7 @@ napi_value InnerGetAllValidReminders(napi_env env, napi_callback_info info, bool
 
     napi_value resourceName = nullptr;
     napi_create_string_latin1(env, "getAllValidReminders", NAPI_AUTO_LENGTH, &resourceName);
-    
+
     napi_create_async_work(env, nullptr, resourceName,
         [](napi_env env, void *data) {
             ANSR_LOGI("GetAllValid reminders napi_create_async_work start");
@@ -960,7 +1010,7 @@ napi_value InnerGetAllValidReminders(napi_env env, napi_callback_info info, bool
                 } else {
                     GetAllValidRemindersInner(env, asynccallbackinfo->validReminders, asynccallbackinfo->result);
                 }
-                
+
                 ReminderCommon::ReturnCallbackPromise(
                     env, asynccallbackinfo->info, asynccallbackinfo->result, asynccallbackinfo->isThrow);
             }
@@ -1004,6 +1054,7 @@ napi_value PublishReminderInner(napi_env env, napi_callback_info info, bool isTh
     AsyncCallbackInfo *asynccallbackinfo = new (std::nothrow) AsyncCallbackInfo(env);
     if (!asynccallbackinfo) {
         ANSR_LOGE("Low memory.");
+        HistogramBoolReport("BackgroundTasksKit.reminderAgentManager.publishReminder", false);
         return NotificationNapi::Common::NapiGetNull(env);
     }
     std::unique_ptr<AsyncCallbackInfo> callbackPtr { asynccallbackinfo };
@@ -1012,6 +1063,7 @@ napi_value PublishReminderInner(napi_env env, napi_callback_info info, bool isTh
     Parameters params;
     if (ParseParameters(env, info, params, *asynccallbackinfo, isThrow) == nullptr) {
         napi_create_int32(env, -1, &(asynccallbackinfo->result));
+        HistogramBoolReport("BackgroundTasksKit.reminderAgentManager.publishReminder", false);
         return DealErrorReturn(env, asynccallbackinfo->callback, asynccallbackinfo->result, isThrow);
     }
 
@@ -1050,6 +1102,8 @@ napi_value PublishReminderInner(napi_env env, napi_callback_info info, bool isTh
                 } else {
                     napi_create_int32(env, -1, &(asynccallbackinfo->result));
                 }
+                HistogramBoolReport("BackgroundTasksKit.reminderAgentManager.publishReminder",
+                    asynccallbackinfo->info.errorCode == ERR_OK);
 
                 ReminderCommon::ReturnCallbackPromise(
                     env, asynccallbackinfo->info, asynccallbackinfo->result, asynccallbackinfo->isThrow);
@@ -1373,7 +1427,7 @@ napi_value GetExcludeDates(napi_env env, napi_callback_info info)
     // resource name
     napi_value resourceName = nullptr;
     napi_create_string_latin1(env, "getExcludeDates", NAPI_AUTO_LENGTH, &resourceName);
-    
+
     bool isCallback = asynccallbackinfo->info.isCallback;
 
     // create and queue async work
@@ -1397,7 +1451,7 @@ napi_value GetExcludeDates(napi_env env, napi_callback_info info)
                 } else {
                     GetExcludeDatesInner(env, asynccallbackinfo->excludeDates, asynccallbackinfo->result);
                 }
-                
+
                 ReminderCommon::ReturnCallbackPromise(
                     env, asynccallbackinfo->info, asynccallbackinfo->result, asynccallbackinfo->isThrow);
             }

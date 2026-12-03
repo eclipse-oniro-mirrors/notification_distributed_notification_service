@@ -18,7 +18,10 @@
 
 #define private public
 #define protected public
+#include "ans_const_define.h"
 #include "notification_subscribe_info.h"
+#include "picture_option.h"
+#include "voice_content_option.h"
 #undef private
 #undef protected
 
@@ -175,8 +178,8 @@ HWTEST_F(NotificationSubscribeInfoTest, Dump_00001, Function | SmallTest | Level
             "appNames = [" + appName + ", ]" +
             "deviceType = " + deviceType +
             "userId = " + std::to_string(userId) +
-            "slotTypes = []needNotify = 0filterType = 0needResponse = 0isSubscribeSelf = 0voiceContentOption = null"
-            " }";
+            "slotTypes = []needNotify = 0filterType = 0needResponse = 0isSubscribeSelf = 0voiceContentOption = null" +
+            "pictureOption = nullenableClassification = 0needSilentReplayOnSubscribe = 0priorityStrategy = 0 }";
     EXPECT_EQ(res, rrc->Dump());
 }
 
@@ -361,6 +364,612 @@ HWTEST_F(NotificationSubscribeInfoTest, SubscribedFlags_VoiceContentOption_00003
     rrc->SetVoiceContentOption(nullptr);
     uint32_t flags = NotificationConstant::SubscribedFlag::SUBSCRIBE_ON_VOICE_CONTENT;
     EXPECT_EQ(rrc->GetSubscribedFlags() & flags, 0);
+}
+
+/**
+ * @tc.name: SetPictureOption_00001
+ * @tc.desc: Test SetPictureOption with nullptr.
+ * @tc.type: FUNC
+ * @tc.require: issueI5WRQ2
+ */
+HWTEST_F(NotificationSubscribeInfoTest, SetPictureOption_00001, Function | SmallTest | Level1)
+{
+    NotificationSubscribeInfo subscribeInfo;
+    auto rrc = std::make_shared<NotificationSubscribeInfo>(subscribeInfo);
+    rrc->SetPictureOption(nullptr);
+    EXPECT_EQ(rrc->GetPictureOption(), nullptr);
+}
+
+/**
+ * @tc.name: SetPictureOption_00002
+ * @tc.desc: Test SetPictureOption with valid object.
+ * @tc.type: FUNC
+ * @tc.require: issueI5WRQ2
+ */
+HWTEST_F(NotificationSubscribeInfoTest, SetPictureOption_00002, Function | SmallTest | Level1)
+{
+    NotificationSubscribeInfo subscribeInfo;
+    auto rrc = std::make_shared<NotificationSubscribeInfo>(subscribeInfo);
+    std::vector<std::string> picList = {"pic1", "pic2"};
+    sptr<PictureOption> option = new PictureOption(picList);
+    rrc->SetPictureOption(option);
+    ASSERT_NE(rrc->GetPictureOption(), nullptr);
+    EXPECT_EQ(rrc->GetPictureOption()->GetPreparseLiveViewPicList().size(), 2);
+}
+
+/**
+ * @tc.name: SetPictureOption_00003
+ * @tc.desc: Test SetPictureOption with empty list.
+ * @tc.type: FUNC
+ * @tc.require: issueI5WRQ2
+ */
+HWTEST_F(NotificationSubscribeInfoTest, SetPictureOption_00003, Function | SmallTest | Level1)
+{
+    NotificationSubscribeInfo subscribeInfo;
+    auto rrc = std::make_shared<NotificationSubscribeInfo>(subscribeInfo);
+    sptr<PictureOption> option = new PictureOption();
+    rrc->SetPictureOption(option);
+    ASSERT_NE(rrc->GetPictureOption(), nullptr);
+    EXPECT_EQ(rrc->GetPictureOption()->GetPreparseLiveViewPicList().size(), 0);
+}
+
+/**
+ * @tc.name: Marshalling_PictureOption_00001
+ * @tc.desc: Test Marshalling with PictureOption.
+ * @tc.type: FUNC
+ * @tc.require: issueI5WRQ2
+ */
+HWTEST_F(NotificationSubscribeInfoTest, Marshalling_PictureOption_00001, Function | SmallTest | Level1)
+{
+    NotificationSubscribeInfo subscribeInfo;
+    auto rrc = std::make_shared<NotificationSubscribeInfo>(subscribeInfo);
+    std::vector<std::string> picList = {"pic1"};
+    sptr<PictureOption> option = new PictureOption(picList);
+    rrc->SetPictureOption(option);
+    Parcel parcel;
+    EXPECT_EQ(rrc->Marshalling(parcel), true);
+}
+
+/**
+ * @tc.name: Unmarshalling_PictureOption_00001
+ * @tc.desc: Test Unmarshalling with PictureOption.
+ * @tc.type: FUNC
+ * @tc.require: issueI5WRQ2
+ */
+HWTEST_F(NotificationSubscribeInfoTest, Unmarshalling_PictureOption_00001, Function | SmallTest | Level1)
+{
+    NotificationSubscribeInfo subscribeInfo;
+    auto rrc = std::make_shared<NotificationSubscribeInfo>(subscribeInfo);
+    std::vector<std::string> picList = {"pic1", "pic2"};
+    sptr<PictureOption> option = new PictureOption(picList);
+    rrc->SetPictureOption(option);
+    Parcel parcel;
+    rrc->Marshalling(parcel);
+    parcel.RewindRead(0);
+    NotificationSubscribeInfo *result = NotificationSubscribeInfo::Unmarshalling(parcel);
+    ASSERT_NE(result, nullptr);
+    ASSERT_NE(result->GetPictureOption(), nullptr);
+    EXPECT_EQ(result->GetPictureOption()->GetPreparseLiveViewPicList().size(), 2);
+    EXPECT_EQ(result->GetPictureOption()->GetPreparseLiveViewPicList()[0], "pic1");
+    delete result;
+}
+
+/**
+ * @tc.name: Unmarshalling_PictureOption_00002
+ * @tc.desc: Test Unmarshalling without PictureOption.
+ * @tc.type: FUNC
+ * @tc.require: issueI5WRQ2
+ */
+HWTEST_F(NotificationSubscribeInfoTest, Unmarshalling_PictureOption_00002, Function | SmallTest | Level1)
+{
+    NotificationSubscribeInfo subscribeInfo;
+    auto rrc = std::make_shared<NotificationSubscribeInfo>(subscribeInfo);
+    Parcel parcel;
+    rrc->Marshalling(parcel);
+    parcel.RewindRead(0);
+    NotificationSubscribeInfo *result = NotificationSubscribeInfo::Unmarshalling(parcel);
+    ASSERT_NE(result, nullptr);
+    EXPECT_EQ(result->GetPictureOption(), nullptr);
+    delete result;
+}
+
+/**
+ * @tc.name: CopyConstructor_PictureOption_00001
+ * @tc.desc: Test copy constructor with PictureOption.
+ * @tc.type: FUNC
+ * @tc.require: issueI5WRQ2
+ */
+HWTEST_F(NotificationSubscribeInfoTest, CopyConstructor_PictureOption_00001, Function | SmallTest | Level1)
+{
+    NotificationSubscribeInfo subscribeInfo;
+    auto rrc = std::make_shared<NotificationSubscribeInfo>(subscribeInfo);
+    std::vector<std::string> picList = {"pic1"};
+    sptr<PictureOption> option = new PictureOption(picList);
+    rrc->SetPictureOption(option);
+    NotificationSubscribeInfo copyInfo(*rrc);
+    ASSERT_NE(copyInfo.GetPictureOption(), nullptr);
+    EXPECT_EQ(copyInfo.GetPictureOption()->GetPreparseLiveViewPicList().size(), 1);
+}
+
+/**
+ * @tc.name: Dump_PictureOption_00001
+ * @tc.desc: Test Dump with PictureOption set.
+ * @tc.type: FUNC
+ * @tc.require: issueI5WRQ2
+ */
+HWTEST_F(NotificationSubscribeInfoTest, Dump_PictureOption_00001, Function | SmallTest | Level1)
+{
+    NotificationSubscribeInfo subscribeInfo;
+    auto rrc = std::make_shared<NotificationSubscribeInfo>(subscribeInfo);
+    std::vector<std::string> picList = {"pic1"};
+    sptr<PictureOption> option = new PictureOption(picList);
+    rrc->SetPictureOption(option);
+    std::string dump = rrc->Dump();
+    EXPECT_NE(dump.find("pictureOption"), std::string::npos);
+}
+
+/**
+ * @tc.name: Dump_PictureOption_00002
+ * @tc.desc: Test Dump without PictureOption.
+ * @tc.type: FUNC
+ * @tc.require: issueI5WRQ2
+ */
+HWTEST_F(NotificationSubscribeInfoTest, Dump_PictureOption_00002, Function | SmallTest | Level1)
+{
+    NotificationSubscribeInfo subscribeInfo;
+    auto rrc = std::make_shared<NotificationSubscribeInfo>(subscribeInfo);
+    std::string dump = rrc->Dump();
+    EXPECT_NE(dump.find("pictureOption = null"), std::string::npos);
+}
+
+/**
+ * @tc.name: Dump_PictureOption_00003
+ * @tc.desc: Test Dump with PictureOption set but empty list.
+ * @tc.type: FUNC
+ * @tc.require: issueI5WRQ2
+ */
+HWTEST_F(NotificationSubscribeInfoTest, Dump_PictureOption_00003, Function | SmallTest | Level1)
+{
+    NotificationSubscribeInfo subscribeInfo;
+    auto rrc = std::make_shared<NotificationSubscribeInfo>(subscribeInfo);
+    sptr<PictureOption> option = new PictureOption();
+    rrc->SetPictureOption(option);
+    std::string dump = rrc->Dump();
+    EXPECT_NE(dump.find("pictureOption = []"), std::string::npos);
+}
+
+/**
+ * @tc.name: MarshallingPictureOption_Fail_00001
+ * @tc.desc: Test MarshallingPictureOption when WriteBool fails.
+ * @tc.type: FUNC
+ * @tc.require: issueI5WRQ2
+ */
+HWTEST_F(NotificationSubscribeInfoTest, MarshallingPictureOption_Fail_00001, Function | SmallTest | Level1)
+{
+    NotificationSubscribeInfo subscribeInfo;
+    sptr<PictureOption> option = new PictureOption({"pic1"});
+    subscribeInfo.SetPictureOption(option);
+    
+    Parcel parcel;
+    
+#define private public
+#include "parcel.h"
+#undef private
+    parcel.writable_ = false;
+    
+    bool result = subscribeInfo.MarshallingPictureOption(parcel);
+    EXPECT_EQ(result, false);
+}
+
+/**
+ * @tc.name: MarshallingPictureOption_Fail_00002
+ * @tc.desc: Test MarshallingPictureOption when PictureOption Marshalling fails.
+ * @tc.type: FUNC
+ * @tc.require: issueI5WRQ2
+ */
+HWTEST_F(NotificationSubscribeInfoTest, MarshallingPictureOption_Fail_00002, Function | SmallTest | Level1)
+{
+    NotificationSubscribeInfo subscribeInfo;
+    sptr<PictureOption> option = new PictureOption({"pic1"});
+    subscribeInfo.SetPictureOption(option);
+    
+    class MockPictureOption : public PictureOption {
+    public:
+        explicit MockPictureOption(const std::vector<std::string>& picList) : PictureOption(picList) {}
+        bool Marshalling(Parcel& parcel) const override
+        {
+            return false;
+        }
+    };
+    sptr<MockPictureOption> mockOption = new MockPictureOption({"pic1"});
+    subscribeInfo.SetPictureOption(mockOption);
+    
+    Parcel parcel;
+    bool result = subscribeInfo.MarshallingPictureOption(parcel);
+    EXPECT_EQ(result, false);
+}
+
+/**
+ * @tc.name: ReadPictureOptionFromParcel_Fail_00001
+ * @tc.desc: Test ReadPictureOptionFromParcel when Unmarshalling fails.
+ * @tc.type: FUNC
+ * @tc.require: issueI5WRQ2
+ */
+HWTEST_F(NotificationSubscribeInfoTest, ReadPictureOptionFromParcel_Fail_00001, Function | SmallTest | Level1)
+{
+    NotificationSubscribeInfo subscribeInfo;
+    Parcel parcel;
+    parcel.WriteBool(true);
+    parcel.WriteInt32(-1);
+    parcel.RewindRead(0);
+    bool result = subscribeInfo.ReadPictureOptionFromParcel(parcel);
+    EXPECT_EQ(result, false);
+}
+
+/**
+ * @tc.name: ReadPictureOptionFromParcel_Nullptr_00001
+ * @tc.desc: Test ReadPictureOptionFromParcel returns nullptr.
+ * @tc.type: FUNC
+ * @tc.require: issueI5WRQ2
+ */
+HWTEST_F(NotificationSubscribeInfoTest, ReadPictureOptionFromParcel_Nullptr_00001, Function | SmallTest | Level1)
+{
+    NotificationSubscribeInfo subscribeInfo;
+    Parcel parcel;
+    parcel.WriteBool(true);
+    parcel.WriteStringVector({"pic1"});
+    parcel.RewindRead(0);
+    
+    bool result = subscribeInfo.ReadPictureOptionFromParcel(parcel);
+    EXPECT_EQ(result, true);
+    EXPECT_NE(subscribeInfo.GetPictureOption(), nullptr);
+}
+
+/**
+ * @tc.name: PictureOption_Integration_00001
+ * @tc.desc: Test full integration with PictureOption.
+ * @tc.type: FUNC
+ * @tc.require: issueI5WRQ2
+ */
+HWTEST_F(NotificationSubscribeInfoTest, PictureOption_Integration_00001, Function | SmallTest | Level1)
+{
+    NotificationSubscribeInfo subscribeInfo;
+    sptr<PictureOption> option = new PictureOption({"pic1", "pic2", "pic3"});
+    subscribeInfo.SetPictureOption(option);
+    subscribeInfo.AddAppName("app1");
+    subscribeInfo.AddDeviceType("device");
+    
+    Parcel parcel;
+    EXPECT_EQ(subscribeInfo.Marshalling(parcel), true);
+    parcel.RewindRead(0);
+    
+    NotificationSubscribeInfo* result = NotificationSubscribeInfo::Unmarshalling(parcel);
+    ASSERT_NE(result, nullptr);
+    ASSERT_NE(result->GetPictureOption(), nullptr);
+    EXPECT_EQ(result->GetPictureOption()->GetPreparseLiveViewPicList().size(), 3u);
+    EXPECT_EQ(result->GetAppNames().size(), 1u);
+    delete result;
+}
+
+/**
+ * @tc.name: PictureOption_WithVoiceContentOption_00001
+ * @tc.desc: Test with both PictureOption and VoiceContentOption.
+ * @tc.type: FUNC
+ * @tc.require: issueI5WRQ2
+ */
+HWTEST_F(NotificationSubscribeInfoTest, PictureOption_WithVoiceContentOption_00001, Function | SmallTest | Level1)
+{
+    NotificationSubscribeInfo subscribeInfo;
+    sptr<PictureOption> pictureOption = new PictureOption({"pic1"});
+    sptr<VoiceContentOption> voiceOption = new VoiceContentOption();
+    voiceOption->SetEnabled(true);
+    
+    subscribeInfo.SetPictureOption(pictureOption);
+    subscribeInfo.SetVoiceContentOption(voiceOption);
+    
+    Parcel parcel;
+    EXPECT_EQ(subscribeInfo.Marshalling(parcel), true);
+    parcel.RewindRead(0);
+    
+    NotificationSubscribeInfo* result = NotificationSubscribeInfo::Unmarshalling(parcel);
+    ASSERT_NE(result, nullptr);
+    ASSERT_NE(result->GetPictureOption(), nullptr);
+    ASSERT_NE(result->GetVoiceContentOption(), nullptr);
+    EXPECT_EQ(result->GetPictureOption()->GetPreparseLiveViewPicList().size(), 1u);
+    EXPECT_EQ(result->GetVoiceContentOption()->GetEnabled(), true);
+    delete result;
+}
+
+/**
+ * @tc.name: SetEnableClassification_00001
+ * @tc.desc: Test SetEnableClassification and GetEnableClassification with true.
+ * @tc.type: FUNC
+ * @tc.require: issueI5WRQ2
+ */
+HWTEST_F(NotificationSubscribeInfoTest, SetEnableClassification_00001, Function | SmallTest | Level1)
+{
+    NotificationSubscribeInfo subscribeInfo;
+    auto rrc = std::make_shared<NotificationSubscribeInfo>(subscribeInfo);
+    rrc->SetEnableClassification(true);
+    EXPECT_EQ(rrc->GetEnableClassification(), true);
+}
+
+/**
+ * @tc.name: SetEnableClassification_00002
+ * @tc.desc: Test SetEnableClassification and GetEnableClassification with false (default).
+ * @tc.type: FUNC
+ * @tc.require: issueI5WRQ2
+ */
+HWTEST_F(NotificationSubscribeInfoTest, SetEnableClassification_00002, Function | SmallTest | Level1)
+{
+    NotificationSubscribeInfo subscribeInfo;
+    auto rrc = std::make_shared<NotificationSubscribeInfo>(subscribeInfo);
+    EXPECT_EQ(rrc->GetEnableClassification(), false);
+    rrc->SetEnableClassification(false);
+    EXPECT_EQ(rrc->GetEnableClassification(), false);
+}
+
+/**
+ * @tc.name: SetNeedSilentReplayOnSubscribe_00001
+ * @tc.desc: Test SetNeedSilentReplayOnSubscribe and GetNeedSilentReplayOnSubscribe with true.
+ * @tc.type: FUNC
+ * @tc.require: issueI5WRQ2
+ */
+HWTEST_F(NotificationSubscribeInfoTest, SetNeedSilentReplayOnSubscribe_00001, Function | SmallTest | Level1)
+{
+    NotificationSubscribeInfo subscribeInfo;
+    auto rrc = std::make_shared<NotificationSubscribeInfo>(subscribeInfo);
+    rrc->SetNeedSilentReplayOnSubscribe(true);
+    EXPECT_EQ(rrc->GetNeedSilentReplayOnSubscribe(), true);
+}
+
+/**
+ * @tc.name: SetNeedSilentReplayOnSubscribe_00002
+ * @tc.desc: Test SetNeedSilentReplayOnSubscribe and GetNeedSilentReplayOnSubscribe with false (default).
+ * @tc.type: FUNC
+ * @tc.require: issueI5WRQ2
+ */
+HWTEST_F(NotificationSubscribeInfoTest, SetNeedSilentReplayOnSubscribe_00002, Function | SmallTest | Level1)
+{
+    NotificationSubscribeInfo subscribeInfo;
+    auto rrc = std::make_shared<NotificationSubscribeInfo>(subscribeInfo);
+    EXPECT_EQ(rrc->GetNeedSilentReplayOnSubscribe(), false);
+    rrc->SetNeedSilentReplayOnSubscribe(false);
+    EXPECT_EQ(rrc->GetNeedSilentReplayOnSubscribe(), false);
+}
+
+/**
+ * @tc.name: Marshalling_EnableClassification_00001
+ * @tc.desc: Test Marshalling with enableClassification set to true.
+ * @tc.type: FUNC
+ * @tc.require: issueI5WRQ2
+ */
+HWTEST_F(NotificationSubscribeInfoTest, Marshalling_EnableClassification_00001, Function | SmallTest | Level1)
+{
+    NotificationSubscribeInfo subscribeInfo;
+    auto rrc = std::make_shared<NotificationSubscribeInfo>(subscribeInfo);
+    rrc->SetEnableClassification(true);
+    rrc->SetNeedSilentReplayOnSubscribe(true);
+    Parcel parcel;
+    EXPECT_EQ(rrc->Marshalling(parcel), true);
+}
+
+/**
+ * @tc.name: Unmarshalling_EnableClassification_00001
+ * @tc.desc: Test Unmarshalling roundtrip with enableClassification=true and needSilentReplayOnSubscribe=true.
+ * @tc.type: FUNC
+ * @tc.require: issueI5WRQ2
+ */
+HWTEST_F(NotificationSubscribeInfoTest, Unmarshalling_EnableClassification_00001, Function | SmallTest | Level1)
+{
+    NotificationSubscribeInfo subscribeInfo;
+    auto rrc = std::make_shared<NotificationSubscribeInfo>(subscribeInfo);
+    rrc->SetEnableClassification(true);
+    rrc->SetNeedSilentReplayOnSubscribe(true);
+    Parcel parcel;
+    rrc->Marshalling(parcel);
+    parcel.RewindRead(0);
+    NotificationSubscribeInfo *result = NotificationSubscribeInfo::Unmarshalling(parcel);
+    ASSERT_NE(result, nullptr);
+    EXPECT_EQ(result->GetEnableClassification(), true);
+    EXPECT_EQ(result->GetNeedSilentReplayOnSubscribe(), true);
+    delete result;
+}
+
+/**
+ * @tc.name: Unmarshalling_EnableClassification_00002
+ * @tc.desc: Test Unmarshalling roundtrip with default values (enableClassification=false, needSilentReplayOnSubscribe=false).
+ * @tc.type: FUNC
+ * @tc.require: issueI5WRQ2
+ */
+HWTEST_F(NotificationSubscribeInfoTest, Unmarshalling_EnableClassification_00002, Function | SmallTest | Level1)
+{
+    NotificationSubscribeInfo subscribeInfo;
+    auto rrc = std::make_shared<NotificationSubscribeInfo>(subscribeInfo);
+    Parcel parcel;
+    rrc->Marshalling(parcel);
+    parcel.RewindRead(0);
+    NotificationSubscribeInfo *result = NotificationSubscribeInfo::Unmarshalling(parcel);
+    ASSERT_NE(result, nullptr);
+    EXPECT_EQ(result->GetEnableClassification(), false);
+    EXPECT_EQ(result->GetNeedSilentReplayOnSubscribe(), false);
+    delete result;
+}
+
+/**
+ * @tc.name: CopyConstructor_EnableClassification_00001
+ * @tc.desc: Test copy constructor preserves enableClassification and needSilentReplayOnSubscribe.
+ * @tc.type: FUNC
+ * @tc.require: issueI5WRQ2
+ */
+HWTEST_F(NotificationSubscribeInfoTest, CopyConstructor_EnableClassification_00001, Function | SmallTest | Level1)
+{
+    NotificationSubscribeInfo subscribeInfo;
+    auto rrc = std::make_shared<NotificationSubscribeInfo>(subscribeInfo);
+    rrc->SetEnableClassification(true);
+    rrc->SetNeedSilentReplayOnSubscribe(true);
+    NotificationSubscribeInfo copyInfo(*rrc);
+    EXPECT_EQ(copyInfo.GetEnableClassification(), true);
+    EXPECT_EQ(copyInfo.GetNeedSilentReplayOnSubscribe(), true);
+}
+
+/**
+ * @tc.name: CopyConstructor_EnableClassification_00002
+ * @tc.desc: Test copy constructor with default values (false).
+ * @tc.type: FUNC
+ * @tc.require: issueI5WRQ2
+ */
+HWTEST_F(NotificationSubscribeInfoTest, CopyConstructor_EnableClassification_00002, Function | SmallTest | Level1)
+{
+    NotificationSubscribeInfo subscribeInfo;
+    auto rrc = std::make_shared<NotificationSubscribeInfo>(subscribeInfo);
+    NotificationSubscribeInfo copyInfo(*rrc);
+    EXPECT_EQ(copyInfo.GetEnableClassification(), false);
+    EXPECT_EQ(copyInfo.GetNeedSilentReplayOnSubscribe(), false);
+}
+
+/**
+ * @tc.name: Dump_EnableClassification_00001
+ * @tc.desc: Test Dump output includes enableClassification and needSilentReplayOnSubscribe.
+ * @tc.type: FUNC
+ * @tc.require: issueI5WRQ2
+ */
+HWTEST_F(NotificationSubscribeInfoTest, Dump_EnableClassification_00001, Function | SmallTest | Level1)
+{
+    NotificationSubscribeInfo subscribeInfo;
+    auto rrc = std::make_shared<NotificationSubscribeInfo>(subscribeInfo);
+    rrc->SetEnableClassification(true);
+    rrc->SetNeedSilentReplayOnSubscribe(true);
+    std::string dump = rrc->Dump();
+    EXPECT_NE(dump.find("enableClassification = 1"), std::string::npos);
+    EXPECT_NE(dump.find("needSilentReplayOnSubscribe = 1"), std::string::npos);
+}
+
+/**
+ * @tc.name: Dump_EnableClassification_00002
+ * @tc.desc: Test Dump output with default values (enableClassification=0, needSilentReplayOnSubscribe=0).
+ * @tc.type: FUNC
+ * @tc.require: issueI5WRQ2
+ */
+HWTEST_F(NotificationSubscribeInfoTest, Dump_EnableClassification_00002, Function | SmallTest | Level1)
+{
+    NotificationSubscribeInfo subscribeInfo;
+    auto rrc = std::make_shared<NotificationSubscribeInfo>(subscribeInfo);
+    std::string dump = rrc->Dump();
+    EXPECT_NE(dump.find("enableClassification = 0"), std::string::npos);
+    EXPECT_NE(dump.find("needSilentReplayOnSubscribe = 0"), std::string::npos);
+}
+
+/**
+ * @tc.name: EnableClassification_Integration_00001
+ * @tc.desc: Test full integration with enableClassification and needSilentReplayOnSubscribe.
+ * @tc.type: FUNC
+ * @tc.require: issueI5WRQ2
+ */
+HWTEST_F(NotificationSubscribeInfoTest, EnableClassification_Integration_00001, Function | SmallTest | Level1)
+{
+    NotificationSubscribeInfo subscribeInfo;
+    subscribeInfo.SetEnableClassification(true);
+    subscribeInfo.SetNeedSilentReplayOnSubscribe(true);
+    subscribeInfo.AddAppName("app1");
+    subscribeInfo.AddDeviceType("device");
+
+    Parcel parcel;
+    EXPECT_EQ(subscribeInfo.Marshalling(parcel), true);
+    parcel.RewindRead(0);
+
+    NotificationSubscribeInfo* result = NotificationSubscribeInfo::Unmarshalling(parcel);
+    ASSERT_NE(result, nullptr);
+    EXPECT_EQ(result->GetEnableClassification(), true);
+    EXPECT_EQ(result->GetNeedSilentReplayOnSubscribe(), true);
+    EXPECT_EQ(result->GetAppNames().size(), 1u);
+    delete result;
+}
+
+/**
+ * @tc.name: PriorityStrategy_Marshalling_00001
+ * @tc.desc: Test full integration with priorityStrategy.
+ * @tc.type: FUNC
+ * @tc.require: issueI5WRQ2
+ */
+HWTEST_F(NotificationSubscribeInfoTest, PriorityStrategy_Marshalling_00001, Function | SmallTest | Level1)
+{
+    NotificationSubscribeInfo subscribeInfo;
+    subscribeInfo.SetPriorityStrategy(0);
+    Parcel parcel;
+    EXPECT_EQ(subscribeInfo.Marshalling(parcel), true);
+    parcel.RewindRead(0);
+    NotificationSubscribeInfo *result = NotificationSubscribeInfo::Unmarshalling(parcel);
+    ASSERT_NE(result, nullptr);
+    EXPECT_EQ(result->GetPriorityStrategy(), 0);
+    delete result;
+}
+
+/**
+ * @tc.name: ReadVoiceContentOptionFromParcel_ReadBoolFail_001
+ * @tc.desc: Test ReadVoiceContentOptionFromParcel returns false when ReadBool fails.
+ * @tc.type: FUNC
+ * @tc.require: issueI5WRQ2
+ */
+HWTEST_F(NotificationSubscribeInfoTest, ReadVoiceContentOptionFromParcel_ReadBoolFail_001,
+    Function | SmallTest | Level1)
+{
+    NotificationSubscribeInfo subscribeInfo;
+    Parcel parcel;
+    EXPECT_EQ(subscribeInfo.ReadVoiceContentOptionFromParcel(parcel), false);
+}
+
+/**
+ * @tc.name: ReadPictureOptionFromParcel_ReadBoolFail_001
+ * @tc.desc: Test ReadPictureOptionFromParcel returns false when ReadBool fails.
+ * @tc.type: FUNC
+ * @tc.require: issueI5WRQ2
+ */
+HWTEST_F(NotificationSubscribeInfoTest, ReadPictureOptionFromParcel_ReadBoolFail_001, Function | SmallTest | Level1)
+{
+    NotificationSubscribeInfo subscribeInfo;
+    Parcel parcel;
+    EXPECT_EQ(subscribeInfo.ReadPictureOptionFromParcel(parcel), false);
+}
+
+/**
+ * @tc.name: SetSubscriberBundleName_Empty_001
+ * @tc.desc: Test SetSubscriberBundleName rejects empty string.
+ * @tc.type: FUNC
+ * @tc.require: issueI5WRQ2
+ */
+HWTEST_F(NotificationSubscribeInfoTest, SetSubscriberBundleName_Empty_001, Function | SmallTest | Level1)
+{
+    NotificationSubscribeInfo subscribeInfo;
+    subscribeInfo.SetSubscriberBundleName("");
+    EXPECT_EQ(subscribeInfo.GetSubscriberBundleName(), "");
+}
+
+/**
+ * @tc.name: SetSubscriberBundleName_TooLarge_001
+ * @tc.desc: Test SetSubscriberBundleName rejects string exceeding STR_MAX_SIZE.
+ * @tc.type: FUNC
+ * @tc.require: issueI5WRQ2
+ */
+HWTEST_F(NotificationSubscribeInfoTest, SetSubscriberBundleName_TooLarge_001, Function | SmallTest | Level1)
+{
+    NotificationSubscribeInfo subscribeInfo;
+    std::string largeName(STR_MAX_SIZE + 1, 'a');
+    subscribeInfo.SetSubscriberBundleName(largeName);
+    EXPECT_EQ(subscribeInfo.GetSubscriberBundleName(), "");
+}
+
+/**
+ * @tc.name: SetSubscriberBundleName_Valid_001
+ * @tc.desc: Test SetSubscriberBundleName accepts valid string.
+ * @tc.type: FUNC
+ * @tc.require: issueI5WRQ2
+ */
+HWTEST_F(NotificationSubscribeInfoTest, SetSubscriberBundleName_Valid_001, Function | SmallTest | Level1)
+{
+    NotificationSubscribeInfo subscribeInfo;
+    subscribeInfo.SetSubscriberBundleName("com.test.bundle");
+    EXPECT_EQ(subscribeInfo.GetSubscriberBundleName(), "com.test.bundle");
 }
 }
 }

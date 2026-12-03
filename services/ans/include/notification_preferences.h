@@ -17,22 +17,27 @@
 #define BASE_NOTIFICATION_DISTRIBUTED_NOTIFICATION_SERVICE_SERVICES_NOTIFICATION_PREFERENCES_H
 
 #include "refbase.h"
-#include "singleton.h"
+#include "ffrt_inner.h"
 
+#include "notification_bundle_option.h"
 #include "notification_do_not_disturb_date.h"
 #include "notification_preferences_database.h"
+#include <atomic>
 #include <memory>
 #include <mutex>
 #include "notification_clone_bundle_info.h"
+#include "notification_clone_notification_switch_info.h"
 #include "notification_clone_priority_info.h"
 #include "notification_constant.h"
+#include "ffrt.h"
+#include <set>
 
 namespace OHOS {
 namespace Notification {
 class NotificationPreferences final {
 public:
     NotificationPreferences();
-    ~NotificationPreferences() = default;
+    ~NotificationPreferences();
     /**
      * @brief Get NotificationPreferences instance object.
      */
@@ -57,6 +62,9 @@ public:
     ErrCode AddNotificationBundleProperty(const sptr<NotificationBundleOption> &bundleOption);
     
     ErrCode PutNotificationStatistics(const int32_t userId, const sptr<NotificationBundleOption> &bundleOption);
+
+    /** @brief Resolve the statistics table user id (ZERO_USERID for Anco apps, real userId otherwise). */
+    static int32_t ResolveStatisticsTableUserId(const NotificationBundleOption &bundle);
 
     ErrCode CleanExperData(const int32_t userId);
 
@@ -149,6 +157,17 @@ public:
     ErrCode IsShowBadge(const sptr<NotificationBundleOption> &bundleOption, bool &enable);
 
     /**
+     * @brief Batch query show badge enabled state for multiple bundles.
+     *
+     * @param bundleOptions Indicates the bundle options to query.
+     * @param bundleEnable Indicates the output map from bundle option to badge enabled state.
+     * @param userId Indicates the user id for table routing.
+     * @return Return true on success, false on failure.
+     */
+    bool GetShowBadgeEnabledForBundles(const std::vector<sptr<NotificationBundleOption>> &bundleOptions,
+        std::map<sptr<NotificationBundleOption>, bool> &bundleEnable, int32_t userId);
+        
+    /**
      * @brief Set show badge in the of bunlde from DB.
      *
      * @param bundleOption Indicates bunlde info label.
@@ -196,22 +215,28 @@ public:
     ErrCode SetTotalBadgeNums(const sptr<NotificationBundleOption> &bundleOption, const int32_t num);
 
     /**
-     * @brief Get slotFlags in the of bunlde from DB.
+     * @brief Get slotFlags of the specified notification type in the of bunlde from DB.
      *
      * @param bundleOption Indicates bunlde info label.
      * @param slotFlags Indicates to set soltFlags.
+     * @param notificationType Indicates the notification type the slotFlags apply to.
      * @return Return ERR_OK on success, others on failure.
      */
-    ErrCode GetNotificationSlotFlagsForBundle(const sptr<NotificationBundleOption> &bundleOption, uint32_t &slotFlags);
+    ErrCode GetNotificationSlotFlagsForBundle(const sptr<NotificationBundleOption> &bundleOption,
+        uint32_t &slotFlags,
+        int32_t notificationType = static_cast<int32_t>(NotificationConstant::SlotFlagsNotificationType::NOTIFICATION));
 
     /**
-     * @brief Get slotFlags in the of bunlde from DB.
+     * @brief Set slotFlags of the specified notification type in the of bunlde to DB.
      *
      * @param bundleOption Indicates bunlde info label.
      * @param slotFlags Indicates to get slotFlags.
+     * @param notificationType Indicates the notification type the slotFlags apply to.
      * @return Return ERR_OK on success, others on failure.
      */
-    ErrCode SetNotificationSlotFlagsForBundle(const sptr<NotificationBundleOption> &bundleOption, uint32_t slotFlags);
+    ErrCode SetNotificationSlotFlagsForBundle(const sptr<NotificationBundleOption> &bundleOption,
+        uint32_t slotFlags,
+        int32_t notificationType = static_cast<int32_t>(NotificationConstant::SlotFlagsNotificationType::NOTIFICATION));
 
     /**
      * @brief Get private notification enable in the of bunlde from DB.
@@ -222,6 +247,19 @@ public:
      */
     ErrCode GetNotificationsEnabledForBundle(const sptr<NotificationBundleOption> &bundleOption,
         NotificationConstant::SWITCH_STATE &state);
+
+    /**
+     * @brief Batch query the recorded enable notification states of the given bundles from DB
+     *        with an IN-keys query, without a whole-bundle load or cache fill per bundle. For
+     *        boot time bundle scans to avoid a per-bundle DB query.
+     *
+     * @param bundleOptions Indicates the bundles to query.
+     * @param bundleStates Indicates the loaded map from bundle option to switch state; bundles
+     *        without an enable record are absent from the map.
+     * @return Return ERR_OK on success, others on failure.
+     */
+    ErrCode GetBatchBundleEnableStates(const std::vector<sptr<NotificationBundleOption>> &bundleOptions,
+        std::map<sptr<NotificationBundleOption>, NotificationConstant::SWITCH_STATE> &bundleStates);
 
     /**
      * @brief Set private notification enable in the of bunlde from DB.
@@ -299,6 +337,20 @@ public:
      */
     ErrCode GetAllNotificationEnabledBundles(std::vector<NotificationBundleOption> &bundleOption);
     ErrCode GetAllNotificationEnabledBundles(std::vector<NotificationBundleOption> &bundleOption, const int32_t userId);
+
+    /**
+     * @brief Batch query slot enabled state for multiple bundles.
+     *
+     * @param bundleOptions Indicates the bundle options to query.
+     * @param slotType Indicates the slot type.
+     * @param slotEnabled Indicates the output map from bundle option to enabled state.
+     * @param userId Indicates the user id to query.
+     * @return Return true on success, false on failure.
+     */
+    bool GetEnabledForBundleSlots(const std::vector<sptr<NotificationBundleOption>> &bundleOptions,
+        int32_t slotType,
+        std::map<sptr<NotificationBundleOption>, bool> &slotEnabled,
+        int32_t userId);
 
     /**
      * @brief Remove all proferences info from DB.
@@ -598,12 +650,6 @@ public:
     ErrCode GetAllDistribuedEnabledBundles(int32_t userId,
         const std::string &deviceType, std::vector<NotificationBundleOption> &bundleOption);
 
-    ErrCode UpdateDoNotDisturbProfiles(int32_t userId, int64_t profileId,
-        const std::string& name, const std::vector<NotificationBundleOption>& bundleList);
-
-    void UpdateProfilesUtil(std::vector<NotificationBundleOption>& trustList,
-        const std::vector<NotificationBundleOption> bundleList);
-
     bool GetRingtoneInfoByLabel(const int32_t userId, const std::string label,
         sptr<NotificationRingtoneInfo> &ringtoneInfo);
     ErrCode SetRingtoneInfoByBundle(const sptr<NotificationBundleOption> &bundleOption,
@@ -634,8 +680,6 @@ public:
     int32_t DeleteBatchKvFromDb(const std::vector<std::string> &keys, const int &userId);
     ErrCode GetDoNotDisturbProfile(int64_t profileId, int32_t userId, sptr<NotificationDoNotDisturbProfile> &profile);
     void RemoveDoNotDisturbProfileTrustList(int32_t userId, const sptr<NotificationBundleOption> &bundleOption);
-    void GetDoNotDisturbProfileListByUserId(int32_t userId,
-        std::vector<sptr<NotificationDoNotDisturbProfile>> &profiles);
     void SetAncoApplicationUserId(int32_t userId);
     void SetAncoApplicationUserId(const sptr<NotificationBundleOption>& bundleOption, int32_t userId);
     void GetAllAncoBundlesInfo(int32_t dbUserId, int32_t userId, std::vector<sptr<NotificationBundleOption>> &bundles);
@@ -654,22 +698,19 @@ public:
     ErrCode GetBundlePriorityConfig(const sptr<NotificationBundleOption> &bundleOption, std::string &configValue);
     void UpdateCloneBundleInfo(int32_t userId, const NotificationCloneBundleInfo& cloneBundleInfo);
     bool IsNotificationSlotFlagsExists(const sptr<NotificationBundleOption> &bundleOption);
-    bool DelCloneProfileInfo(const int32_t &userId, const sptr<NotificationDoNotDisturbProfile>& info);
-    bool UpdateBatchCloneProfileInfo(const int32_t &userId,
-        const std::vector<sptr<NotificationDoNotDisturbProfile>>& profileInfo);
-    void GetAllCloneProfileInfo(const int32_t &userId,
-        std::vector<sptr<NotificationDoNotDisturbProfile>>& profilesInfo);
     void GetAllCloneBundleInfo(const int32_t &userId, std::vector<NotificationCloneBundleInfo>& cloneBundleInfo);
     bool UpdateBatchCloneBundleInfo(const int32_t &userId,
         const std::vector<NotificationCloneBundleInfo>& cloneBundleInfo);
     bool DelCloneBundleInfo(const int32_t &userId, const NotificationCloneBundleInfo& cloneBundleInfo);
     bool DelBatchCloneBundleInfo(const int32_t &userId,
         const std::vector<NotificationCloneBundleInfo>& cloneBundleInfo);
-    bool DelBatchCloneProfileInfo(const int32_t &userId,
-        const std::vector<sptr<NotificationDoNotDisturbProfile>>& profileInfo);
     ErrCode SetDisableNotificationInfo(const sptr<NotificationDisable> &notificationDisable);
     bool GetDisableNotificationInfo(NotificationDisable &notificationDisable);
     bool GetUserDisableNotificationInfo(int32_t userId, NotificationDisable &notificationDisable);
+    ErrCode SetSilentAuthNotificationInfo(const sptr<NotificationSilentAuth> &silentAuthInfo);
+    bool GetSilentAuthNotificationInfo(NotificationSilentAuth &silentAuthInfo);
+    bool GetUserSilentAuthNotificationInfo(int32_t userId, NotificationSilentAuth &silentAuthInfo);
+    bool IsBundleSilentAuthLockedForUser(const std::string &bundleName, int32_t userId);
     ErrCode SetSubscriberExistFlag(const std::string& deviceType, bool existFlag);
     ErrCode GetSubscriberExistFlag(const std::string& deviceType, bool& existFlag);
     /**
@@ -700,6 +741,14 @@ public:
     void SetKioskModeStatus(bool isKioskMode);
 
     bool IsKioskMode();
+
+    void SetExamStatus(bool isExamStatus);
+
+    bool IsExamMode();
+
+    void SetSafeModeStatus(bool isSafeMode);
+
+    bool IsSafeMode();
 
     bool GetkioskAppTrustList(std::vector<std::string> &kioskAppTrustList);
 
@@ -774,9 +823,58 @@ public:
     ErrCode RemoveExtensionSubscriptionBundles(
         const sptr<NotificationBundleOption>& bundleOption, const std::vector<sptr<NotificationBundleOption>>& bundles);
 
-private:
-    bool GetBundleInfo(NotificationPreferencesInfo &preferencesInfo,
-        const sptr<NotificationBundleOption> &bundleOption, NotificationPreferencesInfo::BundleInfo &info) const;
+    /**
+     * @brief Set collaboration block list from JSON string.
+     *
+     * @param blockListJson Indicates the JSON string containing block list.
+     * @return Returns ERR_OK on success, others on failure.
+     */
+    ErrCode SetCollaborationBlockList(const std::string& blockListJson);
+
+    /**
+     * @brief Check if collaboration is allowed for a specific bundle and uid.
+     *
+     * @param bundleName Indicates the bundle name.
+     * @param uid Indicates the uid (contains userId and appIndex information).
+     * @return Returns true if collaboration is allowed, false otherwise.
+     */
+    bool IsCollaborationAllowed(const std::string& bundleName, int32_t uid);
+
+    ErrCode SetNotificationSwitch(const std::string &switchName,
+        const NotificationConstant::SWITCH_STATE &state, const int32_t userId);
+
+    ErrCode GetNotificationSwitch(const std::string &switchName,
+        const int32_t userId, NotificationConstant::SWITCH_STATE &state);
+
+    void GetAllNotificationSwitchInfo(const int32_t userId,
+        std::vector<NotificationCloneNotificationSwitchInfo> &notificationSwitchInfos);
+
+    /**
+     * @brief Stop the ffrt cache cleanup timer.
+     */
+    void StopCacheCleanupTimer();
+
+ private:
+     bool GetBundleInfo(NotificationPreferencesInfo &preferencesInfo,
+         const sptr<NotificationBundleOption> &bundleOption, NotificationPreferencesInfo::BundleInfo &info) const;
+    
+    /**
+     * @brief Parse block list from JSON string.
+     *
+     * @param jsonData Indicates the JSON string.
+     * @param blockList Indicates the parsed block list (bundleName, appIndex pairs).
+     * @param userId Indicates the parsed userId from JSON.
+     * @return Returns true on success, false on failure.
+     */
+    bool ParseBlockListJson(const std::string& jsonData,
+        std::set<std::pair<std::string, int32_t>>& blockList, int32_t& userId);
+    
+    /**
+     * @brief Load collaboration block list from database for a specific user.
+     *
+     * @param userId Indicates the user ID to load.
+     */
+    void LoadCollaborationBlockListFromDb(int32_t userId);
     ErrCode CheckSlotForCreateSlot(const sptr<NotificationBundleOption> &bundleOption,
         const sptr<NotificationSlot> &slot, NotificationPreferencesInfo &preferencesInfo) const;
     ErrCode CheckSlotForRemoveSlot(const sptr<NotificationBundleOption> &bundleOption,
@@ -790,6 +888,8 @@ private:
     ErrCode SaveBundleProperty(NotificationPreferencesInfo::BundleInfo &bundleInfo,
         const sptr<NotificationBundleOption> &bundleOption, const BundleType &type, const T &value);
     template <typename T>
+    bool SaveEnableNotificationState(NotificationPreferencesInfo::BundleInfo &bundleInfo, const T &value);
+    template <typename T>
     ErrCode GetBundleProperty(
         const sptr<NotificationBundleOption> &bundleOption, const BundleType &type, T &value);
     std::string GenerateBundleKey(const sptr<NotificationBundleOption> &bundleOption) const;
@@ -797,19 +897,50 @@ private:
     void SetDistributedEnabledForBundle(const NotificationPreferencesInfo::BundleInfo& bundleInfo);
     ErrCode GetAllNotificationEnabledBundlesInner(
         std::vector<NotificationBundleOption> &bundleOption, int32_t userId = -1);
+    bool BuildCloneSlotInfo(const NotificationCloneBundleInfo& cloneBundleInfo,
+        NotificationPreferencesInfo::BundleInfo& bundleInfo,
+        std::vector<sptr<NotificationSlot>>& slots);
+
+    /**
+     * @brief Start the ffrt cache cleanup timer if not already running.
+     *        Idempotent: does nothing if a task is already pending.
+     */
+    void StartCacheCleanupTimer();
+
+    /**
+     * @brief Execute cache cleanup and reschedule if cache is non-empty.
+     */
+    void ExecuteCacheCleanup();
 
 private:
     std::map<int32_t, int64_t> cloneTimestamp;
-    static ffrt::mutex instanceMutex_;
-    static std::shared_ptr<NotificationPreferences> instance_;
     NotificationPreferencesInfo preferencesInfo_ {};
     ffrt::mutex preferenceMutex_;
+
+    // ffrt cache cleanup scheduler
+    ffrt::mutex cleanupHandleMutex_;
+    ffrt::task_handle cleanupHandle_ {nullptr};
+    static constexpr int64_t CACHE_CLEANUP_INTERVAL_US = 5 * 60 * 1000 * 1000;  // 5 minutes
+
     std::shared_ptr<NotificationPreferencesDatabase> preferncesDB_ = nullptr;
     bool isCachedMirrorNotificationEnabledStatus_ = false;
     std::vector<std::string> mirrorNotificationEnabledStatus_ = {};
-    bool isKioskMode_ = false;
-    bool isKioskTrustListUpdate_ = false;
-    bool isRestrictedTrustListUpdate_ = false;
+    std::atomic<bool> isKioskMode_ = false;
+    std::atomic<bool> isExamMode_ = false;
+    std::atomic<bool> isSafeMode_ = false;
+    std::atomic<bool> isKioskTrustListUpdate_ = false;
+    std::atomic<bool> isRestrictedTrustListUpdate_ = false;
+
+    // Collaboration block list cache (multi-user support)
+    // Key: userId, Value: set of (bundleName, appIndex) pairs
+    std::map<int32_t, std::set<std::pair<std::string, int32_t>>> collaborationBlockListCache_;
+
+    // Lazy loading flags for each user (per-user loading)
+    // Key: userId, Value: true if loaded, false if not loaded
+    std::map<int32_t, bool> collaborationBlockListLoadedMap_;
+
+    // Use ffrt::mutex for thread safety
+    ffrt::mutex collaborationBlockListMutex_;
 };
 }  // namespace Notification
 }  // namespace OHOS

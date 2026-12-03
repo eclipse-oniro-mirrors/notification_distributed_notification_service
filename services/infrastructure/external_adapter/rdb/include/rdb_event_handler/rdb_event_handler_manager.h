@@ -73,8 +73,24 @@ public:
     /** @brief Execute all enabled handlers registered for ON_CREATE. */
     int32_t ExecuteOnCreate(NativeRdb::RdbStore &rdbStore);
 
-    /** @brief Execute all enabled handlers registered for ON_UPGRADE. */
+    /**
+     * @brief Execute ON_UPGRADE handlers via each handler's crash-recovery lifecycle,
+     *         short-circuiting on the first handler failure.
+     */
     int32_t ExecuteOnUpgrade(NativeRdb::RdbStore &rdbStore, int32_t oldVersion, int32_t newVersion);
+
+    /**
+     * @brief Execute ON_UPGRADE handlers via each handler's crash-recovery lifecycle
+     *         (IRdbEventHandler::ExecuteUpgradeWithCrashRecovery) without short-circuiting.
+     *
+     * Per-handler crash recovery (migration mark counting, OnUpgradeFailure cleanup on
+     * repeated crash interruption, and migration skip with old-format data when the
+     * cleanup itself fails) is owned by IRdbEventHandler. This method only iterates
+     * the registered handlers and aggregates the first business failure, so one
+     * handler's failure never blocks the remaining handlers.
+     */
+    int32_t ExecuteOnUpgradeWithCrashRecovery(NativeRdb::RdbStore &rdbStore,
+        int32_t oldVersion, int32_t newVersion);
 
     /** @brief Execute all enabled handlers registered for ON_DOWNGRADE. */
     int32_t ExecuteOnDowngrade(NativeRdb::RdbStore &rdbStore, int32_t currentVersion, int32_t targetVersion);
@@ -89,11 +105,9 @@ private:
     bool IsHandlerRegistered(const std::string &handlerName) const;
 
     int32_t ExecuteHandlerList(
-        const std::vector<std::shared_ptr<IRdbEventHandler>> &eventList,
+        EventType eventType,
         const std::string &eventName,
         std::function<int32_t(std::shared_ptr<IRdbEventHandler>)> executeFunc) const;
-
-    const std::vector<std::shared_ptr<IRdbEventHandler>> GetEventHandlers(EventType eventType) const;
 
 private:
 

@@ -14,6 +14,7 @@
  */
 
 #include "gtest/gtest.h"
+#include "singleton.h"
 
 #define private public
 
@@ -35,7 +36,7 @@ public:
     static void SetUpTestCase() {};
     static void TearDownTestCase() {};
     void SetUp();
-    void TearDown() {};
+    void TearDown();
 
 public:
     std::shared_ptr<HealthWhiteListUtil> healthWhiteListUtil_;
@@ -44,6 +45,11 @@ public:
 void HealthWhiteListUtilTest::SetUp(void)
 {
     healthWhiteListUtil_ = DelayedSingleton<HealthWhiteListUtil>::GetInstance();
+}
+
+void HealthWhiteListUtilTest::TearDown(void)
+{
+    NotificationPreferences::GetInstance()->SetKvToDb(HEALTH_BUNDLE_WHITE_LIST_KEY, "", -1);
 }
 
 /**
@@ -210,7 +216,7 @@ HWTEST_F(HealthWhiteListUtilTest, AddExtendFlagForRequest_500, Function | SmallT
     sptr<NotificationRequest> request = new NotificationRequest();
     request->SetOwnerBundleName("testBundleName");
     request->SetSlotType(NotificationConstant::SlotType::LIVE_VIEW);
-    shared_ptr<AAFwk::WantParams> extendInfo = std::make_shared<AAFwk::WantParams>();
+    std::shared_ptr<AAFwk::WantParams> extendInfo = std::make_shared<AAFwk::WantParams>();
     request->SetExtendInfo(extendInfo);
     sptr<Notification> notification = new Notification(request);
     notifications.push_back(notification);

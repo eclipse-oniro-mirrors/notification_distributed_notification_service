@@ -14,6 +14,7 @@
  */
 
 #include "notification_dialog_manager.h"
+#include "ans_service_errors.h"
 
 #include "common_event_manager.h"
 #include "matching_skills.h"
@@ -81,6 +82,10 @@ NotificationDialogManager::NotificationDialogManager(AdvancedNotificationService
 NotificationDialogManager::~NotificationDialogManager()
 {
     ANS_LOGD("enter");
+    if (dialogEventSubscriber != nullptr) {
+        EventFwk::CommonEventManager::UnSubscribeCommonEvent(dialogEventSubscriber);
+        dialogEventSubscriber = nullptr;
+    }
 }
 
 bool NotificationDialogManager::Init()
@@ -103,10 +108,14 @@ ErrCode NotificationDialogManager::RequestEnableNotificationDailog(
     const bool innerLake,
     const bool easyAbroad)
 {
+    if (bundle == nullptr) {
+        ANS_LOGE("Invalid bundle parameter.");
+        return ERR_ANS_INNER_INVALID_PARAM;
+    }
     if (!AddDialogInfoIfNotExist(bundle, callback)) {
         ANS_LOGE("Dialog already exists. bundle = %{public}s",
             bundle->GetBundleName().c_str());
-        return ERR_ANS_DIALOG_IS_POPPING;
+        return ERR_ANS_INNER_DIALOG_IS_POPPING;
     }
     ErrCode result = NotificationDialog::StartEnableNotificationDialogAbility(
         NotificationDialogManager::NOTIFICATION_DIALOG_SERVICE_BUNDLE,
@@ -150,7 +159,7 @@ ErrCode NotificationDialogManager::OnBundleEnabledStatusChanged(
     }
     if (!result) {
         ANS_LOGE("OnBundleEnabledStatusChanged failed");
-        return ERROR_INTERNAL_ERROR;
+        return ERR_ANS_INNER_TASK_ERR;
     }
     return ERR_OK;
 }
@@ -159,7 +168,7 @@ ErrCode NotificationDialogManager::AddDialogInfo(const sptr<NotificationBundleOp
     const sptr<IAnsDialogCallback>& callback)
 {
     if (!AddDialogInfoIfNotExist(bundle, callback)) {
-        return ERR_ANS_DIALOG_IS_POPPING;
+        return ERR_ANS_INNER_DIALOG_IS_POPPING;
     }
     return ERR_OK;
 }
@@ -360,7 +369,12 @@ void NotificationDialogManager::SetDialogPoppedTimeInterVal(const sptr<Notificat
 {
     ANS_LOGD("SetDialogPoppedTimeInterVal called.");
     int32_t userId = SUBSCRIBE_USER_INIT;
-    OsAccountManagerHelper::GetInstance().GetOsAccountLocalIdFromUid(bundleOption->GetUid(), userId);
+    if (OsAccountManagerHelper::GetInstance().GetOsAccountLocalIdFromUid(bundleOption->GetUid(), userId) != ERR_OK ||
+        userId < 0) {
+        ANS_LOGE("Failed to get valid userId from uid, function: %{public}s, uid: %{public}d",
+            __FUNCTION__, bundleOption->GetUid());
+        return;
+    }
     EXTENTION_WRAPPER->SetDialogOpenSuccessTimeInterval(bundleOption, userId);
     ANS_LOGD("SetDialogPoppedTimeInterVal end.");
 }

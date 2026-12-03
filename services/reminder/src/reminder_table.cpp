@@ -79,10 +79,6 @@ const std::string ReminderCalendarTable::CALENDAR_LAST_DATE_TIME = "calendar_las
 
 // reminder timer table
 const std::string ReminderTimerTable::TABLE_NAME = "reminder_timer";
-const std::string ReminderTimerTable::REMINDER_ID = "reminder_id";
-const std::string ReminderTimerTable::TRIGGER_SECOND = "trigger_second";
-const std::string ReminderTimerTable::START_DATE_TIME = "start_date_time";
-const std::string ReminderTimerTable::END_DATE_TIME = "end_date_time";
 
 std::string ReminderBaseTable::ADD_COLUMNS = "";
 std::string ReminderBaseTable::SELECT_COLUMNS = "";
@@ -151,7 +147,9 @@ void ReminderBaseTable::InitDbColumns()
     AddColumn(FORCE_DISTRIBUTED, "TEXT", ADD_COLUMNS, SELECT_COLUMNS);
     AddColumn(NOT_DISTRIBUTED, "TEXT", ADD_COLUMNS, SELECT_COLUMNS);
     AddColumn(CREATOR_BUNDLE_NAME, "TEXT NOT NULL", ADD_COLUMNS, SELECT_COLUMNS);
-    AddColumnEnd(CREATOR_UID, "INT NOT NULL", ADD_COLUMNS, SELECT_COLUMNS);
+    AddColumn(CREATOR_UID, "INT NOT NULL", ADD_COLUMNS, SELECT_COLUMNS);
+    AddColumn(TIME_ZONE_TYPE, "INT NOT NULL", ADD_COLUMNS, SELECT_COLUMNS);
+    AddColumnEnd(NOTIFICATION_REQUEST_PROXY, "TEXT", ADD_COLUMNS, SELECT_COLUMNS);
 }
 
 void ReminderAlarmTable::InitDbColumns()
@@ -182,6 +180,9 @@ void ReminderTimerTable::InitDbColumns()
 {
     AddColumn(REMINDER_ID, "INTEGER PRIMARY KEY", ADD_COLUMNS, SELECT_COLUMNS);
     AddColumn(TRIGGER_SECOND, "BIGINT NOT NULL", ADD_COLUMNS, SELECT_COLUMNS);
+    AddColumn(REPEAT_INTERVAL, "BIGINT NOT NULL", ADD_COLUMNS, SELECT_COLUMNS);
+    AddColumn(REPEAT_COUNT, "INTEGER NOT NULL", ADD_COLUMNS, SELECT_COLUMNS);
+    AddColumn(REMAINED_REPEAT_COUNT, "INTEGER NOT NULL", ADD_COLUMNS, SELECT_COLUMNS);
     AddColumn(START_DATE_TIME, "BIGINT NOT NULL", ADD_COLUMNS, SELECT_COLUMNS);
     AddColumnEnd(END_DATE_TIME, "BIGINT NOT NULL", ADD_COLUMNS, SELECT_COLUMNS);
 }
@@ -189,11 +190,19 @@ void ReminderTimerTable::InitDbColumns()
 std::string ReminderStateTable::GetCreateColumns()
 {
     std::string addColumns;
-    addColumns.append(REMINDER_ID).append(" ").append("INTEGER NOT NULL").append(", ");
-    addColumns.append(ACTION_BUTTON_TYPE).append(" ").append("INT NOT NULL").append(", ");
-    addColumns.append(UID).append(" ").append("INT NOT NULL").append(", ");
-    addColumns.append(IS_RESEND).append(" ").append("TEXT NOT NULL").append(", ");
-    addColumns.append(TIMESTAMP).append(" ").append("BIGINT NOT NULL");  // end column
+    addColumns.append(REMINDER_ID).append(" INTEGER NOT NULL, ");
+    addColumns.append(ACTION_BUTTON_TYPE).append(" INT NOT NULL, ");
+    addColumns.append(UID).append(" INT NOT NULL, ");
+    addColumns.append(IS_RESEND).append(" TEXT NOT NULL, ");
+    addColumns.append(TIMESTAMP).append(" BIGINT NOT NULL");  // end column
+    return addColumns;
+}
+
+std::string ReminderConfigTable::GetCreateColumns()
+{
+    std::string addColumns;
+    addColumns.append(KEY).append(" TEXT PRIMARY KEY, ");
+    addColumns.append(VALUE).append(" TEXT");  // end column
     return addColumns;
 }
 }

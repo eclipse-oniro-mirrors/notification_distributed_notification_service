@@ -22,6 +22,8 @@
 #undef private
 #undef protected
 #include "ans_inner_errors.h"
+#include "ans_service_errors.h"
+#include "notification_helper.h"
 
 using namespace testing::ext;
 namespace OHOS {
@@ -35,6 +37,21 @@ public:
 };
 
 #ifdef DISTRIBUTED_FEATURE_MASTER
+/**
+ * @tc.name: TriggerJumpApplication_0100
+ * @tc.desc: Test TriggerJumpApplication with empty hashCode.
+ * @tc.type: FUNC
+ */
+HWTEST_F(DistributedOperationServiceTest, TriggerJumpApplication_0100, Function | SmallTest | Level1)
+{
+    std::string hashCode;
+    int32_t deviceType = DistributedHardware::DmDeviceType::DEVICE_TYPE_PAD;
+    DistributedOperationService::GetInstance().TriggerJumpApplication(hashCode, deviceType);
+    sptr<NotificationRequest> notificationRequest = nullptr;
+    auto result = NotificationHelper::GetNotificationRequestByHashCode(hashCode, notificationRequest);
+    EXPECT_NE(result, ERR_OK);
+    EXPECT_EQ(notificationRequest, nullptr);
+}
 #else
 /**
  * @tc.name: OnOperationResponse_0100
@@ -47,7 +64,7 @@ HWTEST_F(DistributedOperationServiceTest, OnOperationResponse_0100, Function | S
     DistributedDeviceInfo device;
     device.deviceType_ = DistributedHardware::DmDeviceType::DEVICE_TYPE_2IN1;
     auto result = DistributedOperationService::GetInstance().OnOperationResponse(operationInfo, device);
-    EXPECT_EQ(result, ERR_ANS_DISTRIBUTED_OPERATION_FAILED);
+    EXPECT_EQ(result, ERR_ANS_INNER_DISTRIBUTED_OPERATION_FAILED);
 }
 
 /**
@@ -63,7 +80,7 @@ HWTEST_F(DistributedOperationServiceTest, OnOperationResponse_0200, Function | S
     DistributedDeviceInfo device;
     device.deviceType_ = DistributedHardware::DmDeviceType::DEVICE_TYPE_PHONE;
     auto result = DistributedOperationService::GetInstance().OnOperationResponse(operationInfo, device);
-    EXPECT_EQ(result, ERR_ANS_DISTRIBUTED_OPERATION_FAILED);
+    EXPECT_EQ(result, ERR_ANS_INNER_DISTRIBUTED_OPERATION_FAILED);
 }
 #endif
 }

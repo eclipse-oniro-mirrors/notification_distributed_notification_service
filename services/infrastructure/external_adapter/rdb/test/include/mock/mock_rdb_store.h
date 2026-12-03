@@ -44,6 +44,15 @@ public:
         (void)version;
         return 0;
     }
+
+    int BeginTransaction() override;
+
+    int Commit() override;
+
+    int RollBack() override
+    {
+        return 0;
+    }
 };
 
 void SetMockQuerySqlResults(const std::vector<MockRdbStore::AbsSharedResultSetPtr> &results);
@@ -53,6 +62,10 @@ void SetMockBatchInsertErrCodes(const std::vector<int32_t> &errCodes);
 void SetMockReStoreErrCodes(const std::vector<int> &errCodes);
 void SetMockDeleteErrCodes(const std::vector<int> &errCodes);
 void SetMockQueryResults(const std::vector<MockRdbStore::AbsSharedResultSetPtr> &results);
+void SetMockBeginTransactionErrCodes(const std::vector<int> &errCodes);
+void SetMockCommitErrCodes(const std::vector<int> &errCodes);
+int GetMockInsertWithConflictResolutionExecuteTimes();
+int GetMockDeleteExecuteTimes();
 void ResetMockRdbStore();
 } // namespace OHOS::Notification::Infra
 #endif // ANS_NOTIFICATION_MOCK_RDB_STORE_H

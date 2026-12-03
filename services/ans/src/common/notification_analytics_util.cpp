@@ -14,11 +14,13 @@
 */
 
 #include "notification_analytics_util.h"
+#include "singleton.h"
 
-#include <regex>
+#include <atomic>
 
 #include "want_params_wrapper.h"
 #include "string_wrapper.h"
+#include "int_wrapper.h"
 #include "common_event_manager.h"
 #include "common_event_support.h"
 #include "common_event_publish_info.h"
@@ -34,6 +36,7 @@
 #include "os_account_manager_helper.h"
 #include "notification_constant.h"
 #include "advanced_notification_inline.h"
+#include "parameters.h"
 #include "hitrace_util.h"
 #include "ffrt.h"
 #include <climits>
@@ -44,7 +47,6 @@ namespace Notification {
 const static std::string LINE = "_";
 const static std::string ANS_BUNDLE_BEGIN = "ans_bundle";
 const static std::string LIVE_VIEW_SLOT_ENABLE_END = "slot_type_5_enabled";
-const static std::string SLOT_ENABLE_REG_PATTERN = "^ans_bundle_(.*)_slot_type_5_enabled$";
 const static std::string NAME = "name";
 const static std::string UID = "uid";
 
@@ -57,6 +59,10 @@ constexpr const int32_t ANS_CUSTOMIZE_CODE = 7;
 constexpr const int32_t BADGE_CHANGE_CODE = 201;
 static int32_t LIVEVIEW_TRIGGER_SUB_CODE = 103;
 constexpr const int32_t CLONE_SUB_CODE = 104;
+// Keys written by NotificationCloneBundleInfo::ToJson for the clone payload.
+constexpr const char *CLONE_INFO_KEY_SUBSCRIPTION_INFO = "extensionSubscriptionInfo";
+constexpr const char *CLONE_INFO_KEY_SUBSCRIPTION_BUNDLES = "extensionSubscriptionBundles";
+constexpr const int32_t VOICE_BROADCAST_SUB_CODE = 105;
 
 constexpr const int32_t DEFAULT_ERROR_EVENT_COUNT = 5;
 constexpr const int32_t DEFAULT_ERROR_EVENT_TIME = 60;
@@ -86,6 +92,9 @@ constexpr const int32_t MAX_TIME = 43200000;
 constexpr const int32_t NOTIFICATION_MAX_DATA = 100;
 constexpr const int32_t ONE_DAY_HOURS = 24;
 const static std::string NOTIFICATION_EVENT_PUSH_AGENT = "notification.event.PUSH_AGENT";
+// Overseas devices do not report the analytics guarded by this flag. A const.* parameter never
+// changes at runtime, so it is read once.
+static const bool IS_OVERSEA_DEVICE = OHOS::system::GetBoolParameter("const.cust.is_oversea", false);
 static ffrt::mutex reportFlowControlMutex_;
 static std::map<int32_t, std::list<std::chrono::system_clock::time_point>> flowControlTimestampMap_ = {
     {MODIFY_ERROR_EVENT_CODE, {}},
@@ -106,7 +115,7 @@ static ffrt::mutex badgeInfosMutex_;
 static ffrt::mutex reportSuccessCacheMutex_;
 static uint64_t reportAggregateTimeId = 0;
 static std::list<ReportCache> successReportCacheList;
-static bool g_successReportFlag = false;
+static std::atomic<bool> g_successReportFlag = false;
 static std::shared_ptr<ReportTimerInfo> reportAggregateTimeInfo = std::make_shared<ReportTimerInfo>();
 static ffrt::mutex reportAggListMutex_;
 static std::list<ReportCache> reportAggList;
@@ -126,7 +135,7 @@ static bool g_reportSlotFlag = false;
 static ffrt::mutex reportSlotEnabledMutex_;
 
 static ffrt::mutex cleanExperDataMutex_;
-static int32_t g_cleanExperDataTimerId = 0;
+static uint64_t g_cleanExperDataTimerId = 0;
 static std::shared_ptr<ReportTimerInfo> cleanExperInfo = nullptr;
 
 static int32_t LIVEVIEW_SUB_CODE = 202;
@@ -136,9 +145,10 @@ static uint64_t reportLiveViewMessageTimerId_ = 0;
 static std::shared_ptr<ReportTimerInfo> liveViewTimeInfo = std::make_shared<ReportTimerInfo>();
 static int32_t LIVEVIEW_REPORT_INTERVAL = 2 * NotificationConstant::HOUR_TO_MS;
 static const int32_t LIVE_VIEW_CREATE = 0;
-static bool g_reportLiveViewFlag = false;
+static std::atomic<bool> g_reportLiveViewFlag = false;
 OperationalData HaOperationMessage::notificationData = OperationalData();
 OperationalData HaOperationMessage::liveViewData = OperationalData();
+static ffrt::mutex haOperationDataMutex_;
 
 HaMetaMessage::HaMetaMessage(uint32_t sceneId, uint32_t branchId)
     : sceneId_(sceneId), branchId_(branchId)
@@ -276,6 +286,7 @@ void OperationalData::ToJson(nlohmann::json& jsonObject)
 
 HaOperationMessage& HaOperationMessage::KeyNode(bool keyNodeFlag)
 {
+    std::lock_guard<ffrt::mutex> lock(haOperationDataMutex_);
     if (keyNodeFlag) {
         liveViewData.keyNode++;
     }
@@ -284,6 +295,7 @@ HaOperationMessage& HaOperationMessage::KeyNode(bool keyNodeFlag)
 
 std::string HaOperationMessage::ToJson()
 {
+    std::lock_guard<ffrt::mutex> lock(haOperationDataMutex_);
     nlohmann::json jsonMessage;
     nlohmann::json jsonObject;
     if (isLiveView_) {
@@ -293,7 +305,7 @@ std::string HaOperationMessage::ToJson()
         notificationData.ToJson(jsonMessage);
         jsonObject["notification"] =  jsonMessage;
     }
-    return jsonObject.dump();
+    return jsonObject.dump(-1, ' ', false, nlohmann::json::error_handler_t::replace);
 }
 
 void SetPublishTime(const std::string& hashCode, const std::vector<std::string>& deviceTypes,
@@ -331,6 +343,7 @@ void SetDeleteTime(const std::string& hashCode, OperationalData& data)
 HaOperationMessage& HaOperationMessage::SyncPublish(const std::string& hashCode,
     std::vector<std::string>& deviceTypes)
 {
+    std::lock_guard<ffrt::mutex> lock(haOperationDataMutex_);
     if (isLiveView_) {
         SetPublishTime(hashCode, deviceTypes, liveViewData);
     } else {
@@ -341,6 +354,7 @@ HaOperationMessage& HaOperationMessage::SyncPublish(const std::string& hashCode,
 
 HaOperationMessage& HaOperationMessage::SyncDelete(const std::string& hashCode)
 {
+    std::lock_guard<ffrt::mutex> lock(haOperationDataMutex_);
     if (isLiveView_) {
         SetDeleteTime(hashCode, liveViewData);
     } else {
@@ -351,6 +365,7 @@ HaOperationMessage& HaOperationMessage::SyncDelete(const std::string& hashCode)
 
 HaOperationMessage& HaOperationMessage::SyncDelete(std::string deviceType, const std::string& reason)
 {
+    std::lock_guard<ffrt::mutex> lock(haOperationDataMutex_);
     if (isLiveView_) {
         if (liveViewData.dataMap.find(deviceType) != liveViewData.dataMap.end()) {
             liveViewData.dataMap[deviceType].delTime++;
@@ -367,6 +382,7 @@ HaOperationMessage& HaOperationMessage::SyncDelete(std::string deviceType, const
 
 HaOperationMessage& HaOperationMessage::SyncClick(std::string deviceType)
 {
+    std::lock_guard<ffrt::mutex> lock(haOperationDataMutex_);
     if (isLiveView_) {
         if (liveViewData.dataMap.find(deviceType) != liveViewData.dataMap.end()) {
             liveViewData.dataMap[deviceType].clickTime++;
@@ -383,6 +399,7 @@ HaOperationMessage& HaOperationMessage::SyncClick(std::string deviceType)
 
 HaOperationMessage& HaOperationMessage::SyncReply(std::string deviceType)
 {
+    std::lock_guard<ffrt::mutex> lock(haOperationDataMutex_);
     if (isLiveView_) {
         if (liveViewData.dataMap.find(deviceType) != liveViewData.dataMap.end()) {
             liveViewData.dataMap[deviceType].replyTime++;
@@ -399,6 +416,7 @@ HaOperationMessage& HaOperationMessage::SyncReply(std::string deviceType)
 
 bool HaOperationMessage::DetermineWhetherToSend()
 {
+    std::lock_guard<ffrt::mutex> lock(haOperationDataMutex_);
     if (isLiveView_ && liveViewData.keyNode != 0) {
         return true;
     }
@@ -429,6 +447,7 @@ void ResetOperationalData(OperationalData& data)
 
 void HaOperationMessage::ResetData()
 {
+    std::lock_guard<ffrt::mutex> lock(haOperationDataMutex_);
     if (isLiveView_) {
         ResetOperationalData(liveViewData);
     } else {
@@ -439,7 +458,7 @@ void HaOperationMessage::ResetData()
 void NotificationAnalyticsUtil::MakeRequestBundle(const sptr<NotificationRequest>& request)
 {
     if (request->GetOwnerBundleName().empty() && request->GetCreatorBundleName().empty()) {
-        request->SetCreatorUid(IPCSkeleton::GetCallingUid());
+        request->SetCreatorUid(IPCSkeleton::GetCallingAppUid());
         request->SetCreatorBundleName(GetClientBundleName());
     }
 }
@@ -490,22 +509,30 @@ void NotificationAnalyticsUtil::ReportLiveViewNumber(const sptr<NotificationRequ
     NotificationNapi::ContentType contentType;
     std::string bundleName = request->GetOwnerBundleName().empty() ? request->GetCreatorBundleName() :
         request->GetOwnerBundleName();
+    if (bundleName.empty()) {
+        ANS_LOGW("bundleName is empty, skip liveview report");
+        return;
+    }
     NotificationNapi::AnsEnumUtil::ContentTypeCToJS(
         static_cast<NotificationContent::Type>(request->GetNotificationType()), contentType);
     if (contentType == NotificationNapi::ContentType::NOTIFICATION_CONTENT_LIVE_VIEW) {
+        if (request->GetContent() == nullptr || request->GetContent()->GetNotificationContent() == nullptr) {
+            ANS_LOGW("liveview content is null, skip report");
+            return;
+        }
         auto content = request->GetContent()->GetNotificationContent();
         auto liveViewContent = std::static_pointer_cast<NotificationLiveViewContent>(content);
-        if (liveViewContent->GetExtraInfo() != nullptr) {
-            std::string bundle = bundleName + MESSAGE_DELIMITER +
-                liveViewContent->GetExtraInfo()->GetStringParam("event");
-                std::lock_guard<ffrt::mutex> lock(ReportLiveViewMessageMutex_);
-                if (reportType == ANS_CUSTOMIZE_CODE) {
-                    AddLiveViewSuccessNum(bundle, static_cast<int32_t>(liveViewContent->GetLiveViewStatus()));
-                } else if (reportType == PUBLISH_ERROR_EVENT_CODE) {
-                    AddLiveViewFailedNum(bundle, static_cast<int32_t>(liveViewContent->GetLiveViewStatus()));
-                }
-            CreateLiveViewTimerExecute();
+        if (liveViewContent == nullptr) {
+            ANS_LOGW("liveview content cast failed, skip report");
+            return;
         }
+        std::lock_guard<ffrt::mutex> lock(ReportLiveViewMessageMutex_);
+        if (reportType == ANS_CUSTOMIZE_CODE) {
+            AddLiveViewSuccessNum(bundleName, static_cast<int32_t>(liveViewContent->GetLiveViewStatus()));
+        } else if (reportType == PUBLISH_ERROR_EVENT_CODE) {
+            AddLiveViewFailedNum(bundleName, static_cast<int32_t>(liveViewContent->GetLiveViewStatus()));
+        }
+        CreateLiveViewTimerExecute();
     }
     if (contentType == NotificationNapi::ContentType::NOTIFICATION_CONTENT_LOCAL_LIVE_VIEW) {
         std::lock_guard<ffrt::mutex> lock(ReportLiveViewMessageMutex_);
@@ -525,7 +552,9 @@ void NotificationAnalyticsUtil::AddLiveViewSuccessNum(std::string bundle, int32_
     switch (status) {
         case LIVE_VIEW_CREATE:
             if (iter != liveViewMessages.end()) {
-                iter->second.successNum ++;
+                if (iter->second.successNum < INT32_MAX) {
+                    iter->second.successNum ++;
+                }
             } else {
                 ReportLiveViewMessage liveViewMessage;
                 liveViewMessage.FailedNum = 0;
@@ -545,7 +574,9 @@ void NotificationAnalyticsUtil::AddLiveViewFailedNum(std::string bundle, int32_t
     switch (status) {
         case LIVE_VIEW_CREATE:
             if (iter != liveViewMessages.end()) {
-                iter->second.FailedNum ++;
+                if (iter->second.FailedNum < INT32_MAX) {
+                    iter->second.FailedNum ++;
+                }
             } else {
                 ReportLiveViewMessage liveViewMessage;
                 liveViewMessage.FailedNum = 1;
@@ -563,7 +594,9 @@ void NotificationAnalyticsUtil::AddLocalLiveViewFailedNum(std::string bundle)
 {
     auto iter = liveViewMessages.find(bundle);
     if (iter != liveViewMessages.end()) {
-        iter->second.FailedNum ++;
+        if (iter->second.FailedNum < INT32_MAX) {
+            iter->second.FailedNum ++;
+        }
     } else {
         ReportLiveViewMessage liveViewMessage;
         liveViewMessage.FailedNum = 1;
@@ -577,7 +610,9 @@ void NotificationAnalyticsUtil::AddLocalLiveViewSuccessNum(std::string bundle)
 {
     auto iter = liveViewMessages.find(bundle);
     if (iter != liveViewMessages.end()) {
-        iter->second.successNum ++;
+        if (iter->second.successNum < INT32_MAX) {
+            iter->second.successNum ++;
+        }
     } else {
         ReportLiveViewMessage liveViewMessage;
         liveViewMessage.FailedNum = 0;
@@ -590,7 +625,7 @@ void NotificationAnalyticsUtil::AddLocalLiveViewSuccessNum(std::string bundle)
 void NotificationAnalyticsUtil::CreateLiveViewTimerExecute()
 {
     if (g_reportLiveViewFlag) {
-        ANS_LOGW("now has liveview message is reporting");
+        ANS_LOGW("liveviewReporting busy");
         return;
     }
     sptr<MiscServices::TimeServiceClient> timer = MiscServices::TimeServiceClient::GetInstance();
@@ -608,8 +643,15 @@ void NotificationAnalyticsUtil::CreateLiveViewTimerExecute()
     };
 
     liveViewTimeInfo->SetCallbackInfo(triggerFunc);
-    timer->StartTimer(reportLiveViewMessageTimerId_, NotificationAnalyticsUtil::GetCurrentTime() +
+    bool ret = timer->StartTimer(reportLiveViewMessageTimerId_, NotificationAnalyticsUtil::GetCurrentTime() +
         LIVEVIEW_REPORT_INTERVAL);
+    if (!ret) {
+        ANS_LOGE("StartTimer failed for liveview, will destroy and recreate timer");
+        timer->DestroyTimer(reportLiveViewMessageTimerId_);
+        reportLiveViewMessageTimerId_ = 0;
+        g_reportLiveViewFlag = false;
+        return;
+    }
     g_reportLiveViewFlag = true;
 }
 
@@ -641,14 +683,22 @@ void NotificationAnalyticsUtil::ExecuteLiveViewReport()
     sptr<MiscServices::TimeServiceClient> timer = MiscServices::TimeServiceClient::GetInstance();
     if (timer == nullptr) {
         ANS_LOGE("null timer");
+        g_reportLiveViewFlag = false;
         return;
     }
     auto triggerFunc = [] {
         ExecuteLiveViewReport();
     };
     liveViewTimeInfo->SetCallbackInfo(triggerFunc);
-    timer->StartTimer(reportLiveViewMessageTimerId_, NotificationAnalyticsUtil::GetCurrentTime() +
+    bool ret = timer->StartTimer(reportLiveViewMessageTimerId_, NotificationAnalyticsUtil::GetCurrentTime() +
         LIVEVIEW_REPORT_INTERVAL);
+    if (!ret) {
+        ANS_LOGE("StartTimer failed for liveview report, will destroy and recreate timer");
+        timer->DestroyTimer(reportLiveViewMessageTimerId_);
+        reportLiveViewMessageTimerId_ = 0;
+        g_reportLiveViewFlag = false;
+        return;
+    }
     g_reportLiveViewFlag = true;
 }
 
@@ -793,6 +843,15 @@ void __attribute__((weak)) NotificationAnalyticsUtil::ReportNotificationEvent(co
     if (!request->GetOwnerBundleName().empty()) {
         want.SetBundle(request->GetOwnerBundleName());
     }
+
+    if (request->GetUnifiedGroupInfo() != nullptr &&
+        request->GetUnifiedGroupInfo()->GetExtraInfo() != nullptr) {
+        std::shared_ptr<AAFwk::WantParams> extraInfo = request->GetUnifiedGroupInfo()->GetExtraInfo();
+        std::string pushType = extraInfo->GetWantParams("pushData").GetStringParam("pushType");
+        if (!pushType.empty()) {
+            want.SetParam("pushType", pushType);
+        }
+    }
     IN_PROCESS_CALL_WITHOUT_RET(AddListCache(want, eventCode));
 }
 
@@ -800,7 +859,7 @@ void __attribute__((weak)) NotificationAnalyticsUtil::ReportModifyEvent(
     const HaMetaMessage& message, bool unFlowControl)
 {
     if (!unFlowControl && !ReportFlowControl(MODIFY_ERROR_EVENT_CODE)) {
-        ANS_LOGI("Publish event failed, reason:%{public}s", message.Build().c_str());
+        ANS_LOGI("evtFail %{public}s", message.Build().c_str());
         return;
     }
     EventFwk::Want want;
@@ -808,7 +867,7 @@ void __attribute__((weak)) NotificationAnalyticsUtil::ReportModifyEvent(
     NotificationAnalyticsUtil::SetCommonWant(want, message, extraInfo);
 
     std::string bundle;
-    int32_t callingUid = IPCSkeleton::GetCallingUid();
+    int32_t callingUid = IPCSkeleton::GetCallingAppUid();
     std::shared_ptr<BundleManagerHelper> bundleManager = BundleManagerHelper::GetInstance();
     if (bundleManager != nullptr) {
         bundle = bundleManager->GetBundleNameByUid(callingUid);
@@ -845,7 +904,7 @@ void NotificationAnalyticsUtil::ReportPublishSuccessEvent(const sptr<Notificatio
     }
     ReportLiveViewNumber(request, ANS_CUSTOMIZE_CODE);
     if (!IsAllowedBundle(request)) {
-        ANS_LOGW("This Bundle not allowed.");
+        ANS_LOGW("bundleNotAllowed");
         return;
     }
  
@@ -902,11 +961,12 @@ std::string NotificationAnalyticsUtil::BuildAnsData(const sptr<NotificationReque
         static_cast<NotificationContent::Type>(request->GetNotificationType()), contentType);
     ansData["slotType"] = static_cast<int32_t>(slotType);
     ansData["contentType"] = std::to_string(static_cast<int32_t>(contentType));
-    ansData["reminderFlags"] = std::to_string(static_cast<int32_t>(request->GetFlags()->GetReminderFlags()));
-    uint32_t controlFlags = request->GetNotificationControlFlags();
     std::shared_ptr<NotificationFlags> tempFlags = request->GetFlags();
-    ansData["ControlFlags"] = SetControlFlags(tempFlags, controlFlags);
-    ansData["class"] = request->GetClassification();
+    uint32_t controlFlags = request->GetNotificationControlFlags();
+    if (tempFlags) {
+        ansData["reminderFlags"] = std::to_string(static_cast<int32_t>(request->GetFlags()->GetReminderFlags()));
+        ansData["ControlFlags"] = SetControlFlags(tempFlags, controlFlags);
+    }
     ansData["deviceStatus"] = GetDeviceStatus(request);
     auto now = std::chrono::duration_cast<std::chrono::milliseconds>(
     std::chrono::system_clock::now().time_since_epoch()).count();
@@ -1057,12 +1117,13 @@ std::string NotificationAnalyticsUtil::BuildExtraInfoWithReq(const HaMetaMessage
         static_cast<NotificationContent::Type>(request->GetNotificationType()), contentType);
     nlohmann::json reason;
     if (contentType == NotificationNapi::ContentType::NOTIFICATION_CONTENT_LIVE_VIEW) {
-        auto content = request->GetContent()->GetNotificationContent();
-        auto liveViewContent = std::static_pointer_cast<NotificationLiveViewContent>(content);
-        reason["status"] = static_cast<int32_t>(liveViewContent->GetLiveViewStatus());
-        if (liveViewContent->GetExtraInfo() != nullptr) {
-            reason["et"] = liveViewContent->GetExtraInfo()->GetStringParam("event");
-            reason["lt"] = liveViewContent->GetExtraInfo()->GetIntParam("LayoutData.layoutType", -1);
+        if (request->GetContent() != nullptr && request->GetContent()->GetNotificationContent() != nullptr) {
+            auto content = request->GetContent()->GetNotificationContent();
+            auto liveViewContent = std::static_pointer_cast<NotificationLiveViewContent>(content);
+            reason["status"] = static_cast<int32_t>(liveViewContent->GetLiveViewStatus());
+            if (liveViewContent->GetExtraInfo() != nullptr) {
+                reason["et"] = liveViewContent->GetExtraInfo()->GetStringParam("event");
+            }
         }
     }
 
@@ -1079,6 +1140,13 @@ std::string NotificationAnalyticsUtil::BuildExtraInfoWithReq(const HaMetaMessage
     reason["time"] = now;
 
     reason["traceId"] = GetTraceIdStr();
+    std::shared_ptr<AAFwk::WantParams> extendInfo = request->GetExtendInfo();
+    if (extendInfo != nullptr && extendInfo->HasParam("isShared")) {
+        auto ao = AAFwk::IInteger::Query(extendInfo->GetParam("isShared"));
+        if (ao != nullptr) {
+            reason["isShared"] = AAFwk::Integer::Unbox(ao);
+        }
+    }
     std::shared_ptr<AAFwk::WantParams> extraInfo = nullptr;
     if (request->GetUnifiedGroupInfo() != nullptr &&
         request->GetUnifiedGroupInfo()->GetExtraInfo() != nullptr) {
@@ -1094,11 +1162,9 @@ std::string NotificationAnalyticsUtil::BuildExtraInfoWithReq(const HaMetaMessage
     int32_t leftSpace = REASON_MAX_LENGTH - reasonFixedSize;
     if (leftSpace < 0) {
         std::string basicInfo = std::to_string(message.sceneId_) + MESSAGE_DELIMITER +
-            std::to_string(message.branchId_) + MESSAGE_DELIMITER +
-            std::to_string(message.errorCode_) + MESSAGE_DELIMITER +
-            std::to_string(now) + " Reason fixed size exceeds limit";
+            std::to_string(message.branchId_) + MESSAGE_DELIMITER + std::to_string(message.errorCode_) +
+            MESSAGE_DELIMITER + std::to_string(now) + " Reason fixed size exceeds limit";
         extraInfo->SetParam("reason", AAFwk::String::Box(basicInfo));
-        ANS_LOGD("%{public}s", basicInfo.c_str());
     } else {
         reason["detail"] = message.message_.substr(0, leftSpace);
         extraInfo->SetParam("reason",
@@ -1133,7 +1199,7 @@ void NotificationAnalyticsUtil::AddListCache(EventFwk::Want& want, int32_t event
     std::lock_guard<ffrt::mutex> lock(reportCacheMutex_);
     int32_t size = static_cast<int32_t>(reportCacheList.size());
     if (size >= REPORT_CACHE_MAX_SIZE) {
-        ANS_LOGW("list size is max");
+        ANS_LOGW("reportCacheFull");
         return;
     }
 
@@ -1425,6 +1491,11 @@ void NotificationAnalyticsUtil::ExecuteSuccessCacheList()
     }
 
     CheckBadgeReport();
+    StartSuccessReportTimer();
+}
+
+void NotificationAnalyticsUtil::StartSuccessReportTimer()
+{
     auto triggerFunc = [] {
         NotificationAnalyticsUtil::ExecuteSuccessCacheList();
     };
@@ -1435,8 +1506,15 @@ void NotificationAnalyticsUtil::ExecuteSuccessCacheList()
         ANS_LOGE("Failed to start timer due to get TimeServiceClient is null.");
         return;
     }
-    aggregateTimer->StartTimer(reportAggregateTimeId, NotificationAnalyticsUtil::GetCurrentTime() +
+    bool ret = aggregateTimer->StartTimer(reportAggregateTimeId, NotificationAnalyticsUtil::GetCurrentTime() +
         SUCCESS_REPORT_CACHE_INTERVAL_TIME * NotificationConstant::SECOND_TO_MS);
+    if (!ret) {
+        ANS_LOGE("StartTimer failed for success cache, will destroy and recreate timer");
+        aggregateTimer->DestroyTimer(reportAggregateTimeId);
+        reportAggregateTimeId = 0;
+        g_successReportFlag = false;
+        return;
+    }
     g_successReportFlag = true;
 }
 
@@ -1462,13 +1540,24 @@ void NotificationAnalyticsUtil::ExecuteCacheList()
         ANS_LOGE("null timer or reportTimerId");
         return;
     }
-    timer->StartTimer(reportTimerId, NotificationAnalyticsUtil::GetCurrentTime() +
+    bool ret = timer->StartTimer(reportTimerId, NotificationAnalyticsUtil::GetCurrentTime() +
         REPORT_CACHE_INTERVAL_TIME * NotificationConstant::SECOND_TO_MS);
+    if (!ret) {
+        ANS_LOGE("StartTimer failed, will destroy and recreate timer");
+        timer->DestroyTimer(reportTimerId);
+        reportTimerId = 0;
+        g_reportFlag = false;
+        return;
+    }
     g_reportFlag = true;
 }
 
 void NotificationAnalyticsUtil::ReportTriggerLiveView(const std::vector<std::string>& bundles)
 {
+    if (IS_OVERSEA_DEVICE) {
+        ANS_LOGD("Oversea device, skip ReportTriggerLiveView");
+        return;
+    }
     nlohmann::json dataArray = nlohmann::json::array();
     for (auto bundle : bundles) {
         dataArray.push_back(bundle);
@@ -1476,14 +1565,39 @@ void NotificationAnalyticsUtil::ReportTriggerLiveView(const std::vector<std::str
     ReportCustomizeInfo(dataArray, LIVEVIEW_TRIGGER_SUB_CODE);
 }
 
+void NotificationAnalyticsUtil::ReportVoiceBroadcastInfo(int32_t errorCode,
+    const std::string& hashCode, const std::string& externInfo)
+{
+    if (IS_OVERSEA_DEVICE) {
+        ANS_LOGD("Oversea device, skip ReportVoiceBroadcastInfo");
+        return;
+    }
+    nlohmann::json data;
+    data["errorCode"] = errorCode;
+    data["hashCode"] = hashCode;
+    data["externInfo"] = externInfo;
+    ReportCustomizeInfo(data, VOICE_BROADCAST_SUB_CODE);
+}
+
 void NotificationAnalyticsUtil::ReportCloneInfo(const NotificationCloneBundleInfo& cloneBundleInfo)
 {
     if (DelayedSingleton<NotificationConfigParse>::GetInstance()->IsReportTrustBundles(
         cloneBundleInfo.GetBundleName())) {
-        nlohmann::json data;
-        cloneBundleInfo.ToJson(data);
-        ReportCustomizeInfo(data, CLONE_SUB_CODE);
+        ReportCustomizeInfo(BuildCloneReportData(cloneBundleInfo), CLONE_SUB_CODE);
     }
+}
+
+nlohmann::json NotificationAnalyticsUtil::BuildCloneReportData(
+    const NotificationCloneBundleInfo& cloneBundleInfo)
+{
+    nlohmann::json data;
+    cloneBundleInfo.ToJson(data);
+    // Subscription infos (Bluetooth addresses) and the granted bundle list are clone payloads only:
+    // they are still backed up, restored and persisted, but must not be reported. The extension
+    // subscription switch (enableExtensionSubscription) is kept.
+    data.erase(CLONE_INFO_KEY_SUBSCRIPTION_INFO);
+    data.erase(CLONE_INFO_KEY_SUBSCRIPTION_BUNDLES);
+    return data;
 }
 
 void NotificationAnalyticsUtil::ReportCustomizeInfo(const nlohmann::json& data, int32_t subCode)
@@ -1533,6 +1647,10 @@ void NotificationAnalyticsUtil::CreateCleanExperDataTimerExecute()
     }
     if (g_cleanExperDataTimerId == 0) {
         g_cleanExperDataTimerId = timer->CreateTimer(cleanExperInfo);
+        if (g_cleanExperDataTimerId == 0) {
+            ANS_LOGE("CreateTimer failed for clean exper data");
+            return;
+        }
     }
 
     auto triggerFunc = [] {
@@ -1540,7 +1658,13 @@ void NotificationAnalyticsUtil::CreateCleanExperDataTimerExecute()
     };
 
     cleanExperInfo->SetCallbackInfo(triggerFunc);
-    timer->StartTimer(g_cleanExperDataTimerId, GetMsToNextMidnight());
+    bool startRet = timer->StartTimer(g_cleanExperDataTimerId, GetMsToNextMidnight());
+    if (!startRet) {
+        ANS_LOGE("StartTimer failed, will destroy clean exper data timer");
+        timer->DestroyTimer(g_cleanExperDataTimerId);
+        g_cleanExperDataTimerId = 0;
+        return;
+    }
 }
 
 void NotificationAnalyticsUtil::UpdateCleanExperDataTimer()
@@ -1621,6 +1745,10 @@ void NotificationAnalyticsUtil::ReportPublishFailedEvent(const HaMetaMessage& me
 
 void NotificationAnalyticsUtil::ReportSkipFailedEvent(const HaMetaMessage& message)
 {
+    if (IS_OVERSEA_DEVICE) {
+        ANS_LOGD("Oversea device, skip ReportSkipFailedEvent");
+        return;
+    }
     if (!ReportFlowControl(MODIFY_ERROR_EVENT_CODE)) {
         ANS_LOGE("Publish event failed, reason:%{public}s", message.Build().c_str());
         return;
@@ -1672,8 +1800,15 @@ bool NotificationAnalyticsUtil::CreateSlotTimerExecute(const std::vector<int32_t
     };
 
     slotTimeInfo->SetCallbackInfo(triggerFunc);
-    timer->StartTimer(reportSlotEnabledTimerId_, NotificationAnalyticsUtil::GetCurrentTime() +
+    bool ret = timer->StartTimer(reportSlotEnabledTimerId_, NotificationAnalyticsUtil::GetCurrentTime() +
         DEFAULT_ERROR_EVENT_TIME * NotificationConstant::SECOND_TO_MS);
+    if (!ret) {
+        ANS_LOGE("StartTimer failed for slot, will destroy and recreate timer");
+        timer->DestroyTimer(reportSlotEnabledTimerId_);
+        reportSlotEnabledTimerId_ = 0;
+        g_reportSlotFlag = false;
+        return false;
+    }
     g_reportSlotFlag = true;
     return true;
 }
@@ -1698,8 +1833,15 @@ void NotificationAnalyticsUtil::ExecuteSlotReportList()
     };
 
     slotTimeInfo->SetCallbackInfo(triggerFunc);
-    timer->StartTimer(reportSlotEnabledTimerId_, NotificationAnalyticsUtil::GetCurrentTime() +
+    bool ret = timer->StartTimer(reportSlotEnabledTimerId_, NotificationAnalyticsUtil::GetCurrentTime() +
         DEFAULT_ERROR_EVENT_TIME * NotificationConstant::SECOND_TO_MS);
+    if (!ret) {
+        ANS_LOGE("StartTimer failed for slot report, will destroy and recreate timer");
+        timer->DestroyTimer(reportSlotEnabledTimerId_);
+        reportSlotEnabledTimerId_ = 0;
+        g_reportSlotFlag = false;
+        return;
+    }
     g_reportSlotFlag = true;
 }
 
@@ -1799,14 +1941,15 @@ bool NotificationAnalyticsUtil::GetAllSlotMessageCache(const int32_t &userId)
 bool NotificationAnalyticsUtil::GetReportSlotMessage(std::string& budleEntryKey,
     std::string& budleEntryValue, ReportSlotMessage& reportSlotMessage, const int32_t &userId)
 {
-    std::string extracted;
-    std::regex pattern(SLOT_ENABLE_REG_PATTERN);
-    std::smatch matches;
-    if (std::regex_search(budleEntryKey, matches, pattern) && matches.size() > 1) {
-        extracted = matches[1].str();
-    } else {
+    const std::string prefix = "ans_bundle_";
+    const std::string suffix = "_slot_type_5_enabled";
+    if (budleEntryKey.size() <= prefix.size() + suffix.size() ||
+        budleEntryKey.compare(0, prefix.size(), prefix) != 0 ||
+        budleEntryKey.compare(budleEntryKey.size() - suffix.size(), suffix.size(), suffix) != 0) {
         return false;
     }
+    std::string extracted = budleEntryKey.substr(prefix.size(),
+        budleEntryKey.size() - prefix.size() - suffix.size());
 
     std::unordered_map<std::string, std::string> bundleInfoMap;
     auto res = NotificationPreferences::GetInstance()->GetBatchKvsFromDbContainsKey(

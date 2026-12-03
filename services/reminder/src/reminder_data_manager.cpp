@@ -37,6 +37,7 @@
 #include "common_event_manager.h"
 #include "ability_manager_client.h"
 #include "in_process_call_wrapper.h"
+
 #ifdef PLAYER_FRAMEWORK_ENABLE
 #include "audio_stream_info.h"
 #include "audio_session_manager.h"
@@ -53,9 +54,10 @@ const int INDEX_VALUE = 2;
 constexpr int8_t NORMAL_CALLBACK = 0;  // timer callback
 constexpr int8_t REISSUE_CALLBACK = 1;  // time change, boot complte callback
 constexpr int32_t FIRST_QUERY_DELAY = 5 * 1000 * 1000;  // 5s, ut: microsecond
+constexpr int32_t MAX_ONCE_TASK_SHOW_COUNT = 100;
 constexpr int64_t ONE_DAY_TIME = 24 * 60 * 60 * 1000;
 constexpr uint64_t NEXT_LOAD_TIME = 8 * 60 * 60 * 1000;  // 8h, ut: millisecond
-constexpr int32_t MAX_ONCE_TASK_SHOW_COUNT = 100;
+static constexpr uint64_t REMINDER_FDSAN_TAG = 0xC84;
 
 inline int64_t TimeDistance(int64_t first, int64_t last)
 {
@@ -132,6 +134,7 @@ ErrCode ReminderDataManager::CancelReminder(
         StopTimerLocked(TimerType::ALERTING_TIMER);
     }
     CancelNotification(reminder);
+    RemoveFromShowedReminders(reminder);
     RemoveReminderLocked(reminderId, false);
     StartRecentReminder();
     return ERR_OK;
@@ -364,6 +367,7 @@ void ReminderDataManager::OnUnlockScreen()
     bool expected = false;
     if (isScreenUnLocked_.compare_exchange_strong(expected, true)) {
         ANSR_LOGI("First unlock screen.");
+        ReminderDataShareHelper::GetInstance().StartDataExtension(ReminderCalendarShareTable::START_BY_BOOT_COMPLETE);
         ffrt::task_attr taskAttr;
         taskAttr.delay(FIRST_QUERY_DELAY);
         auto callback = []() {
@@ -409,6 +413,7 @@ void ReminderDataManager::OnUserSwitch(const int32_t& userId)
         ANSR_LOGE("Reminder service not ready.");
         return;
     }
+    isScreenUnLocked_ = false;
     auto callback = []() {
         auto manager = ReminderDataManager::GetInstance();
         if (manager == nullptr) {
@@ -525,6 +530,7 @@ void ReminderDataManager::CloseReminder(const OHOS::EventFwk::Want &want, bool c
         UpdateAppDatabase(reminder, ReminderRequest::ActionButtonType::CLOSE);
         CheckNeedNotifyStatus(reminder, ReminderRequest::ActionButtonType::CLOSE);
         CheckAndCloseShareReminder(reminder);
+        RefreshFormsByReminder(reminder, ReminderRequest::ActionButtonType::CLOSE);
     }
     StartRecentReminder();
 }
@@ -626,7 +632,9 @@ void ReminderDataManager::InitShareReminders(const bool registerObserver)
     std::vector<sptr<ReminderRequest>> extensionReminders;
     CheckReminderTime(immediatelyReminders, extensionReminders);
     ShowLimit limits;
-    HandleImmediatelyShow(immediatelyReminders, limits, false, true);
+    limits.isSlienceNotification = true;
+    limits.isUpdateDeliveryTime = false;
+    HandleImmediatelyShow(immediatelyReminders, limits);
     StartRecentReminder();
 }
 
@@ -699,8 +707,6 @@ void ReminderDataManager::UpdateAppDatabase(const sptr<ReminderRequest> &reminde
         return;
     }
     // gen uri equalTo valuesBucket
-    Uri uri(uriStr);
-
     DataShare::DataSharePredicates predicates;
     std::vector<std::string> equalToVector = ReminderRequest::StringSplit(
         actionButtonMap.at(actionButtonType).dataShareUpdate->equalTo, ReminderRequest::SEP_BUTTON_VALUE_TYPE);
@@ -712,6 +718,7 @@ void ReminderDataManager::UpdateAppDatabase(const sptr<ReminderRequest> &reminde
     GenValuesBucket(valuesBucket, valuesBucketVector);
 
     // update app store
+    Uri uri(actionButtonMap.at(actionButtonType).dataShareUpdate->uri);
     int retVal = dataShareHelper->Update(uri, predicates, valuesBucket);
     if (retVal > 0) {
         // update success
@@ -829,7 +836,8 @@ void ReminderDataManager::RefreshRemindersDueToSysTimeChange(uint8_t type)
     std::vector<sptr<ReminderRequest>> extensionReminders;
     RefreshRemindersLocked(type, showImmediately, extensionReminders);
     ShowLimit limits;
-    HandleImmediatelyShow(showImmediately, limits, true, false);
+    limits.isSysTimeChanged = true;
+    HandleImmediatelyShow(showImmediately, limits);
     HandleExtensionReminder(extensionReminders, REISSUE_CALLBACK);
     StartRecentReminder();
     StartLoadTimer();
@@ -950,6 +958,7 @@ void ReminderDataManager::ShowActiveReminder(const EventFwk::Want &want)
         return;
     }
     if (HandleSysTimeChange(reminder)) {
+        StartRecentReminder();
         return;
     }
     ReportTimerEvent(targetTime, false);
@@ -957,7 +966,8 @@ void ReminderDataManager::ShowActiveReminder(const EventFwk::Want &want)
     std::vector<sptr<ReminderRequest>> showImmediately;
     ShowActiveReminderExtendLocked(reminder->GetTriggerTimeInMilli(), showImmediately, extensionReminders);
     ShowLimit limits;
-    HandleImmediatelyShow(showImmediately, limits, false, false);
+    limits.checkIsShowing = false;
+    HandleImmediatelyShow(showImmediately, limits);
     HandleExtensionReminder(extensionReminders, NORMAL_CALLBACK);
     StartRecentReminder();
 }
@@ -1003,29 +1013,28 @@ void ReminderDataManager::ShowActiveReminderExtendLocked(const uint64_t triggerT
     }
 }
 
-void ReminderDataManager::ShowReminder(const sptr<ReminderRequest>& reminder, const bool isPlaySound,
-    const bool isSysTimeChanged, const bool isCloseDefaultSound, const bool isSlienceNotification)
+void ReminderDataManager::ShowReminder(const sptr<ReminderRequest>& reminder, const ShowLimit& limits)
 {
     int32_t reminderId = reminder->GetReminderId();
     bool isShare = reminder->IsShare();
     if (!IsAllowedNotify(reminder)) {
         ANSR_LOGE("Not allow to notify[%{public}s](%{public}d).",
             reminder->GetBundleName().c_str(), reminder->GetUid());
-        reminder->OnShow(false, isSysTimeChanged, false);
+        reminder->OnShow(false, limits.isSysTimeChanged, false);
         store_->UpdateOrInsert(reminder);
         return;
     }
     ReportSysEvent(reminder);
-    bool toPlaySound = isPlaySound && ShouldAlert(reminder) ? true : false;
-    reminder->OnShow(toPlaySound, isSysTimeChanged, true);
-    AddToShowedReminders(reminder);
     NotificationRequest notificationRequest(reminder->GetNotificationId());
     int32_t appIndex = ReminderBundleManagerHelper::GetInstance().GetAppIndexByUid(reminder->GetUid());
-    reminder->UpdateNotificationRequest(notificationRequest, false, appIndex);
+    reminder->UpdateNotificationRequest(notificationRequest, false, appIndex, limits.isUpdateDeliveryTime);
+    bool toPlaySound = limits.isPlaySound && ShouldAlert(reminder) ? true : false;
+    reminder->OnShow(toPlaySound, limits.isSysTimeChanged, true);
+    AddToShowedReminders(reminder);
     if (alertingReminderId_ != -1) {
         TerminateAlerting(alertingReminder_, "PlaySoundAndVibration");
     }
-    SlienceNotification(toPlaySound || isCloseDefaultSound, isSlienceNotification, notificationRequest);
+    SlienceNotification(toPlaySound || limits.isCloseDefaultSound, limits.isSlienceNotification, notificationRequest);
     ErrCode errCode = IN_PROCESS_CALL(NotificationHelper::PublishNotification(ReminderRequest::NOTIFICATION_LABEL,
         notificationRequest));
     if (errCode != ERR_OK) {
@@ -1079,6 +1088,7 @@ void ReminderDataManager::SnoozeReminder(const OHOS::EventFwk::Want &want)
     SnoozeReminderImpl(reminder);
     UpdateAppDatabase(reminder, ReminderRequest::ActionButtonType::SNOOZE);
     CheckNeedNotifyStatus(reminder, ReminderRequest::ActionButtonType::SNOOZE);
+    RefreshFormsByReminder(reminder, ReminderRequest::ActionButtonType::SNOOZE);
 }
 
 void ReminderDataManager::SnoozeReminderImpl(sptr<ReminderRequest> &reminder)
@@ -1118,6 +1128,7 @@ void ReminderDataManager::StartRecentReminder()
     sptr<ReminderRequest> reminder = GetRecentReminder();
     if (reminder == nullptr) {
         ANSR_LOGE("No reminder need to start");
+        StopTimerLocked(TimerType::TRIGGER_TIMER);
         SetActiveReminder(reminder);
         return;
     }
@@ -1185,7 +1196,7 @@ sptr<ReminderRequest> ReminderDataManager::GetRecentReminder()
 }
 
 void ReminderDataManager::HandleImmediatelyShow(std::vector<sptr<ReminderRequest>>& showImmediately,
-    ShowLimit& limits, const bool isSysTimeChanged, const bool isSlienceNotification, size_t index)
+    ShowLimit& limits, size_t index)
 {
     if (index >= showImmediately.size()) {
         return;
@@ -1201,12 +1212,12 @@ void ReminderDataManager::HandleImmediatelyShow(std::vector<sptr<ReminderRequest
             break;
         }
         ++index;
-        if ((*it)->IsShowing()) {
+        if (limits.checkIsShowing && (*it)->IsShowing()) {
             continue;
         }
         if (!CheckShowLimit(limits, (*it))) {
             std::lock_guard<std::mutex> lock(ReminderDataManager::MUTEX);
-            (*it)->OnShow(false, isSysTimeChanged, false);
+            (*it)->OnShow(false, limits.isSysTimeChanged, false);
             store_->UpdateOrInsert((*it));
             continue;
         }
@@ -1216,23 +1227,27 @@ void ReminderDataManager::HandleImmediatelyShow(std::vector<sptr<ReminderRequest
             limits.isAlerting = true;
         } else {
             std::lock_guard<std::mutex> lock(ReminderDataManager::MUTEX);
-            ShowReminder((*it), false, isSysTimeChanged, limits.isAlerting, isSlienceNotification);
+            limits.isPlaySound = false;
+            limits.isCloseDefaultSound = limits.isAlerting;
+            ShowReminder((*it), limits);
         }
     }
     if (playSoundReminder != nullptr) {
         std::lock_guard<std::mutex> lock(ReminderDataManager::MUTEX);
-        ShowReminder(playSoundReminder, true, isSysTimeChanged, true, isSlienceNotification);
+        limits.isPlaySound = true;
+        limits.isCloseDefaultSound = true;
+        ShowReminder(playSoundReminder, limits);
     }
     if (!needFfrtTask) {
         return;
     }
     ANSR_LOGI("Too many notifications need to be displayed, execute in batches.");
-    auto callback = [showImmediately, limits, isSysTimeChanged, isSlienceNotification, index]() mutable {
+    auto callback = [showImmediately, limits, index]() mutable {
         auto manager = ReminderDataManager::GetInstance();
         if (manager == nullptr) {
             return;
         }
-        manager->HandleImmediatelyShow(showImmediately, limits, isSysTimeChanged, isSlienceNotification, index);
+        manager->HandleImmediatelyShow(showImmediately, limits, index);
     };
     queue_->submit(callback);
 }
@@ -1324,7 +1339,9 @@ void ReminderDataManager::Init()
     std::vector<sptr<ReminderRequest>> extensionReminders;
     CheckReminderTime(immediatelyReminders, extensionReminders);
     ShowLimit limits;
-    HandleImmediatelyShow(immediatelyReminders, limits, false, true);
+    limits.isSlienceNotification = true;
+    limits.isUpdateDeliveryTime = false;
+    HandleImmediatelyShow(immediatelyReminders, limits);
     HandleExtensionReminder(extensionReminders, REISSUE_CALLBACK);
     StartRecentReminder();
     StartLoadTimer();
@@ -1360,7 +1377,7 @@ void ReminderDataManager::CheckReminderTime(std::vector<sptr<ReminderRequest>>& 
 {
     std::lock_guard<std::mutex> lock(ReminderDataManager::MUTEX);
     for (auto reminder : reminderVector_) {
-        if (reminder->GetReminderType() != ReminderRequest::ReminderType::CALENDAR) {
+        if (reminder->GetReminderType() == ReminderRequest::ReminderType::ALARM) {
             continue;
         }
 
@@ -1554,14 +1571,20 @@ void ReminderDataManager::PlaySoundAndVibrationLocked(const sptr<ReminderRequest
         systemSoundClient_ = Media::SystemSoundManagerFactory::CreateSystemSoundManager();
     }
     SetPlayerParam(reminder);
-    NotificationBundleOption option(reminder->GetBundleName(), reminder->GetUid());
+    std::string bundleName = reminder->GetBundleName();
+    bool isForbidden = ReminderBundleManagerHelper::GetInstance().CheckControlRule(reminder->GetUserId(),
+        reminder->GetUid(), bundleName);
+    bool isInDoNotDisturbMode = IsInDoNotDisturbMode(reminder->GetUserId(), reminder->GetUid(), bundleName);
+    NotificationBundleOption option(bundleName, reminder->GetUid());
     uint32_t slotFlag = 0;
     NotificationHelper::GetNotificationSlotFlagsAsBundle(option, slotFlag);
-    if (CheckSoundConfig(reminder, slotFlag)) {
+    int32_t isSilentEnabled = static_cast<int32_t>(NotificationConstant::SWITCH_STATE::SYSTEM_DEFAULT_OFF);
+    NotificationHelper::IsSilentReminderEnabled(option, isSilentEnabled);
+    if (CheckSoundConfig(isInDoNotDisturbMode, isSilentEnabled, slotFlag, isForbidden)) {
         soundPlayer_->PrepareAsync();
         soundPlayer_->Play();
     }
-    if (CheckVibrationConfig(slotFlag)) {
+    if (CheckVibrationConfig(reminder->GetUserId(), isInDoNotDisturbMode, isSilentEnabled, slotFlag, isForbidden)) {
         isVibration_ = true;
         StartVibration();
     }
@@ -1608,7 +1631,7 @@ void ReminderDataManager::StopSoundAndVibrationLocked(const sptr<ReminderRequest
     }
     if (isVibration_) {
         isVibration_ = false;
-        close(vibrationFd_);
+        fdsan_close_with_tag(vibrationFd_, REMINDER_FDSAN_TAG);
         vibrationFd_ = -1;
     }
 #endif
@@ -1831,7 +1854,7 @@ void ReminderDataManager::HandleCustomButtonClick(const OHOS::EventFwk::Want &wa
         return;
     }
     uint32_t specifyTokenId = static_cast<uint32_t>(IPCSkeleton::GetSelfTokenID());
-    int32_t result = client->StartAbilityOnlyUIAbility(abilityWant, nullptr, specifyTokenId);
+    int32_t result = client->StartAbilityOnlyUIAbility(abilityWant, nullptr, specifyTokenId, reminder->GetUserId());
     if (result != 0) {
         ANSR_LOGE("Start ability failed, result = %{public}d", result);
         return;
@@ -1870,7 +1893,7 @@ void ReminderDataManager::ClickReminder(const OHOS::EventFwk::Want &want)
         return;
     }
     uint32_t specifyTokenId = static_cast<uint32_t>(IPCSkeleton::GetSelfTokenID());
-    int32_t result = client->StartAbilityOnlyUIAbility(abilityWant, nullptr, specifyTokenId);
+    int32_t result = client->StartAbilityOnlyUIAbility(abilityWant, nullptr, specifyTokenId, reminder->GetUserId());
     if (result != 0) {
         ANSR_LOGE("Start ability failed, result = %{public}d", result);
     }
@@ -1954,12 +1977,15 @@ void ReminderDataManager::OnLanguageChanged()
         std::lock_guard<std::mutex> lock(ReminderDataManager::SHOW_MUTEX);
         showedReminder = showedReminderVector_;
     }
+    ShowLimit limits;
+    limits.isSlienceNotification = true;
+    limits.isUpdateDeliveryTime = false;
     for (auto it = showedReminder.begin(); it != showedReminder.end(); ++it) {
         if ((*it)->IsShare()) {
             continue;
         }
         std::lock_guard<std::mutex> lock(ReminderDataManager::MUTEX);
-        ShowReminder((*it), false, false, false, true);
+        ShowReminder((*it), limits);
     }
     ReminderDataShareHelper::GetInstance().StartDataExtension(ReminderCalendarShareTable::START_BY_LANGUAGE_CHANGE);
     ANSR_LOGD("end");
@@ -2067,7 +2093,10 @@ void ReminderDataManager::LoadShareReminders()
             calendar->Copy(iter->second);
             // In the logic of insertion or deletion, it can only be updated if the id changes.
             if ((*it)->IsShowing() && reminderId != iter->second->GetReminderId()) {
-                ShowReminder((*it), false, false, false, false);
+                ShowLimit limits;
+                limits.isSlienceNotification = true;
+                limits.isUpdateDeliveryTime = false;
+                ShowReminder((*it), limits);
             }
             reminders.erase(iter);
             ++it;

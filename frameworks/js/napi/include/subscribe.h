@@ -17,6 +17,7 @@
 
 #include "common.h"
 #include "notification_constant.h"
+#include "notification_switch_changed_callback_data.h"
 #include "enabled_silent_reminder_callback_data.h"
 #include "ffrt.h"
 
@@ -155,6 +156,16 @@ public:
         const std::shared_ptr<NotificationSortingMap> &sortingMap, int32_t deleteReason) override;
 
     /**
+     * @brief Callback when the notification switch is changed.
+     *
+     * @param callbackData Indicates the NotificationSwitchChangedCallbackData object.
+     * @syscap SystemCapability.Notification.Notification
+     * @since 26.0.0
+     */
+    virtual void OnNotificationSwitchChanged(
+        const std::shared_ptr<NotificationSwitchChangedCallbackData> &callbackData) override;
+
+    /**
      * @brief The callback function on the badge number changed.
      *
      * @param badgeData Indicates the BadgeNumberCallbackData object.
@@ -197,12 +208,23 @@ public:
     void ClearEnv();
 
     /**
+     * @brief Registers an env cleanup hook holding a strong reference to this
+     *        subscriber, so the hook never dangles. Idempotent per instance.
+     *
+     * @param env Indicates the environment that the API is invoked under.
+     */
+    void RegisterEnvCleanupHook(const napi_env &env);
+
+    /**
      * @brief delete the ref.
      *
      */
     void DeleteRef();
 
 private:
+    static void ClearEnvCallback(void *data);
+    void UnregisterEnvCleanupHook();
+    void UnsubscribeOnEnvCleanup();
     void SetCancelCallbackInfo(const napi_env &env, const napi_ref &ref);
     void SetConsumeCallbackInfo(const napi_env &env, const napi_ref &ref);
     void SetUpdateCallbackInfo(const napi_env &env, const napi_ref &ref);
@@ -220,6 +242,7 @@ private:
     void SetEnabledPriorityByBundleCallbackInfo(const napi_env &env, const napi_ref &ref);
     void SetSystemUpdateCallbackInfo(const napi_env &env, const napi_ref &ref);
     void SetEnabledSilentReminderCallbackInfo(const napi_env &env, const napi_ref &ref);
+    void SetNotificationSwitchChangedCallbackInfo(const napi_env &env, const napi_ref &ref);
 
     CallbackInfo GetCancelCallbackInfo();
     CallbackInfo GetConsumeCallbackInfo();
@@ -238,6 +261,7 @@ private:
     CallbackInfo GetBatchCancelCallbackInfo();
     CallbackInfo GetSystemUpdateCallbackInfo();
     CallbackInfo GetEnabledSilentReminderCallbackInfo();
+    CallbackInfo GetNotificationSwitchChangedCallbackInfo();
 
     void CallThreadSafeFunc(void *data);
     void SubDeleteRef();
@@ -246,6 +270,8 @@ private:
     ffrt::mutex tsfnMutex_;
     napi_threadsafe_function tsfn_ = nullptr;
     napi_env env_ = nullptr;
+    void *envCleanupHookData_ = nullptr;
+    ffrt::mutex callbackMutex_;
     CallbackInfo canceCallbackInfo_;
     CallbackInfo consumeCallbackInfo_;
     CallbackInfo updateCallbackInfo_;
@@ -263,6 +289,7 @@ private:
     CallbackInfo setBadgeEnabledCallbackInfo_;
     CallbackInfo batchCancelCallbackInfo_;
     CallbackInfo enabledSilentReminderCallbackInfo_;
+    CallbackInfo notificationSwitchChangedCallbackInfo_;
 };
 
 struct SubscriberInstancesInfo {
@@ -283,7 +310,7 @@ struct OperationInfo {
     int32_t operationType = NotificationConstant::DISTRIBUTE_JUMP_INVALID;
     std::string actionName;
     std::string userInput;
-    int32_t btnIndex;
+    int32_t btnIndex = 0;
 };
 
 struct AsyncOperationCallbackInfo {
@@ -312,6 +339,8 @@ napi_value Subscribe(napi_env env, napi_callback_info info);
 
 napi_value ParseParameters(const napi_env &env, const napi_callback_info &info,
     NotificationSubscribeInfo &subscriberInfo, std::shared_ptr<SubscriberInstance> &subscriber, napi_ref &callback);
+napi_value ParseParameters(const napi_env &env, const napi_callback_info &info,
+    NotificationSubscribeInfo &subscriberInfo, std::shared_ptr<SubscriberInstance> &subscriber);
 napi_value ParseParameters(const napi_env &env, const napi_callback_info &info, std::string &hashCode,
     napi_value& thisVar, OperationInfo& operationInfo);
 }  // namespace NotificationNapi

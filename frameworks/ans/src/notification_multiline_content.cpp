@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2021-2023 Huawei Device Co., Ltd.
+ * Copyright (c) 2021-2026 Huawei Device Co., Ltd.
  * Licensed under the Apache License, Version 2.0 (the "License");
  * you may not use this file except in compliance with the License.
  * You may obtain a copy of the License at
@@ -18,6 +18,8 @@
 #include <algorithm>
 
 #include "ans_log_wrapper.h"
+#include "ans_const_define.h"
+#include "notification_want_params_helper.h"
 
 namespace OHOS {
 namespace Notification {
@@ -69,6 +71,17 @@ std::vector<std::shared_ptr<AbilityRuntime::WantAgent::WantAgent>> NotificationM
     return lineWantAgents_;
 }
 
+void NotificationMultiLineContent::SetLineWantAgentStrs(
+    std::vector<std::string> lineWantAgentStrs)
+{
+    lineWantAgentStrs_ = lineWantAgentStrs;
+}
+ 
+std::vector<std::string> NotificationMultiLineContent::GetLineWantAgentStrs()
+{
+    return lineWantAgentStrs_;
+}
+
 std::string NotificationMultiLineContent::Dump()
 {
     std::string lines {};
@@ -95,6 +108,12 @@ bool NotificationMultiLineContent::ToJson(nlohmann::json &jsonObject) const
     jsonObject["expandedTitle"] = expandedTitle_;
     jsonObject["briefText"]     = briefText_;
     jsonObject["allLines"]      = nlohmann::json(allLines_);
+    std::vector<std::string> lineWantAgentStrs;
+    for (const auto &item : lineWantAgents_) {
+        std::string wantAgent = item ? NotificationWantParamsHelper::SerializeWantAgent(item) : "";
+        lineWantAgentStrs.push_back(wantAgent);
+    }
+    jsonObject["lineWantAgents"] = nlohmann::json(lineWantAgentStrs);
 
     return true;
 }
@@ -124,7 +143,21 @@ NotificationMultiLineContent *NotificationMultiLineContent::FromJson(const nlohm
     }
 
     if (jsonObject.find("allLines") != jsonEnd && jsonObject.at("allLines").is_array()) {
-        pContent->allLines_ = jsonObject.at("allLines").get<std::vector<std::string>>();
+        auto allLinesJson = jsonObject.at("allLines");
+        for (const auto &line : allLinesJson) {
+            if (line.is_string()) {
+                pContent->allLines_.push_back(line.get<std::string>());
+            }
+        }
+    }
+
+    if (jsonObject.find("lineWantAgents") != jsonEnd && jsonObject.at("lineWantAgents").is_array()) {
+        auto lineWantAgentsJson = jsonObject.at("lineWantAgents");
+        for (const auto &agent : lineWantAgentsJson) {
+            if (agent.is_string()) {
+                pContent->lineWantAgentStrs_.push_back(agent.get<std::string>());
+            }
+        }
     }
 
     return pContent;
@@ -152,7 +185,11 @@ bool NotificationMultiLineContent::Marshalling(Parcel &parcel) const
         return false;
     }
 
-    std::uint8_t lineWantAgentsLength = lineWantAgents_.size();
+    if (lineWantAgents_.size() > std::numeric_limits<std::uint8_t>::max()) {
+        ANS_LOGE("lineWantAgents size exceeds uint8_t max");
+        return false;
+    }
+    std::uint8_t lineWantAgentsLength = static_cast<std::uint8_t>(lineWantAgents_.size());
     if (!parcel.WriteUint8(lineWantAgentsLength)) {
         ANS_LOGE("Failed to write lineWantAgentsLength");
         return false;
@@ -207,6 +244,10 @@ bool NotificationMultiLineContent::ReadFromParcel(Parcel &parcel)
     for (std::uint8_t i = 0; i < lineWantAgentsLength; i++) {
         auto wantAgent = std::shared_ptr<AbilityRuntime::WantAgent::WantAgent>(
             parcel.ReadParcelable<AbilityRuntime::WantAgent::WantAgent>());
+        if (wantAgent == nullptr) {
+            ANS_LOGE("Failed to read wantAgent, index is %{public}u", i);
+            return false;
+        }
         lineWantAgents_.push_back(wantAgent);
     }
 

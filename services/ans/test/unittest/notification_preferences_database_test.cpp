@@ -19,11 +19,13 @@
 #define private public
 #define protected public
 #include "notification_preferences_database.h"
-#include "notification_rdb_data_mgr.h"
 #include "notification_preferences.h"
+#include "rdb_errno.h"
 #undef private
 #undef protected
+#include "ans_service_errors.h"
 #include "mock_os_account_manager.h"
+#include "notification_rdb_mgr.h"
 
 using namespace testing::ext;
 namespace OHOS {
@@ -465,7 +467,7 @@ HWTEST_F(NotificationPreferencesDatabaseTest, QueryStatisticsByBundle_00100, Fun
     EXPECT_TRUE(preferncesDB_->CheckRdbStore());
     int32_t recentCount = 0;
     int64_t lastTime = 0;
-    EXPECT_TRUE(preferncesDB_->QueryStatisticsByBundle(100, recentCount, lastTime));
+    EXPECT_TRUE(preferncesDB_->QueryStatisticsByBundle(100, 100, recentCount, lastTime));
 }
 
 /**
@@ -493,6 +495,21 @@ HWTEST_F(NotificationPreferencesDatabaseTest, PutBundlePropertyValueToDisturbeDB
 {
     NotificationPreferencesInfo::BundleInfo info;
     EXPECT_EQ(true, preferncesDB_->PutBundlePropertyValueToDisturbeDB(info));
+}
+
+/**
+ * @tc.name      : PutBundlePropertyValueToDisturbeDB_00200
+ * @tc.number    :
+ * @tc.desc      : Put bundle property value to disturbeDB when resolved userId is invalid, return is false.
+ */
+HWTEST_F(NotificationPreferencesDatabaseTest, PutBundlePropertyValueToDisturbeDB_00200, Function | SmallTest | Level1)
+{
+    NotificationPreferencesInfo::BundleInfo info;
+    info.SetBundleName(bundleName_);
+    info.SetBundleUid(bundleUid_);
+    MockOsAccountManager::MockGetOsAccountLocalIdFromUid(-1); // invalid userId (< 0)
+    EXPECT_EQ(false, preferncesDB_->PutBundlePropertyValueToDisturbeDB(info));
+    MockOsAccountManager::MockGetOsAccountLocalIdFromUid(100); // reset to default for subsequent tests
 }
 
 /**
@@ -1299,12 +1316,31 @@ HWTEST_F(NotificationPreferencesDatabaseTest, PutExtensionSubscriptionBundles_02
 /**
  * @tc.name      : GetAllNotificationEnabledBundles_00100
  * @tc.number    : GetAllNotificationEnabledBundles
- * @tc.desc      : Check func GetAllNotificationEnabledBundles, return true
+ * @tc.desc      : Check func GetAllNotificationEnabledBundles, return true after writing enabled data
  */
 HWTEST_F(NotificationPreferencesDatabaseTest, GetAllNotificationEnabledBundles_00100, Function | SmallTest | Level1)
 {
+    NotificationPreferencesInfo::BundleInfo bundleInfo;
+    bundleInfo.SetBundleName(bundleName_);
+    bundleInfo.SetBundleUid(bundleUid_);
+    ASSERT_TRUE(preferncesDB_->PutNotificationsEnabledForBundle(bundleInfo,
+        NotificationConstant::SWITCH_STATE::USER_MODIFIED_ON));
+
     std::vector<NotificationBundleOption> bundleOption;
     EXPECT_EQ(true, preferncesDB_->GetAllNotificationEnabledBundles(bundleOption));
+}
+
+/**
+ * @tc.name      : GetAllNotificationEnabledBundles_00500
+ * @tc.number    : GetAllNotificationEnabledBundles
+ * @tc.desc      : Check func GetAllNotificationEnabledBundles, return false when active userId is invalid (< 0)
+ */
+HWTEST_F(NotificationPreferencesDatabaseTest, GetAllNotificationEnabledBundles_00500, Function | SmallTest | Level1)
+{
+    std::vector<NotificationBundleOption> bundleOption;
+    MockOsAccountManager::MockGetForegroundOsAccountLocalId(-1); // invalid active userId
+    EXPECT_EQ(false, preferncesDB_->GetAllNotificationEnabledBundles(bundleOption));
+    MockOsAccountManager::MockGetForegroundOsAccountLocalId(100); // reset to default for subsequent tests
 }
 
 /**
@@ -1322,10 +1358,16 @@ HWTEST_F(NotificationPreferencesDatabaseTest, GetAllNotificationEnabledBundles_0
 /**
  * @tc.name      : GetAllNotificationEnabledBundles_00300
  * @tc.number    : GetAllNotificationEnabledBundles
- * @tc.desc      : Check func GetAllNotificationEnabledBundles, return true
+ * @tc.desc      : Check func GetAllNotificationEnabledBundles, return true after writing enabled data
  */
 HWTEST_F(NotificationPreferencesDatabaseTest, GetAllNotificationEnabledBundles_00300, Function | SmallTest | Level1)
 {
+    NotificationPreferencesInfo::BundleInfo bundleInfo;
+    bundleInfo.SetBundleName(bundleName_);
+    bundleInfo.SetBundleUid(bundleUid_);
+    ASSERT_TRUE(preferncesDB_->PutNotificationsEnabledForBundle(bundleInfo,
+        NotificationConstant::SWITCH_STATE::USER_MODIFIED_ON));
+
     std::vector<NotificationBundleOption> bundleOption;
     int32_t userId = 100;
     ASSERT_EQ(true, preferncesDB_->GetAllNotificationEnabledBundles(bundleOption, userId));
@@ -1461,6 +1503,32 @@ HWTEST_F(NotificationPreferencesDatabaseTest, GenerateBundleLablel_0200, TestSiz
     std::string deviceType = "test";
     auto res = preferncesDB_->GenerateBundleLablel(slotType, deviceType, userId);
     EXPECT_EQ(res, "enabledSlotDistributedNotification-test-0-100");
+}
+
+/**
+ * @tc.name: GenerateMaskedBundleLablel_0100
+ * @tc.desc: test GenerateMaskedBundleLablel masks only the deviceId segment
+ * @tc.type: FUNC
+ */
+HWTEST_F(NotificationPreferencesDatabaseTest, GenerateMaskedBundleLablel_0100, TestSize.Level1)
+{
+    std::string deviceType = "test";
+    std::string deviceId = "device_12345678";
+    auto ret = preferncesDB_->GenerateMaskedBundleLablel(deviceType, deviceId, userId);
+    EXPECT_EQ(ret, "enabledDistributedAuthStatus-test-de******78-100");
+}
+
+/**
+ * @tc.name: GenerateMaskedBundleLablel_0200
+ * @tc.desc: test GenerateMaskedBundleLablel with short deviceId
+ * @tc.type: FUNC
+ */
+HWTEST_F(NotificationPreferencesDatabaseTest, GenerateMaskedBundleLablel_0200, TestSize.Level1)
+{
+    std::string deviceType = "test";
+    std::string deviceId = "abcd";
+    auto ret = preferncesDB_->GenerateMaskedBundleLablel(deviceType, deviceId, userId);
+    EXPECT_EQ(ret, "enabledDistributedAuthStatus-test-a******-100");
 }
 
 /**
@@ -1987,8 +2055,8 @@ HWTEST_F(NotificationPreferencesDatabaseTest, ParseBundleFromDistureDB_0100, Tes
     std::unordered_map<std::string, std::string> values;
     values["test"] =  "test";
     preferncesDB_->ParseBundleFromDistureDB(preferencesInfo, values, userId);
-    EXPECT_EQ(1, preferencesInfo.infos_.size());
-    preferencesInfo.infos_.clear();
+    EXPECT_EQ(1, preferencesInfo.GetCacheSize());
+    preferencesInfo.ClearBundleInfo();
 }
 
 /**
@@ -2014,7 +2082,65 @@ HWTEST_F(NotificationPreferencesDatabaseTest, StringToVector_0200, TestSize.Leve
     std::string str = "1_2_3";
     std::vector<int64_t> data;
     preferncesDB_->StringToVector(str, data);
-    EXPECT_EQ(2, data.size());
+    EXPECT_EQ(3, data.size());
+    EXPECT_EQ(1, data[0]);
+    EXPECT_EQ(2, data[1]);
+    EXPECT_EQ(3, data[2]);
+}
+
+/**
+ * @tc.name: VectorToString_0100
+ * @tc.desc: test VectorToString format keeps trailing separator
+ * @tc.type: FUNC
+ */
+HWTEST_F(NotificationPreferencesDatabaseTest, VectorToString_0100, TestSize.Level1)
+{
+    std::vector<int64_t> empty;
+    EXPECT_EQ("", preferncesDB_->VectorToString(empty));
+
+    std::vector<int64_t> data = {1, 2, 3};
+    EXPECT_EQ("1_2_3_", preferncesDB_->VectorToString(data));
+}
+
+/**
+ * @tc.name: VectorToString_0200
+ * @tc.desc: test VectorToString renders int64_t without truncation
+ * @tc.type: FUNC
+ */
+HWTEST_F(NotificationPreferencesDatabaseTest, VectorToString_0200, TestSize.Level1)
+{
+    std::vector<int64_t> data = {5000000000LL};
+    EXPECT_EQ("5000000000_", preferncesDB_->VectorToString(data));
+}
+
+/**
+ * @tc.name: StringToVector_0300
+ * @tc.desc: test StringToVector does not crash on huge corrupt input
+ * @tc.type: FUNC
+ */
+HWTEST_F(NotificationPreferencesDatabaseTest, StringToVector_0300, TestSize.Level1)
+{
+    std::string huge(100000, '_');
+    std::vector<int64_t> data;
+    preferncesDB_->StringToVector(huge, data);
+    EXPECT_EQ(0, data.size());
+}
+
+/**
+ * @tc.name: StringToVector_0400
+ * @tc.desc: test StringToVector round-trips VectorToString for int64 values
+ * @tc.type: FUNC
+ */
+HWTEST_F(NotificationPreferencesDatabaseTest, StringToVector_0400, TestSize.Level1)
+{
+    std::vector<int64_t> in = {1, 2, 5000000000LL};
+    std::string str = preferncesDB_->VectorToString(in);
+    std::vector<int64_t> out;
+    preferncesDB_->StringToVector(str, out);
+    EXPECT_EQ(in.size(), out.size());
+    for (size_t i = 0; i < in.size(); ++i) {
+        EXPECT_EQ(in[i], out[i]);
+    }
 }
 
 /**
@@ -2362,78 +2488,6 @@ HWTEST_F(NotificationPreferencesDatabaseTest, SetBundleRemoveFlag_0207, TestSize
 
     EXPECT_FALSE(notificationPreferencesDatabase->SetBundleRemoveFlag(bundle,
         NotificationConstant::SlotType::LIVE_VIEW, 1));
-}
-
-/**
- * @tc.name: DelCloneProfileInfo_0205
- * @tc.desc: test DelCloneProfileInfo
- * @tc.type: FUNC
- */
-HWTEST_F(NotificationPreferencesDatabaseTest, DelCloneProfileInfo_0205, TestSize.Level1)
-{
-    NotificationBundleOption bundle1 = NotificationBundleOption("ohos.example.demo", 10000);
-    NotificationBundleOption bundle2 = NotificationBundleOption("ohos.example.demo", 10001);
-    std::vector<NotificationBundleOption> trustList;
-    trustList.push_back(bundle1);
-    trustList.push_back(bundle2);
-
-    // update profile1 and profile2
-    sptr<NotificationDoNotDisturbProfile> profile1 = new (std::nothrow) NotificationDoNotDisturbProfile();
-    profile1->SetProfileId(1);
-    profile1->SetProfileName("name1");
-    profile1->SetProfileTrustList(trustList);
-    sptr<NotificationDoNotDisturbProfile> profile2 = new (std::nothrow) NotificationDoNotDisturbProfile();
-    profile2->SetProfileId(2);
-    profile2->SetProfileName("name1");
-    profile2->SetProfileTrustList(trustList);
-    std::vector<sptr<NotificationDoNotDisturbProfile>> profileInfo;
-    profileInfo.push_back(profile1);
-    profileInfo.push_back(profile2);
-    bool result = preferncesDB_->UpdateBatchCloneProfileInfo(100, profileInfo);
-    EXPECT_EQ(result, true);
-    // delete profile1
-    result = preferncesDB_->DelCloneProfileInfo(100, profile1);
-    EXPECT_EQ(result, true);
-    std::vector<sptr<NotificationDoNotDisturbProfile>> tmpProfilesInfo;
-    preferncesDB_->GetAllCloneProfileInfo(100, tmpProfilesInfo);
-    EXPECT_EQ((int32_t)tmpProfilesInfo.size(), 1);
-
-    std::vector<sptr<NotificationDoNotDisturbProfile>> deleteProfileInfo;
-    deleteProfileInfo.push_back(profile2);
-    result = preferncesDB_->DelBatchCloneProfileInfo(100, deleteProfileInfo);
-    EXPECT_EQ(result, true);
-}
-
-HWTEST_F(NotificationPreferencesDatabaseTest, DelCloneProfileInfo_0206, TestSize.Level1)
-{
-    std::shared_ptr<NotificationPreferencesDatabase> notificationPreferencesDatabase =
-        std::make_shared<NotificationPreferencesDatabase>();
-    notificationPreferencesDatabase->rdbDataManager_ = nullptr;
-    NotificationBundleOption bundle1 = NotificationBundleOption("ohos.example.demo", 10000);
-    NotificationBundleOption bundle2 = NotificationBundleOption("ohos.example.demo", 10001);
-    std::vector<NotificationBundleOption> trustList;
-    trustList.push_back(bundle1);
-    trustList.push_back(bundle2);
-
-    // update profile1 and profile2
-    sptr<NotificationDoNotDisturbProfile> profile1 = new (std::nothrow) NotificationDoNotDisturbProfile();
-    profile1->SetProfileId(1);
-    profile1->SetProfileName("name1");
-    profile1->SetProfileTrustList(trustList);
-
-    // delete profile1
-    EXPECT_FALSE(notificationPreferencesDatabase->DelCloneProfileInfo(100, profile1));
-}
-
-HWTEST_F(NotificationPreferencesDatabaseTest, DelBatchCloneProfileInfo_0206, TestSize.Level1)
-{
-    std::shared_ptr<NotificationPreferencesDatabase> notificationPreferencesDatabase =
-        std::make_shared<NotificationPreferencesDatabase>();
-    notificationPreferencesDatabase->rdbDataManager_ = nullptr;
-
-    // delete profile1
-    std::vector<sptr<NotificationDoNotDisturbProfile>> deleteProfileInfo;
-    EXPECT_FALSE(notificationPreferencesDatabase->DelBatchCloneProfileInfo(100, deleteProfileInfo));
 }
 
 /**
@@ -2849,6 +2903,46 @@ HWTEST_F(NotificationPreferencesDatabaseTest, RemoveEnabledDbByBundleName_0100, 
     EXPECT_FALSE(notificationPreferencesDatabase->RemoveEnabledDbByBundleName(bundleName, uid));
 }
 
+/**
+ * @tc.name      : RemoveEnabledDbByBundleName_0200
+ * @tc.desc      : Remove enabled db by clone bundle uid should not delete the main bundle's
+ *                 distributed collaboration switch data (same bundle name, different uid).
+ * @tc.type      : FUNC
+ */
+HWTEST_F(NotificationPreferencesDatabaseTest, RemoveEnabledDbByBundleName_0200, TestSize.Level1)
+{
+    const std::string cloneBundleName = "com.test.clone.bundle";
+    const int32_t mainUid = 20020001;
+    const int32_t cloneUid = 20020002;
+    const std::string deviceType = NotificationConstant::PAD_DEVICE_TYPE;
+
+    NotificationPreferencesInfo::BundleInfo mainBundle;
+    mainBundle.SetBundleName(cloneBundleName);
+    mainBundle.SetBundleUid(mainUid);
+    NotificationPreferencesInfo::BundleInfo cloneBundle;
+    cloneBundle.SetBundleName(cloneBundleName);
+    cloneBundle.SetBundleUid(cloneUid);
+
+    ASSERT_TRUE(preferncesDB_->PutDistributedEnabledForBundle(deviceType, true, mainBundle,
+        NotificationConstant::SWITCH_STATE::USER_MODIFIED_OFF));
+    ASSERT_TRUE(preferncesDB_->PutDistributedEnabledForBundle(deviceType, true, cloneBundle,
+        NotificationConstant::SWITCH_STATE::USER_MODIFIED_OFF));
+
+    EXPECT_TRUE(preferncesDB_->RemoveEnabledDbByBundleName(cloneBundleName, cloneUid));
+
+    int32_t mainEnabled = -1;
+    ASSERT_TRUE(preferncesDB_->GetDistributedEnabledForBundle(deviceType, true, mainBundle, mainEnabled));
+    EXPECT_EQ(static_cast<NotificationConstant::SWITCH_STATE>(mainEnabled),
+        NotificationConstant::SWITCH_STATE::USER_MODIFIED_OFF);
+
+    int32_t cloneEnabled = -1;
+    ASSERT_TRUE(preferncesDB_->GetDistributedEnabledForBundle(deviceType, true, cloneBundle, cloneEnabled));
+    EXPECT_NE(static_cast<NotificationConstant::SWITCH_STATE>(cloneEnabled),
+        NotificationConstant::SWITCH_STATE::USER_MODIFIED_OFF);
+
+    preferncesDB_->RemoveEnabledDbByBundleName(cloneBundleName, mainUid);
+}
+
 HWTEST_F(NotificationPreferencesDatabaseTest, SetKvToDb_0100, TestSize.Level1)
 {
     std::shared_ptr<NotificationPreferencesDatabase> notificationPreferencesDatabase =
@@ -3010,6 +3104,108 @@ HWTEST_F(NotificationPreferencesDatabaseTest, GetAllDistribuedEnabledBundles_010
     std::vector<NotificationBundleOption> bundles;
 
     EXPECT_FALSE(notificationPreferencesDatabase->GetAllDistribuedEnabledBundles(userId, deviceType, bundles));
+}
+
+namespace {
+size_t CountBundleOption(const std::vector<NotificationBundleOption> &bundles,
+    const std::string &bundleName, const int32_t uid)
+{
+    size_t count = 0;
+    for (const auto &bundle : bundles) {
+        if (bundle.GetBundleName() == bundleName && bundle.GetUid() == uid) {
+            count++;
+        }
+    }
+    return count;
+}
+}
+
+/**
+ * @tc.name      : GetAllDistribuedEnabledBundles_0200
+ * @tc.desc      : Test GetAllDistribuedEnabledBundles parses well-formed keys, skips disabled
+ *                 or non-numeric values, and filters keys by deviceType.
+ */
+HWTEST_F(NotificationPreferencesDatabaseTest, GetAllDistribuedEnabledBundles_0200, Function | SmallTest | Level1)
+{
+    const int32_t testUserId = 13579;
+    const std::string deviceType = "testDeviceType0200";
+    ASSERT_TRUE(preferncesDB_->CheckRdbStore());
+    ASSERT_NE(preferncesDB_->rdbDataManager_, nullptr);
+    EXPECT_EQ(preferncesDB_->rdbDataManager_->InsertData(
+        "enabledDistributedNotification-bundleA-2001-testDeviceType0200", "1", testUserId), NativeRdb::E_OK);
+    EXPECT_EQ(preferncesDB_->rdbDataManager_->InsertData(
+        "enabledDistributedNotification-bundleB-2002-testDeviceType0200", "0", testUserId), NativeRdb::E_OK);
+    EXPECT_EQ(preferncesDB_->rdbDataManager_->InsertData(
+        "enabledDistributedNotification-bundleC-2003-testDeviceType0200", "abc", testUserId), NativeRdb::E_OK);
+    EXPECT_EQ(preferncesDB_->rdbDataManager_->InsertData(
+        "enabledDistributedNotification-bundleE-2006-otherDeviceType0200", "1", testUserId), NativeRdb::E_OK);
+
+    std::vector<NotificationBundleOption> bundles;
+    EXPECT_TRUE(preferncesDB_->GetAllDistribuedEnabledBundles(testUserId, deviceType, bundles));
+    EXPECT_EQ(1u, CountBundleOption(bundles, "bundleA", 2001));
+    EXPECT_EQ(0u, CountBundleOption(bundles, "bundleB", 2002));
+    EXPECT_EQ(0u, CountBundleOption(bundles, "bundleC", 2003));
+    EXPECT_EQ(0u, CountBundleOption(bundles, "bundleE", 2006));
+
+    EXPECT_EQ(preferncesDB_->rdbDataManager_->DropUserTable(testUserId), NativeRdb::E_OK);
+}
+
+/**
+ * @tc.name      : GetAllDistribuedEnabledBundles_0300
+ * @tc.desc      : Test GetAllDistribuedEnabledBundles skips corrupted keys whose token count
+ *                 is less than DISTRIBUTED_KEY_NUM, no out-of-bound access occurs.
+ */
+HWTEST_F(NotificationPreferencesDatabaseTest, GetAllDistribuedEnabledBundles_0300, Function | SmallTest | Level1)
+{
+    const int32_t testUserId = 13580;
+    const std::string deviceType = "testDeviceType0300";
+    ASSERT_TRUE(preferncesDB_->CheckRdbStore());
+    ASSERT_NE(preferncesDB_->rdbDataManager_, nullptr);
+    // token num is 2, tail token equals deviceType
+    EXPECT_EQ(preferncesDB_->rdbDataManager_->InsertData(
+        "enabledDistributedNotification-testDeviceType0300", "1", testUserId), NativeRdb::E_OK);
+    // token num is 3, tail token equals deviceType
+    EXPECT_EQ(preferncesDB_->rdbDataManager_->InsertData(
+        "enabledDistributedNotification-bundleD-testDeviceType0300", "1", testUserId), NativeRdb::E_OK);
+    // token num is 1, tail token equals deviceType
+    EXPECT_EQ(preferncesDB_->rdbDataManager_->InsertData(
+        "enabledDistributedNotification-", "1", testUserId), NativeRdb::E_OK);
+
+    std::vector<NotificationBundleOption> bundles;
+    EXPECT_TRUE(preferncesDB_->GetAllDistribuedEnabledBundles(
+        testUserId, "enabledDistributedNotification", bundles));
+    EXPECT_TRUE(bundles.empty());
+    bundles.clear();
+    EXPECT_TRUE(preferncesDB_->GetAllDistribuedEnabledBundles(testUserId, deviceType, bundles));
+    EXPECT_TRUE(bundles.empty());
+
+    EXPECT_EQ(preferncesDB_->rdbDataManager_->DropUserTable(testUserId), NativeRdb::E_OK);
+}
+
+/**
+ * @tc.name      : GetAllDistribuedEnabledBundles_0400
+ * @tc.desc      : Test GetAllDistribuedEnabledBundles skips keys whose token count is not
+ *                 exactly DISTRIBUTED_KEY_NUM (e.g. bundle name contains '-'), no matter
+ *                 whether the tail token matches deviceType.
+ */
+HWTEST_F(NotificationPreferencesDatabaseTest, GetAllDistribuedEnabledBundles_0400, Function | SmallTest | Level1)
+{
+    const int32_t testUserId = 13581;
+    const std::string deviceType = "testDeviceType0400";
+    ASSERT_TRUE(preferncesDB_->CheckRdbStore());
+    ASSERT_NE(preferncesDB_->rdbDataManager_, nullptr);
+    // token num is 5 (bundle name contains '-'), tail token equals deviceType
+    EXPECT_EQ(preferncesDB_->rdbDataManager_->InsertData(
+        "enabledDistributedNotification-my-bundle-2004-testDeviceType0400", "1", testUserId), NativeRdb::E_OK);
+    // token num is 5, tail token does not equal deviceType
+    EXPECT_EQ(preferncesDB_->rdbDataManager_->InsertData(
+        "enabledDistributedNotification-my-bundle-2005-otherDeviceType0400", "1", testUserId), NativeRdb::E_OK);
+
+    std::vector<NotificationBundleOption> bundles;
+    EXPECT_TRUE(preferncesDB_->GetAllDistribuedEnabledBundles(testUserId, deviceType, bundles));
+    EXPECT_TRUE(bundles.empty());
+
+    EXPECT_EQ(preferncesDB_->rdbDataManager_->DropUserTable(testUserId), NativeRdb::E_OK);
 }
 
 HWTEST_F(NotificationPreferencesDatabaseTest, SetHashCodeRule_0100, TestSize.Level1)
@@ -3261,7 +3457,9 @@ HWTEST_F(NotificationPreferencesDatabaseTest, SetHashCodeRule_0200, TestSize.Lev
  */
 HWTEST_F(NotificationPreferencesDatabaseTest, HandleDataBaseMap_0200, TestSize.Level1)
 {
+    // resolved userId == currentUserId(101): all three enabled bundles match the current user
     MockOsAccountManager::MockGetForegroundOsAccountLocalId(101);
+    MockOsAccountManager::MockGetOsAccountLocalIdFromUid(101);
     std::unordered_map<std::string, std::string> datas;
     std::vector<NotificationBundleOption> bundleOption;
     datas.insert({"ans_bundle_ohos_test_demo12410001_name", "ohos_test_demo"});
@@ -3277,16 +3475,18 @@ HWTEST_F(NotificationPreferencesDatabaseTest, HandleDataBaseMap_0200, TestSize.L
     datas.insert({"ans_bundle_oho_test_demo20220018_uid", "20220018"});
 
     preferncesDB_->HandleDataBaseMap(datas, bundleOption);
-    ASSERT_EQ(bundleOption.size(), 2);
+    ASSERT_EQ(bundleOption.size(), 3);
 
     datas.clear();
     bundleOption.clear();
+    // resolved userId(101) != currentUserId(100) and not in (0, 100): bundle filtered out
     MockOsAccountManager::MockGetForegroundOsAccountLocalId(100);
     datas.insert({"ans_bundle_oh_test_demo10001_name", "oh_test_demo"});
     datas.insert({"ans_bundle_oh_test_demo10001_enabledNotification", "1"});
     datas.insert({"ans_bundle_oh_test_demo10001_uid", "10001"});
     preferncesDB_->HandleDataBaseMap(datas, bundleOption);
-    ASSERT_EQ(bundleOption.size(), 1);
+    ASSERT_EQ(bundleOption.size(), 0);
+    MockOsAccountManager::MockGetOsAccountLocalIdFromUid(100); // reset to default for subsequent tests
 }
 
 /**
@@ -3302,7 +3502,7 @@ HWTEST_F(NotificationPreferencesDatabaseTest, GetDistributedEnabledForBundle_100
     auto ret = preferncesDB_->PutDistributedEnabledForBundle("tablet", true, bundleInfo,
         NotificationConstant::SWITCH_STATE::USER_MODIFIED_ON);
     ASSERT_EQ(ret, true);
-    ret = preferncesDB_->PutDistributedEnabledForBundle("tablet", true, bundleInfo,
+    ret = preferncesDB_->PutDistributedEnabledForBundle("tablet", false, bundleInfo,
         NotificationConstant::SWITCH_STATE::USER_MODIFIED_ON);
     ASSERT_EQ(ret, true);
  
@@ -3417,5 +3617,1131 @@ HWTEST_F(NotificationPreferencesDatabaseTest, ParseDistributedInfoFromDB_0300, T
     std::string bundleKey = preferncesDB_->GenerateBundleLablel(bundleInfo);
     preferncesDB_->RemoveBundleFromDisturbeDB(bundleKey, bundleInfo.GetBundleUid());
 }
+
+/**
+ * @tc.name: SetNotificationSwitch_00100
+ * @tc.desc: Test SetNotificationSwitch with valid parameters, expect true
+ * @tc.type: FUNC
+ */
+HWTEST_F(NotificationPreferencesDatabaseTest, SetNotificationSwitch_00100, Function | SmallTest | Level1)
+{
+    std::string switchName = "DEAL";
+    NotificationConstant::SWITCH_STATE state = NotificationConstant::SWITCH_STATE::USER_MODIFIED_ON;
+    int32_t userId = 100;
+    bool ret = preferncesDB_->SetNotificationSwitch(switchName, state, userId);
+    EXPECT_TRUE(ret);
+}
+
+/**
+ * @tc.name: SetNotificationSwitch_00200
+ * @tc.desc: Test SetNotificationSwitch with different SWITCH_STATE values, expect true
+ * @tc.type: FUNC
+ */
+HWTEST_F(NotificationPreferencesDatabaseTest, SetNotificationSwitch_00200, Function | SmallTest | Level1)
+{
+    std::string switchName = "LOGISTICS";
+    NotificationConstant::SWITCH_STATE stateOn = NotificationConstant::SWITCH_STATE::USER_MODIFIED_ON;
+    NotificationConstant::SWITCH_STATE stateOff = NotificationConstant::SWITCH_STATE::USER_MODIFIED_OFF;
+    int32_t userId = 100;
+    EXPECT_TRUE(preferncesDB_->SetNotificationSwitch(switchName, stateOn, userId));
+    EXPECT_TRUE(preferncesDB_->SetNotificationSwitch(switchName, stateOff, userId));
+}
+
+/**
+ * @tc.name: SetNotificationSwitch_00300
+ * @tc.desc: Test SetNotificationSwitch when rdbDataManager_ is nullptr, expect false
+ * @tc.type: FUNC
+ */
+HWTEST_F(NotificationPreferencesDatabaseTest, SetNotificationSwitch_00300, Function | SmallTest | Level1)
+{
+    std::shared_ptr<NotificationPreferencesDatabase> notificationPreferencesDatabase =
+        std::make_shared<NotificationPreferencesDatabase>();
+    notificationPreferencesDatabase->rdbDataManager_ = nullptr;
+    std::string switchName = "DEAL";
+    NotificationConstant::SWITCH_STATE state = NotificationConstant::SWITCH_STATE::USER_MODIFIED_ON;
+    int32_t userId = 100;
+    bool ret = notificationPreferencesDatabase->SetNotificationSwitch(switchName, state, userId);
+    EXPECT_FALSE(ret);
+}
+
+/**
+ * @tc.name: GetNotificationSwitch_00100
+ * @tc.desc: Test GetNotificationSwitch after SetNotificationSwitch, verify state matches
+ * @tc.type: FUNC
+ */
+HWTEST_F(NotificationPreferencesDatabaseTest, GetNotificationSwitch_00100, Function | SmallTest | Level1)
+{
+    std::string switchName = "DEAL";
+    NotificationConstant::SWITCH_STATE setState = NotificationConstant::SWITCH_STATE::USER_MODIFIED_ON;
+    int32_t userId = 100;
+    EXPECT_TRUE(preferncesDB_->SetNotificationSwitch(switchName, setState, userId));
+
+    NotificationConstant::SWITCH_STATE getState = NotificationConstant::SWITCH_STATE::SYSTEM_DEFAULT_OFF;
+    bool ret = preferncesDB_->GetNotificationSwitch(switchName, userId, getState);
+    EXPECT_TRUE(ret);
+    EXPECT_EQ(getState, NotificationConstant::SWITCH_STATE::USER_MODIFIED_ON);
+}
+
+/**
+ * @tc.name: GetNotificationSwitch_00200
+ * @tc.desc: Test GetNotificationSwitch when switch not set, verify default state SYSTEM_DEFAULT_ON
+ * @tc.type: FUNC
+ */
+HWTEST_F(NotificationPreferencesDatabaseTest, GetNotificationSwitch_00200, Function | SmallTest | Level1)
+{
+    std::string switchName = "NOT_SET_SWITCH";
+    int32_t userId = 100;
+    NotificationConstant::SWITCH_STATE getState = NotificationConstant::SWITCH_STATE::SYSTEM_DEFAULT_OFF;
+    bool ret = preferncesDB_->GetNotificationSwitch(switchName, userId, getState);
+    EXPECT_TRUE(ret);
+    EXPECT_EQ(getState, NotificationConstant::SWITCH_STATE::SYSTEM_DEFAULT_ON);
+}
+
+/**
+ * @tc.name: GetAllNotificationSwitchInfo_00100
+ * @tc.desc: Test GetAllNotificationSwitchInfo with valid userId, expect true
+ * @tc.type: FUNC
+ */
+HWTEST_F(NotificationPreferencesDatabaseTest, GetAllNotificationSwitchInfo_00100, Function | SmallTest | Level1)
+{
+    int32_t userId = 100;
+    std::unordered_map<std::string, std::string> notificationSwitchInfos;
+    bool ret = preferncesDB_->GetAllNotificationSwitchInfo(userId, notificationSwitchInfos);
+    EXPECT_TRUE(ret);
+}
+
+/**
+ * @tc.name: GetAllNotificationSwitchInfo_00200
+ * @tc.desc: Test GetAllNotificationSwitchInfo after setting switches, verify data exists
+ * @tc.type: FUNC
+ */
+HWTEST_F(NotificationPreferencesDatabaseTest, GetAllNotificationSwitchInfo_00200, Function | SmallTest | Level1)
+{
+    std::string switchName = "DEAL";
+    NotificationConstant::SWITCH_STATE state = NotificationConstant::SWITCH_STATE::USER_MODIFIED_ON;
+    int32_t userId = 100;
+    EXPECT_TRUE(preferncesDB_->SetNotificationSwitch(switchName, state, userId));
+
+    std::unordered_map<std::string, std::string> notificationSwitchInfos;
+    bool ret = preferncesDB_->GetAllNotificationSwitchInfo(userId, notificationSwitchInfos);
+    EXPECT_TRUE(ret);
+}
+
+/**
+ * @tc.name      : GetEnabledForBundleSlots_00100
+ * @tc.number    : GetEnabledForBundleSlots_00100
+ * @tc.desc      : Test GetEnabledForBundleSlots with empty bundleOptions, return false.
+ */
+HWTEST_F(NotificationPreferencesDatabaseTest, GetEnabledForBundleSlots_00100, Function | SmallTest | Level1)
+{
+    std::vector<sptr<NotificationBundleOption>> bundleOptions;
+    int32_t slotType = static_cast<int32_t>(NotificationConstant::SlotType::SOCIAL_COMMUNICATION);
+    std::map<sptr<NotificationBundleOption>, bool> slotEnabled;
+    EXPECT_FALSE(preferncesDB_->GetEnabledForBundleSlots(bundleOptions, slotType, slotEnabled, 0));
+    EXPECT_EQ(0u, slotEnabled.size());
+}
+
+/**
+ * @tc.name      : GetEnabledForBundleSlots_00200
+ * @tc.number    : GetEnabledForBundleSlots_00200
+ * @tc.desc      : Test GetEnabledForBundleSlots with null bundle option in vector, skipped and returns true.
+ */
+HWTEST_F(NotificationPreferencesDatabaseTest, GetEnabledForBundleSlots_00200, Function | SmallTest | Level1)
+{
+    std::vector<sptr<NotificationBundleOption>> bundleOptions;
+    bundleOptions.push_back(nullptr);
+    int32_t slotType = static_cast<int32_t>(NotificationConstant::SlotType::SOCIAL_COMMUNICATION);
+    std::map<sptr<NotificationBundleOption>, bool> slotEnabled;
+    EXPECT_TRUE(preferncesDB_->GetEnabledForBundleSlots(bundleOptions, slotType, slotEnabled, 0));
+    EXPECT_EQ(0u, slotEnabled.size());
+}
+
+/**
+ * @tc.name      : GetEnabledForBundleSlots_00300
+ * @tc.number    : GetEnabledForBundleSlots_00300
+ * @tc.desc      : Test GetEnabledForBundleSlots with null rdbDataManager, return false.
+ */
+HWTEST_F(NotificationPreferencesDatabaseTest, GetEnabledForBundleSlots_00300, Function | SmallTest | Level1)
+{
+    preferncesDB_->rdbDataManager_ = nullptr;
+    std::vector<sptr<NotificationBundleOption>> bundleOptions;
+    bundleOptions.push_back(new NotificationBundleOption("bundleNullRdb", 1001));
+    int32_t slotType = static_cast<int32_t>(NotificationConstant::SlotType::SOCIAL_COMMUNICATION);
+    std::map<sptr<NotificationBundleOption>, bool> slotEnabled;
+    EXPECT_FALSE(preferncesDB_->GetEnabledForBundleSlots(bundleOptions, slotType, slotEnabled, 0));
+    EXPECT_EQ(0u, slotEnabled.size());
+}
+
+/**
+ * @tc.name      : GetEnabledForBundleSlots_00400
+ * @tc.number    : GetEnabledForBundleSlots_00400
+ * @tc.desc      : Test GetEnabledForBundleSlots end-to-end: slot enabled=true/false/missing(excluded).
+ *                 Verify ARCH-DEC-008: bundles whose slot is not created (DB key missing) are
+ *                 excluded from the output map. "1" -> true, "0" -> false.
+ */
+HWTEST_F(NotificationPreferencesDatabaseTest, GetEnabledForBundleSlots_00400, Function | SmallTest | Level1)
+{
+    const std::string bundleNameEnabled = "slotEnabledBundle";
+    const int32_t bundleUidEnabled = 1001;
+    const std::string bundleNameDisabled = "slotDisabledBundle";
+    const int32_t bundleUidDisabled = 1002;
+    const std::string bundleNameMissing = "slotMissingBundle";
+    const int32_t bundleUidMissing = 1003;
+    const int32_t slotType = static_cast<int32_t>(NotificationConstant::SlotType::SOCIAL_COMMUNICATION);
+
+    int32_t userId = 0;
+
+    const std::string KEY_SLOT_ENABLED_STR = "enabled";
+    std::string bundleKeyEnabled = bundleNameEnabled + std::to_string(bundleUidEnabled);
+    std::string keyEnabled = preferncesDB_->GenerateSlotKey(
+        bundleKeyEnabled, std::to_string(slotType), KEY_SLOT_ENABLED_STR);
+    std::string bundleKeyDisabled = bundleNameDisabled + std::to_string(bundleUidDisabled);
+    std::string keyDisabled = preferncesDB_->GenerateSlotKey(
+        bundleKeyDisabled, std::to_string(slotType), KEY_SLOT_ENABLED_STR);
+
+    EXPECT_EQ(NativeRdb::E_OK, preferncesDB_->SetKvToDb(keyEnabled, "1", userId));
+    EXPECT_EQ(NativeRdb::E_OK, preferncesDB_->SetKvToDb(keyDisabled, "0", userId));
+
+    std::vector<sptr<NotificationBundleOption>> bundleOptions;
+    bundleOptions.push_back(new NotificationBundleOption(bundleNameEnabled, bundleUidEnabled));
+    bundleOptions.push_back(new NotificationBundleOption(bundleNameDisabled, bundleUidDisabled));
+    bundleOptions.push_back(new NotificationBundleOption(bundleNameMissing, bundleUidMissing));
+
+    std::map<sptr<NotificationBundleOption>, bool> slotEnabled;
+    EXPECT_TRUE(preferncesDB_->GetEnabledForBundleSlots(bundleOptions, slotType, slotEnabled, userId));
+    EXPECT_EQ(2u, slotEnabled.size());
+
+    bool foundEnabled = false;
+    bool foundDisabled = false;
+    bool foundMissing = false;
+    for (const auto &entry : slotEnabled) {
+        const NotificationBundleOption &opt = *entry.first;
+        int32_t entrySlotType = slotType;
+        if (opt.GetBundleName() == bundleNameEnabled && opt.GetUid() == bundleUidEnabled &&
+            entrySlotType == slotType) {
+            EXPECT_TRUE(entry.second);
+            foundEnabled = true;
+        } else if (opt.GetBundleName() == bundleNameDisabled && opt.GetUid() == bundleUidDisabled &&
+            entrySlotType == slotType) {
+            EXPECT_FALSE(entry.second);
+            foundDisabled = true;
+        } else if (opt.GetBundleName() == bundleNameMissing && opt.GetUid() == bundleUidMissing) {
+            foundMissing = true;
+        }
+    }
+    EXPECT_TRUE(foundEnabled);
+    EXPECT_TRUE(foundDisabled);
+    EXPECT_FALSE(foundMissing);
+}
+
+/**
+ * @tc.name      : GetShowBadgeEnabledForBundles_00100
+ * @tc.number    : GetShowBadgeEnabledForBundles_00100
+ * @tc.desc      : Test GetShowBadgeEnabledForBundles with empty bundleOptions, return false.
+ */
+HWTEST_F(NotificationPreferencesDatabaseTest, GetShowBadgeEnabledForBundles_00100, Function | SmallTest | Level1)
+{
+    std::vector<sptr<NotificationBundleOption>> bundleOptions;
+    std::map<sptr<NotificationBundleOption>, bool> bundleEnable;
+    EXPECT_FALSE(preferncesDB_->GetShowBadgeEnabledForBundles(bundleOptions, bundleEnable, 0));
+    EXPECT_EQ(0u, bundleEnable.size());
+}
+
+/**
+ * @tc.name      : GetShowBadgeEnabledForBundles_00200
+ * @tc.number    : GetShowBadgeEnabledForBundles_00200
+ * @tc.desc      : Test with null bundle option in vector, skipped and returns true.
+ */
+HWTEST_F(NotificationPreferencesDatabaseTest, GetShowBadgeEnabledForBundles_00200, Function | SmallTest | Level1)
+{
+    std::vector<sptr<NotificationBundleOption>> bundleOptions;
+    bundleOptions.push_back(nullptr);
+    std::map<sptr<NotificationBundleOption>, bool> bundleEnable;
+    EXPECT_TRUE(preferncesDB_->GetShowBadgeEnabledForBundles(bundleOptions, bundleEnable, 0));
+    EXPECT_EQ(0u, bundleEnable.size());
+}
+
+/**
+ * @tc.name      : GetShowBadgeEnabledForBundles_00300
+ * @tc.number    : GetShowBadgeEnabledForBundles_00300
+ * @tc.desc      : Test with null rdbDataManager, return false.
+ */
+HWTEST_F(NotificationPreferencesDatabaseTest, GetShowBadgeEnabledForBundles_00300, Function | SmallTest | Level1)
+{
+    preferncesDB_->rdbDataManager_ = nullptr;
+    std::vector<sptr<NotificationBundleOption>> bundleOptions;
+    bundleOptions.push_back(new NotificationBundleOption("badgeBatchBundleNullRdb", 1001));
+    std::map<sptr<NotificationBundleOption>, bool> bundleEnable;
+    EXPECT_FALSE(preferncesDB_->GetShowBadgeEnabledForBundles(bundleOptions, bundleEnable, 0));
+    EXPECT_EQ(0u, bundleEnable.size());
+}
+
+/**
+ * @tc.name      : GetShowBadgeEnabledForBundles_00400
+ * @tc.number    : GetShowBadgeEnabledForBundles_00400
+ * @tc.desc      : Test end-to-end: explicit true/false records returned, no-record bundle excluded,
+ *                 duplicate bundle sptr keeps a single map entry (map dedup by pointer).
+ */
+HWTEST_F(NotificationPreferencesDatabaseTest, GetShowBadgeEnabledForBundles_00400, Function | SmallTest | Level1)
+{
+    const std::string bundleNameEnabled = "badgeBatchEnabled";
+    const int32_t bundleUidEnabled = 1001;
+    const std::string bundleNameDisabled = "badgeBatchDisabled";
+    const int32_t bundleUidDisabled = 1002;
+    const std::string bundleNameMissing = "badgeBatchMissing";
+    const int32_t bundleUidMissing = 1003;
+    const int32_t userId = 0;
+    const std::string KEY_SHOW_BADGE = "showBadgeEnable";
+    std::string keyEnabled = preferncesDB_->GenerateBundleKey(
+        bundleNameEnabled + std::to_string(bundleUidEnabled), KEY_SHOW_BADGE);
+    std::string keyDisabled = preferncesDB_->GenerateBundleKey(
+        bundleNameDisabled + std::to_string(bundleUidDisabled), KEY_SHOW_BADGE);
+    EXPECT_EQ(NativeRdb::E_OK, preferncesDB_->SetKvToDb(keyEnabled, "1", userId));
+    EXPECT_EQ(NativeRdb::E_OK, preferncesDB_->SetKvToDb(keyDisabled, "0", userId));
+    sptr<NotificationBundleOption> optionEnabled = new NotificationBundleOption(bundleNameEnabled, bundleUidEnabled);
+    sptr<NotificationBundleOption> optionDisabled =
+        new NotificationBundleOption(bundleNameDisabled, bundleUidDisabled);
+    sptr<NotificationBundleOption> optionMissing = new NotificationBundleOption(bundleNameMissing, bundleUidMissing);
+    std::vector<sptr<NotificationBundleOption>> bundleOptions;
+    bundleOptions.push_back(optionEnabled);
+    bundleOptions.push_back(optionDisabled);
+    bundleOptions.push_back(optionMissing);
+    bundleOptions.push_back(optionEnabled);
+    std::map<sptr<NotificationBundleOption>, bool> bundleEnable;
+    EXPECT_TRUE(preferncesDB_->GetShowBadgeEnabledForBundles(bundleOptions, bundleEnable, userId));
+    EXPECT_EQ(2u, bundleEnable.size());
+    EXPECT_NE(bundleEnable.end(), bundleEnable.find(optionEnabled));
+    EXPECT_TRUE(bundleEnable[optionEnabled]);
+    EXPECT_NE(bundleEnable.end(), bundleEnable.find(optionDisabled));
+    EXPECT_FALSE(bundleEnable[optionDisabled]);
+    EXPECT_EQ(bundleEnable.end(), bundleEnable.find(optionMissing));
+}
+
+/**
+ * @tc.name      : GetShowBadgeEnabledForBundles_00500
+ * @tc.number    : GetShowBadgeEnabledForBundles_00500
+ * @tc.desc      : Test with mixed input: null option is skipped, recorded bundle is returned,
+ *                 unrecorded bundle is excluded from the result map.
+ */
+HWTEST_F(NotificationPreferencesDatabaseTest, GetShowBadgeEnabledForBundles_00500, Function | SmallTest | Level1)
+{
+    const std::string bundleNameRecorded = "badgeBatchMixedRecorded";
+    const int32_t bundleUidRecorded = 1004;
+    const std::string bundleNameMissing = "badgeBatchMixedMissing";
+    const int32_t bundleUidMissing = 1005;
+    const int32_t userId = 0;
+    const std::string KEY_SHOW_BADGE = "showBadgeEnable";
+    std::string keyRecorded = preferncesDB_->GenerateBundleKey(
+        bundleNameRecorded + std::to_string(bundleUidRecorded), KEY_SHOW_BADGE);
+    EXPECT_EQ(NativeRdb::E_OK, preferncesDB_->SetKvToDb(keyRecorded, "1", userId));
+    sptr<NotificationBundleOption> optionRecorded =
+        new NotificationBundleOption(bundleNameRecorded, bundleUidRecorded);
+    sptr<NotificationBundleOption> optionMissing =
+        new NotificationBundleOption(bundleNameMissing, bundleUidMissing);
+    std::vector<sptr<NotificationBundleOption>> bundleOptions;
+    bundleOptions.push_back(nullptr);
+    bundleOptions.push_back(optionRecorded);
+    bundleOptions.push_back(optionMissing);
+    std::map<sptr<NotificationBundleOption>, bool> bundleEnable;
+    EXPECT_TRUE(preferncesDB_->GetShowBadgeEnabledForBundles(bundleOptions, bundleEnable, userId));
+    EXPECT_EQ(1u, bundleEnable.size());
+    EXPECT_NE(bundleEnable.end(), bundleEnable.find(optionRecorded));
+    EXPECT_TRUE(bundleEnable[optionRecorded]);
+    EXPECT_EQ(bundleEnable.end(), bundleEnable.find(optionMissing));
+}
+
+/**
+ * @tc.name      : GetAllNotificationEnabledBundles_Optimization_00100
+ * @tc.number    : GetAllNotificationEnabledBundles_Optimization_00100
+ * @tc.desc      : Test getAllNotificationEnabledBundles optimization: enabledNotification=1/3 are included,
+ *                 0/2 are excluded. Verifies the OR composite query + string match optimization preserves
+ *                 the enabled-state filtering semantics (ARCH-DEC-003).
+ */
+HWTEST_F(NotificationPreferencesDatabaseTest, GetAllNotificationEnabledBundles_Optimization_00100,
+    Function | SmallTest | Level1)
+{
+    std::unordered_map<std::string, std::string> datas;
+    datas.insert({"ans_bundle_bundleOnUser1001_name", "bundleOnUser"});
+    datas.insert({"ans_bundle_bundleOnUser1001_uid", "1001"});
+    datas.insert({"ans_bundle_bundleOnUser1001_enabledNotification",
+        std::to_string(static_cast<int32_t>(NotificationConstant::SWITCH_STATE::USER_MODIFIED_ON))});
+    datas.insert({"ans_bundle_bundleOnSystem1002_name", "bundleOnSystem"});
+    datas.insert({"ans_bundle_bundleOnSystem1002_uid", "1002"});
+    datas.insert({"ans_bundle_bundleOnSystem1002_enabledNotification",
+        std::to_string(static_cast<int32_t>(NotificationConstant::SWITCH_STATE::SYSTEM_DEFAULT_ON))});
+    datas.insert({"ans_bundle_bundleOffUser1003_name", "bundleOffUser"});
+    datas.insert({"ans_bundle_bundleOffUser1003_uid", "1003"});
+    datas.insert({"ans_bundle_bundleOffUser1003_enabledNotification",
+        std::to_string(static_cast<int32_t>(NotificationConstant::SWITCH_STATE::USER_MODIFIED_OFF))});
+    datas.insert({"ans_bundle_bundleOffSystem1004_name", "bundleOffSystem"});
+    datas.insert({"ans_bundle_bundleOffSystem1004_uid", "1004"});
+    datas.insert({"ans_bundle_bundleOffSystem1004_enabledNotification",
+        std::to_string(static_cast<int32_t>(NotificationConstant::SWITCH_STATE::SYSTEM_DEFAULT_OFF))});
+
+    std::vector<NotificationBundleOption> bundleOption;
+    bool ret = preferncesDB_->HandleDataBaseMapInner(datas, bundleOption, DEFAULT_USER_ID);
+    ASSERT_TRUE(ret);
+    EXPECT_EQ(2u, bundleOption.size());
+    for (const auto &opt : bundleOption) {
+        EXPECT_NE("bundleOffUser", opt.GetBundleName());
+        EXPECT_NE("bundleOffSystem", opt.GetBundleName());
+    }
+}
+
+/**
+ * @tc.name      : GetAllNotificationEnabledBundles_Optimization_00200
+ * @tc.number    : GetAllNotificationEnabledBundles_Optimization_00200
+ * @tc.desc      : Test getAllNotificationEnabledBundles optimization does not regress: querying the
+ *                 real DB returns true on success (end-to-end smoke test for QueryEnabledBundles).
+ */
+HWTEST_F(NotificationPreferencesDatabaseTest, GetAllNotificationEnabledBundles_Optimization_00200,
+    Function | SmallTest | Level1)
+{
+    NotificationPreferencesInfo::BundleInfo bundleInfo;
+    bundleInfo.SetBundleName(bundleName_);
+    bundleInfo.SetBundleUid(bundleUid_);
+    ASSERT_TRUE(preferncesDB_->PutNotificationsEnabledForBundle(bundleInfo,
+        NotificationConstant::SWITCH_STATE::USER_MODIFIED_ON));
+
+    std::vector<NotificationBundleOption> bundleOption;
+    EXPECT_TRUE(preferncesDB_->GetAllNotificationEnabledBundles(bundleOption));
+}
+
+/**
+ * @tc.name      : HandleDataBaseMapInner_StringMatch_00100
+ * @tc.number    : HandleDataBaseMapInner_StringMatch_00100
+ * @tc.desc      : 测试 HandleDataBaseMapInner 从 _name/_uid 值解析 bundleName 和 uid
+ */
+HWTEST_F(NotificationPreferencesDatabaseTest, HandleDataBaseMapInner_StringMatch_00100,
+    Function | SmallTest | Level1)
+{
+    std::unordered_map<std::string, std::string> datas;
+    datas.insert({"ans_bundle_bundleMatch1001_name", "bundleMatch"});
+    datas.insert({"ans_bundle_bundleMatch1001_uid", "1001"});
+    datas.insert({"ans_bundle_bundleMatch1001_enabledNotification",
+        std::to_string(static_cast<int32_t>(NotificationConstant::SWITCH_STATE::USER_MODIFIED_ON))});
+
+    std::vector<NotificationBundleOption> bundleOption;
+    bool ret = preferncesDB_->HandleDataBaseMapInner(datas, bundleOption, DEFAULT_USER_ID);
+    ASSERT_TRUE(ret);
+    ASSERT_EQ(1u, bundleOption.size());
+    EXPECT_EQ("bundleMatch", bundleOption[0].GetBundleName());
+    EXPECT_EQ(1001, bundleOption[0].GetUid());
+}
+
+/**
+ * @tc.name      : HandleDataBaseMapInner_StringMatch_00200
+ * @tc.number    : HandleDataBaseMapInner_StringMatch_00200
+ * @tc.desc      : 测试 HandleDataBaseMapInner 跳过非 _enabledNotification 后缀的键
+ */
+HWTEST_F(NotificationPreferencesDatabaseTest, HandleDataBaseMapInner_StringMatch_00200,
+    Function | SmallTest | Level1)
+{
+    std::unordered_map<std::string, std::string> datas;
+    datas.insert({"ans_bundle_bundleNoEnable1001_name", "bundleNoEnable"});
+    datas.insert({"ans_bundle_bundleNoEnable1001_uid", "1001"});
+    datas.insert({"other_key_enabledNotification", "1"});
+
+    std::vector<NotificationBundleOption> bundleOption;
+    bool ret = preferncesDB_->HandleDataBaseMapInner(datas, bundleOption, DEFAULT_USER_ID);
+    ASSERT_TRUE(ret);
+    EXPECT_EQ(0u, bundleOption.size());
+}
+
+/**
+ * @tc.name      : HandleDataBaseMapInner_StringMatch_00300
+ * @tc.number    : HandleDataBaseMapInner_StringMatch_00300
+ * @tc.desc      : 测试 HandleDataBaseMapInner 边界保护：长度不超过 prefixLen + suffixLen 的键被跳过
+ */
+HWTEST_F(NotificationPreferencesDatabaseTest, HandleDataBaseMapInner_StringMatch_00300,
+    Function | SmallTest | Level1)
+{
+    std::unordered_map<std::string, std::string> datas;
+    datas.insert({"ans_bundle__enabledNotification",
+        std::to_string(static_cast<int32_t>(NotificationConstant::SWITCH_STATE::USER_MODIFIED_ON))});
+
+    std::vector<NotificationBundleOption> bundleOption;
+    bool ret = preferncesDB_->HandleDataBaseMapInner(datas, bundleOption, DEFAULT_USER_ID);
+    ASSERT_TRUE(ret);
+    EXPECT_EQ(0u, bundleOption.size());
+}
+
+/**
+ * @tc.name      : HandleDataBaseMapInner_StringMatch_00400
+ * @tc.number    : HandleDataBaseMapInner_StringMatch_00400
+ * @tc.desc      : Test HandleDataBaseMapInner string matching: multiple _name entries with different
+ *                 enabledNotification states are filtered correctly (1/3 included, 0/2 excluded).
+ */
+HWTEST_F(NotificationPreferencesDatabaseTest, HandleDataBaseMapInner_StringMatch_00400,
+    Function | SmallTest | Level1)
+{
+    std::unordered_map<std::string, std::string> datas;
+    datas.insert({"ans_bundle_bundleOn11001_name", "bundleOn1"});
+    datas.insert({"ans_bundle_bundleOn11001_uid", "1001"});
+    datas.insert({"ans_bundle_bundleOn11001_enabledNotification",
+        std::to_string(static_cast<int32_t>(NotificationConstant::SWITCH_STATE::USER_MODIFIED_ON))});
+    datas.insert({"ans_bundle_bundleOn31002_name", "bundleOn3"});
+    datas.insert({"ans_bundle_bundleOn31002_uid", "1002"});
+    datas.insert({"ans_bundle_bundleOn31002_enabledNotification",
+        std::to_string(static_cast<int32_t>(NotificationConstant::SWITCH_STATE::SYSTEM_DEFAULT_ON))});
+    datas.insert({"ans_bundle_bundleOff01003_name", "bundleOff0"});
+    datas.insert({"ans_bundle_bundleOff01003_uid", "1003"});
+    datas.insert({"ans_bundle_bundleOff01003_enabledNotification",
+        std::to_string(static_cast<int32_t>(NotificationConstant::SWITCH_STATE::USER_MODIFIED_OFF))});
+    datas.insert({"ans_bundle_bundleOff21004_name", "bundleOff2"});
+    datas.insert({"ans_bundle_bundleOff21004_uid", "1004"});
+    datas.insert({"ans_bundle_bundleOff21004_enabledNotification",
+        std::to_string(static_cast<int32_t>(NotificationConstant::SWITCH_STATE::SYSTEM_DEFAULT_OFF))});
+
+    std::vector<NotificationBundleOption> bundleOption;
+    bool ret = preferncesDB_->HandleDataBaseMapInner(datas, bundleOption, DEFAULT_USER_ID);
+    ASSERT_TRUE(ret);
+    EXPECT_EQ(2u, bundleOption.size());
+}
+
+/**
+ * @tc.name      : HandleDataBaseMapInner_DigitEndingBundleName_00100
+ * @tc.number    : HandleDataBaseMapInner_DigitEndingBundleName_00100
+ * @tc.desc      : Test HandleDataBaseMapInner resolves bundleName/uid from persisted _name/_uid
+ *                 entries when the bundle name ends with digits (the enabled key concatenates
+ *                 bundleName+uid with no separator, so splitting by trailing digits mis-parses).
+ */
+HWTEST_F(NotificationPreferencesDatabaseTest, HandleDataBaseMapInner_DigitEndingBundleName_00100,
+    Function | SmallTest | Level1)
+{
+    std::unordered_map<std::string, std::string> datas;
+    // bundleName "com.example.app12345" + uid 1001 -> key middle "com.example.app123451001"
+    datas.insert({"ans_bundle_com.example.app123451001_name", "com.example.app12345"});
+    datas.insert({"ans_bundle_com.example.app123451001_uid", "1001"});
+    datas.insert({"ans_bundle_com.example.app123451001_enabledNotification",
+        std::to_string(static_cast<int32_t>(NotificationConstant::SWITCH_STATE::USER_MODIFIED_ON))});
+
+    std::vector<NotificationBundleOption> bundleOption;
+    bool ret = preferncesDB_->HandleDataBaseMapInner(datas, bundleOption, DEFAULT_USER_ID);
+    ASSERT_TRUE(ret);
+    ASSERT_EQ(1u, bundleOption.size());
+    EXPECT_EQ("com.example.app12345", bundleOption[0].GetBundleName());
+    EXPECT_EQ(1001, bundleOption[0].GetUid());
+}
+
+/**
+ * @tc.name      : RemoveAllSlotsFromDisturbeDB_00300
+ * @tc.desc      : Test RemoveAllSlotsFromDisturbeDB returns false when resolved userId is invalid (< 0)
+ */
+HWTEST_F(NotificationPreferencesDatabaseTest, RemoveAllSlotsFromDisturbeDB_00300, Function | SmallTest | Level1)
+{
+    std::string bundleKey = "BundleKey";
+    MockOsAccountManager::MockGetOsAccountLocalIdFromUid(-1); // invalid userId
+    EXPECT_EQ(preferncesDB_->RemoveAllSlotsFromDisturbeDB(bundleKey, -1), false);
+    MockOsAccountManager::MockGetOsAccountLocalIdFromUid(100); // reset to default
+}
+
+/**
+ * @tc.name      : PutBundlePropertyToDisturbeDB_00300
+ * @tc.desc      : Test int overload PutBundlePropertyToDisturbeDB returns GET_ACTIVE_USER_FAILED
+ *                 when resolved userId is invalid (< 0)
+ */
+HWTEST_F(NotificationPreferencesDatabaseTest, PutBundlePropertyToDisturbeDB_00300, Function | SmallTest | Level1)
+{
+    MockOsAccountManager::MockGetOsAccountLocalIdFromUid(-1); // invalid userId
+    auto ret = preferncesDB_->PutBundlePropertyToDisturbeDB("bundleKey",
+        BundleType::BUNDLE_IMPORTANCE_TYPE, 1, bundleUid_);
+    EXPECT_EQ(ret, ERR_ANS_INNER_GET_ACTIVE_USER_FAILED);
+    MockOsAccountManager::MockGetOsAccountLocalIdFromUid(100); // reset to default
+}
+
+/**
+ * @tc.name      : PutBundleToDisturbeDB_00100
+ * @tc.desc      : Test PutBundleToDisturbeDB returns false when resolved userId is invalid (< 0)
+ */
+HWTEST_F(NotificationPreferencesDatabaseTest, PutBundleToDisturbeDB_00100, Function | SmallTest | Level1)
+{
+    NotificationPreferencesInfo::BundleInfo bundleInfo;
+    bundleInfo.SetBundleName(bundleName_);
+    bundleInfo.SetBundleUid(bundleUid_);
+    MockOsAccountManager::MockGetOsAccountLocalIdFromUid(-1); // invalid userId
+    EXPECT_EQ(preferncesDB_->PutBundleToDisturbeDB("bundleKey", bundleInfo), false);
+    MockOsAccountManager::MockGetOsAccountLocalIdFromUid(100); // reset to default
+}
+
+/**
+ * @tc.name      : ParseSilentReminderFromDisturbeDB_0100
+ * @tc.desc      : Test ParseSilentReminderFromDisturbeDB keeps default when enable value is invalid
+ */
+HWTEST_F(NotificationPreferencesDatabaseTest, ParseSilentReminderFromDisturbeDB_0100, Function | SmallTest | Level1)
+{
+    NotificationPreferencesInfo::SilentReminderInfo info;
+    std::pair<std::string, std::string> entry = { "key", "2" }; // invalid value
+    preferncesDB_->ParseSilentReminderFromDisturbeDB(info, entry);
+    EXPECT_EQ(info.enableStatus, NotificationConstant::SWITCH_STATE::SYSTEM_DEFAULT_OFF);
+}
+
+/**
+ * @tc.name      : ParseSilentReminderFromDisturbeDB_0200
+ * @tc.desc      : Test ParseSilentReminderFromDisturbeDB parses enabled and disabled values
+ */
+HWTEST_F(NotificationPreferencesDatabaseTest, ParseSilentReminderFromDisturbeDB_0200, Function | SmallTest | Level1)
+{
+    NotificationPreferencesInfo::SilentReminderInfo info;
+    std::pair<std::string, std::string> entry = { "key", "1" }; // SILENT_REMINDER_ENABLED
+    preferncesDB_->ParseSilentReminderFromDisturbeDB(info, entry);
+    EXPECT_EQ(info.enableStatus, NotificationConstant::SWITCH_STATE::USER_MODIFIED_ON);
+
+    entry = { "key", "0" }; // SILENT_REMINDER_DISABLED
+    preferncesDB_->ParseSilentReminderFromDisturbeDB(info, entry);
+    EXPECT_EQ(info.enableStatus, NotificationConstant::SWITCH_STATE::USER_MODIFIED_OFF);
+}
+
+/**
+ * @tc.name      : ParseBundleImportance_0100
+ * @tc.desc      : Test ParseBundleImportance sets valid level and keeps value for invalid level
+ */
+HWTEST_F(NotificationPreferencesDatabaseTest, ParseBundleImportance_0100, Function | SmallTest | Level1)
+{
+    NotificationPreferencesInfo::BundleInfo bundleInfo;
+    preferncesDB_->ParseBundleImportance(bundleInfo, "0"); // LEVEL_NONE, valid
+    EXPECT_EQ(bundleInfo.GetImportance(), NotificationSlot::NotificationLevel::LEVEL_NONE);
+
+    preferncesDB_->ParseBundleImportance(bundleInfo, "9"); // out of range, invalid
+    EXPECT_EQ(bundleInfo.GetImportance(), NotificationSlot::NotificationLevel::LEVEL_NONE);
+}
+
+/**
+ * @tc.name      : ParseBundlePoppedDialog_0100
+ * @tc.desc      : Test ParseBundlePoppedDialog keeps value for invalid input and parses valid values
+ */
+HWTEST_F(NotificationPreferencesDatabaseTest, ParseBundlePoppedDialog_0100, Function | SmallTest | Level1)
+{
+    NotificationPreferencesInfo::BundleInfo bundleInfo;
+    preferncesDB_->ParseBundlePoppedDialog(bundleInfo, "1"); // BUNDLE_POPPED_DIALOG_POPPED
+    EXPECT_EQ(bundleInfo.GetHasPoppedDialog(), true);
+
+    preferncesDB_->ParseBundlePoppedDialog(bundleInfo, "2"); // invalid value
+    EXPECT_EQ(bundleInfo.GetHasPoppedDialog(), true);
+
+    preferncesDB_->ParseBundlePoppedDialog(bundleInfo, "0"); // BUNDLE_POPPED_DIALOG_NOT_POPPED
+    EXPECT_EQ(bundleInfo.GetHasPoppedDialog(), false);
+}
+
+/**
+ * @tc.name      : ParseSlotLevel_0100
+ * @tc.desc      : Test ParseSlotLevel keeps level for invalid input and sets valid level
+ */
+HWTEST_F(NotificationPreferencesDatabaseTest, ParseSlotLevel_0100, Function | SmallTest | Level1)
+{
+    sptr<NotificationSlot> slot = new NotificationSlot(NotificationConstant::SlotType::SOCIAL_COMMUNICATION);
+    // SOCIAL_COMMUNICATION ctor sets LEVEL_HIGH(4); invalid input keeps the ctor level
+    preferncesDB_->ParseSlotLevel(slot, "9"); // out of range (> LEVEL_UNDEFINED=5), invalid
+    EXPECT_EQ(slot->GetLevel(), NotificationSlot::NotificationLevel::LEVEL_HIGH);
+
+    preferncesDB_->ParseSlotLevel(slot, "-1"); // below LEVEL_NONE(0), invalid
+    EXPECT_EQ(slot->GetLevel(), NotificationSlot::NotificationLevel::LEVEL_HIGH);
+
+    preferncesDB_->ParseSlotLevel(slot, "0"); // LEVEL_NONE, valid
+    EXPECT_EQ(slot->GetLevel(), NotificationSlot::NotificationLevel::LEVEL_NONE);
+}
+
+/**
+ * @tc.name      : ParseSlotFlags_0100
+ * @tc.desc      : Test ParseSlotFlags keeps flags for negative input and sets valid flags
+ */
+HWTEST_F(NotificationPreferencesDatabaseTest, ParseSlotFlags_0100, Function | SmallTest | Level1)
+{
+    sptr<NotificationSlot> slot = new NotificationSlot(NotificationConstant::SlotType::SOCIAL_COMMUNICATION);
+    slot->SetSlotFlags(3);
+    preferncesDB_->ParseSlotFlags(slot, "-1"); // negative, invalid
+    EXPECT_EQ(slot->GetSlotFlags(), 3u);
+
+    preferncesDB_->ParseSlotFlags(slot, "5"); // valid
+    EXPECT_EQ(slot->GetSlotFlags(), 5u);
+}
+
+/**
+ * @tc.name      : RemoveAnsBundleDbInfo_00300
+ * @tc.desc      : Test RemoveAnsBundleDbInfo returns false when resolved userId is invalid (< 0)
+ */
+HWTEST_F(NotificationPreferencesDatabaseTest, RemoveAnsBundleDbInfo_00300, Function | SmallTest | Level1)
+{
+    std::string bundleName = "bundleName";
+    MockOsAccountManager::MockGetOsAccountLocalIdFromUid(-1); // invalid userId
+    EXPECT_EQ(preferncesDB_->RemoveAnsBundleDbInfo(bundleName, 1), false);
+    MockOsAccountManager::MockGetOsAccountLocalIdFromUid(100); // reset to default
+}
+
+/**
+ * @tc.name      : RemoveSilentEnabledDbByBundle_0200
+ * @tc.desc      : Test RemoveSilentEnabledDbByBundle returns false when resolved userId is invalid (< 0)
+ */
+HWTEST_F(NotificationPreferencesDatabaseTest, RemoveSilentEnabledDbByBundle_0200, Function | SmallTest | Level1)
+{
+    MockOsAccountManager::MockGetOsAccountLocalIdFromUid(-1); // invalid userId
+    EXPECT_EQ(preferncesDB_->RemoveSilentEnabledDbByBundle("", 59), false);
+    MockOsAccountManager::MockGetOsAccountLocalIdFromUid(100); // reset to default
+}
+
+/**
+ * @tc.name      : RemoveEnabledDbByBundleName_00300
+ * @tc.desc      : Test RemoveEnabledDbByBundleName returns false when resolved userId is invalid (< 0)
+ */
+HWTEST_F(NotificationPreferencesDatabaseTest, RemoveEnabledDbByBundleName_00300, Function | SmallTest | Level1)
+{
+    MockOsAccountManager::MockGetOsAccountLocalIdFromUid(-1); // invalid userId
+    EXPECT_EQ(preferncesDB_->RemoveEnabledDbByBundleName(bundleName_, bundleUid_), false);
+    MockOsAccountManager::MockGetOsAccountLocalIdFromUid(100); // reset to default
+}
+
+/**
+ * @tc.name      : GetBatchKvsFromDbContainsKey_0200
+ * @tc.desc      : Test GetBatchKvsFromDbContainsKey returns E_ERROR when key is empty
+ */
+HWTEST_F(NotificationPreferencesDatabaseTest, GetBatchKvsFromDbContainsKey_0200, Function | SmallTest | Level1)
+{
+    std::unordered_map<std::string, std::string> value;
+    EXPECT_EQ(preferncesDB_->GetBatchKvsFromDbContainsKey("", value, userId), NativeRdb::E_ERROR);
+}
+
+/**
+ * @tc.name      : GetBatchKvsFromDbContainsKey_0300
+ * @tc.desc      : Test GetBatchKvsFromDbContainsKey returns E_ERROR when userId is negative
+ */
+HWTEST_F(NotificationPreferencesDatabaseTest, GetBatchKvsFromDbContainsKey_0300, Function | SmallTest | Level1)
+{
+    std::unordered_map<std::string, std::string> value;
+    EXPECT_EQ(preferncesDB_->GetBatchKvsFromDbContainsKey("key", value, -1), NativeRdb::E_ERROR);
+}
+
+/**
+ * @tc.name      : PutPriorityEnabledForBundle_0200
+ * @tc.desc      : Test PutPriorityEnabledForBundle returns false when resolved userId equals SUBSCRIBE_USER_INIT
+ */
+HWTEST_F(NotificationPreferencesDatabaseTest, PutPriorityEnabledForBundle_0200, Function | SmallTest | Level1)
+{
+    sptr<NotificationBundleOption> bundle(new (std::nothrow) NotificationBundleOption("testBundle", 10000));
+    NotificationConstant::PriorityEnableStatus enableStatus = NotificationConstant::PriorityEnableStatus::ENABLE;
+    MockOsAccountManager::MockGetOsAccountLocalIdFromUid(-1); // SUBSCRIBE_USER_INIT
+    EXPECT_EQ(preferncesDB_->PutPriorityEnabledForBundle(bundle, enableStatus), false);
+    MockOsAccountManager::MockGetOsAccountLocalIdFromUid(100); // reset to default
+}
+
+/**
+ * @tc.name      : GetPriorityEnabledForBundle_0100
+ * @tc.desc      : Test GetPriorityEnabledForBundle returns false when resolved userId is invalid (< 0)
+ */
+HWTEST_F(NotificationPreferencesDatabaseTest, GetPriorityEnabledForBundle_0100, Function | SmallTest | Level1)
+{
+    sptr<NotificationBundleOption> bundle(new (std::nothrow) NotificationBundleOption("testBundle", 10000));
+    NotificationConstant::PriorityEnableStatus enableStatus = NotificationConstant::PriorityEnableStatus::ENABLE;
+    MockOsAccountManager::MockGetOsAccountLocalIdFromUid(-1); // invalid userId
+    EXPECT_EQ(preferncesDB_->GetPriorityEnabledForBundle(bundle, enableStatus), false);
+    MockOsAccountManager::MockGetOsAccountLocalIdFromUid(100); // reset to default
+}
+
+/**
+ * @tc.name      : SetBundlePriorityConfig_0100
+ * @tc.desc      : Test SetBundlePriorityConfig returns false when resolved userId is invalid (< 0)
+ */
+HWTEST_F(NotificationPreferencesDatabaseTest, SetBundlePriorityConfig_0100, Function | SmallTest | Level1)
+{
+    sptr<NotificationBundleOption> bundle(new (std::nothrow) NotificationBundleOption("testBundle", 10000));
+    MockOsAccountManager::MockGetOsAccountLocalIdFromUid(-1); // invalid userId
+    EXPECT_EQ(preferncesDB_->SetBundlePriorityConfig(bundle, "configValue"), false);
+    MockOsAccountManager::MockGetOsAccountLocalIdFromUid(100); // reset to default
+}
+
+/**
+ * @tc.name      : GetBundlePriorityConfig_0100
+ * @tc.desc      : Test GetBundlePriorityConfig returns false when resolved userId is invalid (< 0)
+ */
+HWTEST_F(NotificationPreferencesDatabaseTest, GetBundlePriorityConfig_0100, Function | SmallTest | Level1)
+{
+    sptr<NotificationBundleOption> bundle(new (std::nothrow) NotificationBundleOption("testBundle", 10000));
+    std::string configValue;
+    MockOsAccountManager::MockGetOsAccountLocalIdFromUid(-1); // invalid userId
+    EXPECT_EQ(preferncesDB_->GetBundlePriorityConfig(bundle, configValue), false);
+    MockOsAccountManager::MockGetOsAccountLocalIdFromUid(100); // reset to default
+}
+
+/**
+ * @tc.name      : PutPriorityEnabledByBundleV2_0200
+ * @tc.desc      : Test PutPriorityEnabledByBundleV2 returns false when resolved userId equals SUBSCRIBE_USER_INIT
+ */
+HWTEST_F(NotificationPreferencesDatabaseTest, PutPriorityEnabledByBundleV2_0200, Function | SmallTest | Level1)
+{
+    sptr<NotificationBundleOption> bundle(new (std::nothrow) NotificationBundleOption("testBundle", 10000));
+    MockOsAccountManager::MockGetOsAccountLocalIdFromUid(-1); // SUBSCRIBE_USER_INIT
+    EXPECT_EQ(preferncesDB_->PutPriorityEnabledByBundleV2(
+        bundle, NotificationConstant::SWITCH_STATE::SYSTEM_DEFAULT_ON), false);
+    MockOsAccountManager::MockGetOsAccountLocalIdFromUid(100); // reset to default
+}
+
+/**
+ * @tc.name      : GetPriorityEnabledByBundleV2_0200
+ * @tc.desc      : Test GetPriorityEnabledByBundleV2 returns false when resolved userId is invalid (< 0)
+ */
+HWTEST_F(NotificationPreferencesDatabaseTest, GetPriorityEnabledByBundleV2_0200, Function | SmallTest | Level1)
+{
+    sptr<NotificationBundleOption> bundle(new (std::nothrow) NotificationBundleOption("testBundle", 10000));
+    NotificationConstant::SWITCH_STATE status = NotificationConstant::SWITCH_STATE::SYSTEM_DEFAULT_ON;
+    MockOsAccountManager::MockGetOsAccountLocalIdFromUid(-1); // invalid userId
+    EXPECT_EQ(preferncesDB_->GetPriorityEnabledByBundleV2(bundle, status), false);
+    MockOsAccountManager::MockGetOsAccountLocalIdFromUid(100); // reset to default
+}
+
+/**
+ * @tc.name      : PutPriorityStrategyByBundle_0200
+ * @tc.desc      : Test PutPriorityStrategyByBundle returns false when resolved userId equals SUBSCRIBE_USER_INIT
+ */
+HWTEST_F(NotificationPreferencesDatabaseTest, PutPriorityStrategyByBundle_0200, Function | SmallTest | Level1)
+{
+    sptr<NotificationBundleOption> bundle(new (std::nothrow) NotificationBundleOption("testBundle", 10000));
+    MockOsAccountManager::MockGetOsAccountLocalIdFromUid(-1); // SUBSCRIBE_USER_INIT
+    EXPECT_EQ(preferncesDB_->PutPriorityStrategyByBundle(bundle, 32), false);
+    MockOsAccountManager::MockGetOsAccountLocalIdFromUid(100); // reset to default
+}
+
+/**
+ * @tc.name      : GetPriorityStrategyByBundle_0200
+ * @tc.desc      : Test GetPriorityStrategyByBundle returns false when resolved userId is invalid (< 0)
+ */
+HWTEST_F(NotificationPreferencesDatabaseTest, GetPriorityStrategyByBundle_0200, Function | SmallTest | Level1)
+{
+    sptr<NotificationBundleOption> bundle(new (std::nothrow) NotificationBundleOption("testBundle", 10000));
+    int64_t strategy = 0;
+    MockOsAccountManager::MockGetOsAccountLocalIdFromUid(-1); // invalid userId
+    EXPECT_EQ(preferncesDB_->GetPriorityStrategyByBundle(bundle, strategy), false);
+    MockOsAccountManager::MockGetOsAccountLocalIdFromUid(100); // reset to default
+}
+
+/**
+ * @tc.name      : SetSilentReminderEnabled_0100
+ * @tc.desc      : Test SetSilentReminderEnabled returns false when resolved userId is invalid (< 0)
+ */
+HWTEST_F(NotificationPreferencesDatabaseTest, SetSilentReminderEnabled_0100, Function | SmallTest | Level1)
+{
+    NotificationPreferencesInfo::SilentReminderInfo info;
+    info.bundleName = "bundleName";
+    info.uid = bundleUid_;
+    MockOsAccountManager::MockGetOsAccountLocalIdFromUid(-1); // invalid userId
+    EXPECT_EQ(preferncesDB_->SetSilentReminderEnabled(info), false);
+    MockOsAccountManager::MockGetOsAccountLocalIdFromUid(100); // reset to default
+}
+
+/**
+ * @tc.name      : SetSilentReminderEnabled_0200
+ * @tc.desc      : Test SetSilentReminderEnabled returns false when bundle name is empty
+ */
+HWTEST_F(NotificationPreferencesDatabaseTest, SetSilentReminderEnabled_0200, Function | SmallTest | Level1)
+{
+    NotificationPreferencesInfo::SilentReminderInfo info;
+    info.bundleName = "";
+    info.uid = bundleUid_;
+    EXPECT_EQ(preferncesDB_->SetSilentReminderEnabled(info), false);
+}
+
+/**
+ * @tc.name      : RemoveLiveViewRebuildFlag_0300
+ * @tc.desc      : Test RemoveLiveViewRebuildFlag returns false when userId is invalid (< 0)
+ */
+HWTEST_F(NotificationPreferencesDatabaseTest, RemoveLiveViewRebuildFlag_0300, Function | SmallTest | Level1)
+{
+    EXPECT_EQ(preferncesDB_->RemoveLiveViewRebuildFlag(-1), false);
+}
+
+/**
+ * @tc.name      : IsSilentReminderEnabled_0100
+ * @tc.desc      : Test IsSilentReminderEnabled returns false when resolved userId is invalid (< 0)
+ */
+HWTEST_F(NotificationPreferencesDatabaseTest, IsSilentReminderEnabled_0100, Function | SmallTest | Level1)
+{
+    NotificationPreferencesInfo::SilentReminderInfo info;
+    info.bundleName = "bundleName";
+    info.uid = bundleUid_;
+    MockOsAccountManager::MockGetOsAccountLocalIdFromUid(-1); // invalid userId
+    EXPECT_EQ(preferncesDB_->IsSilentReminderEnabled(info), false);
+    MockOsAccountManager::MockGetOsAccountLocalIdFromUid(100); // reset to default
+}
+
+/**
+ * @tc.name      : PutExtensionSubscriptionInfos_0300
+ * @tc.desc      : Test PutExtensionSubscriptionInfos returns false when resolved userId is invalid (< 0)
+ */
+HWTEST_F(NotificationPreferencesDatabaseTest, PutExtensionSubscriptionInfos_0300, Function | SmallTest | Level1)
+{
+    NotificationPreferencesInfo::BundleInfo bundleInfo;
+    bundleInfo.SetBundleName("testBundle");
+    bundleInfo.SetBundleUid(bundleUid_);
+    MockOsAccountManager::MockGetOsAccountLocalIdFromUid(-1); // invalid userId
+    EXPECT_EQ(preferncesDB_->PutExtensionSubscriptionInfos(bundleInfo), false);
+    MockOsAccountManager::MockGetOsAccountLocalIdFromUid(100); // reset to default
+}
+
+/**
+ * @tc.name      : PutExtensionSubscriptionBundles_0300
+ * @tc.desc      : Test PutExtensionSubscriptionBundles returns false when resolved userId is invalid (< 0)
+ */
+HWTEST_F(NotificationPreferencesDatabaseTest, PutExtensionSubscriptionBundles_0300, Function | SmallTest | Level1)
+{
+    NotificationPreferencesInfo::BundleInfo bundleInfo;
+    bundleInfo.SetBundleName("testBundle");
+    bundleInfo.SetBundleUid(bundleUid_);
+    MockOsAccountManager::MockGetOsAccountLocalIdFromUid(-1); // invalid userId
+    EXPECT_EQ(preferncesDB_->PutExtensionSubscriptionBundles(bundleInfo), false);
+    MockOsAccountManager::MockGetOsAccountLocalIdFromUid(100); // reset to default
+}
+
+/**
+ * @tc.name      : GetClonePriorityInfos_0100
+ * @tc.desc      : Test GetClonePriorityInfos skips invalid JSON and parses valid JSON entries
+ */
+HWTEST_F(NotificationPreferencesDatabaseTest, GetClonePriorityInfos_0100, Function | SmallTest | Level1)
+{
+    // seed a valid clone priority info first
+    NotificationClonePriorityInfo cloneInfo;
+    cloneInfo.SetBundleName("cloneBundle");
+    std::vector<NotificationClonePriorityInfo> infos = { cloneInfo };
+    ASSERT_TRUE(preferncesDB_->UpdateClonePriorityInfos(userId, infos));
+
+    std::vector<NotificationClonePriorityInfo> results;
+    preferncesDB_->GetClonePriorityInfos(userId, results);
+    EXPECT_EQ(results.empty(), false);
+}
+
+/**
+ * @tc.name      : IsDistributedEnabledEmptyForBundle_0200
+ * @tc.desc      : Test IsDistributedEnabledEmptyForBundle returns false when resolved userId is invalid (< 0)
+ */
+HWTEST_F(NotificationPreferencesDatabaseTest, IsDistributedEnabledEmptyForBundle_0200, Function | SmallTest | Level1)
+{
+    NotificationPreferencesInfo::BundleInfo bundleInfo;
+    bundleInfo.SetBundleName("testBundle");
+    bundleInfo.SetBundleUid(bundleUid_);
+    MockOsAccountManager::MockGetOsAccountLocalIdFromUid(-1); // invalid userId
+    EXPECT_EQ(preferncesDB_->IsDistributedEnabledEmptyForBundle("tablet", bundleInfo), false);
+    MockOsAccountManager::MockGetOsAccountLocalIdFromUid(100); // reset to default
+}
+
+/**
+ * @tc.name      : GetHashCodeRule_0300
+ * @tc.desc      : Test GetHashCodeRule(uid) returns 0 when GetForegroundOsAccountLocalId fails via invalid id
+ */
+HWTEST_F(NotificationPreferencesDatabaseTest, GetHashCodeRule_0300, Function | SmallTest | Level1)
+{
+    MockOsAccountManager::MockGetForegroundOsAccountLocalId(-1); // SUBSCRIBE_USER_INIT
+    EXPECT_EQ(preferncesDB_->GetHashCodeRule(bundleUid_), 0);
+    MockOsAccountManager::MockGetForegroundOsAccountLocalId(100); // reset to default
+}
+
+/**
+ * @tc.name      : SetRingtoneInfoByBundle_0400
+ * @tc.desc      : Test SetRingtoneInfoByBundle returns false when resolved userId is invalid (< 0)
+ */
+HWTEST_F(NotificationPreferencesDatabaseTest, SetRingtoneInfoByBundle_0400, Function | SmallTest | Level1)
+{
+    NotificationPreferencesInfo::BundleInfo bundleInfo;
+    bundleInfo.SetBundleName("bundle");
+    bundleInfo.SetBundleUid(bundleUid_);
+    sptr<NotificationRingtoneInfo> ringtoneInfo = new NotificationRingtoneInfo();
+    ASSERT_NE(ringtoneInfo, nullptr);
+    ringtoneInfo->SetRingtoneType(NotificationConstant::RingtoneType::RINGTONE_TYPE_LOCAL);
+    MockOsAccountManager::MockGetOsAccountLocalIdFromUid(-1); // invalid userId
+    EXPECT_EQ(preferncesDB_->SetRingtoneInfoByBundle(bundleInfo, ringtoneInfo), false);
+    MockOsAccountManager::MockGetOsAccountLocalIdFromUid(100); // reset to default
+}
+
+/**
+ * @tc.name      : GetRingtoneInfoByBundle_0400
+ * @tc.desc      : Test GetRingtoneInfoByBundle returns false when resolved userId is invalid (< 0)
+ */
+HWTEST_F(NotificationPreferencesDatabaseTest, GetRingtoneInfoByBundle_0400, Function | SmallTest | Level1)
+{
+    NotificationPreferencesInfo::BundleInfo bundleInfo;
+    bundleInfo.SetBundleName("bundle");
+    bundleInfo.SetBundleUid(bundleUid_);
+    sptr<NotificationRingtoneInfo> ringtoneInfo = new NotificationRingtoneInfo();
+    ASSERT_NE(ringtoneInfo, nullptr);
+    MockOsAccountManager::MockGetOsAccountLocalIdFromUid(-1); // invalid userId
+    EXPECT_EQ(preferncesDB_->GetRingtoneInfoByBundle(bundleInfo, ringtoneInfo), false);
+    MockOsAccountManager::MockGetOsAccountLocalIdFromUid(100); // reset to default
+}
+
+/**
+ * @tc.name      : RemoveRingtoneInfoByBundle_0100
+ * @tc.desc      : Test RemoveRingtoneInfoByBundle returns false when resolved userId is invalid (< 0)
+ */
+HWTEST_F(NotificationPreferencesDatabaseTest, RemoveRingtoneInfoByBundle_0100, Function | SmallTest | Level1)
+{
+    NotificationPreferencesInfo::BundleInfo bundleInfo;
+    bundleInfo.SetBundleName("bundle");
+    bundleInfo.SetBundleUid(bundleUid_);
+    MockOsAccountManager::MockGetOsAccountLocalIdFromUid(-1); // invalid userId
+    EXPECT_EQ(preferncesDB_->RemoveRingtoneInfoByBundle(bundleInfo), false);
+    MockOsAccountManager::MockGetOsAccountLocalIdFromUid(100); // reset to default
+}
+
+/**
+ * @tc.name      : PutSlotsToDisturbeDB_00400
+ * @tc.desc      : Test PutSlotsToDisturbeDB returns false when resolved userId is invalid (< 0)
+ */
+HWTEST_F(NotificationPreferencesDatabaseTest, PutSlotsToDisturbeDB_00400, Function | SmallTest | Level1)
+{
+    std::vector<sptr<NotificationSlot>> slots;
+    sptr<NotificationSlot> slot1 = new NotificationSlot(NotificationConstant::SlotType::SOCIAL_COMMUNICATION);
+    slots.push_back(slot1);
+    MockOsAccountManager::MockGetOsAccountLocalIdFromUid(-1); // invalid userId (< 0)
+    EXPECT_EQ(preferncesDB_->PutSlotsToDisturbeDB(bundleName_, bundleUid_, slots), false);
+    MockOsAccountManager::MockGetOsAccountLocalIdFromUid(100); // reset to default for subsequent tests
+}
+
+/**
+ * @tc.name      : QueryStatisticsByBundle_00200
+ * @tc.desc      : Test QueryStatisticsByBundle returns false when tableUserId is invalid (< 0)
+ */
+HWTEST_F(NotificationPreferencesDatabaseTest, QueryStatisticsByBundle_00200, Function | SmallTest | Level1)
+{
+    EXPECT_EQ(preferncesDB_->CheckRdbStore(), true);
+    int32_t recentCount = 0;
+    int64_t lastTime = 0;
+    EXPECT_EQ(preferncesDB_->QueryStatisticsByBundle(100, -1, recentCount, lastTime), false);
+}
+
+/**
+ * @tc.name      : PutBundlePropertyToDisturbeDB_00500
+ * @tc.desc      : Test bool overload PutBundlePropertyToDisturbeDB returns false
+ *                 when resolved userId is invalid (< 0)
+ */
+HWTEST_F(NotificationPreferencesDatabaseTest, PutBundlePropertyToDisturbeDB_00500, Function | SmallTest | Level1)
+{
+    NotificationPreferencesInfo::BundleInfo bundleInfo;
+    bundleInfo.SetBundleName(bundleName_);
+    bundleInfo.SetBundleUid(bundleUid_);
+    MockOsAccountManager::MockGetOsAccountLocalIdFromUid(-1); // invalid userId (< 0)
+    EXPECT_EQ(preferncesDB_->PutBundlePropertyToDisturbeDB(bundleInfo), false);
+    MockOsAccountManager::MockGetOsAccountLocalIdFromUid(100); // reset to default for subsequent tests
+}
+
+/**
+ * @tc.name      : IsNotificationSlotFlagsExists_0200
+ * @tc.desc      : Test IsNotificationSlotFlagsExists returns false when resolved userId is invalid (< 0)
+ */
+HWTEST_F(NotificationPreferencesDatabaseTest, IsNotificationSlotFlagsExists_0200, Function | SmallTest | Level1)
+{
+    sptr<NotificationBundleOption> bundleOption = new NotificationBundleOption(bundleName_, bundleUid_);
+    MockOsAccountManager::MockGetOsAccountLocalIdFromUid(-1); // invalid userId (< 0)
+    EXPECT_EQ(preferncesDB_->IsNotificationSlotFlagsExists(bundleOption), false);
+    MockOsAccountManager::MockGetOsAccountLocalIdFromUid(100); // reset to default for subsequent tests
+}
+
+/**
+ * @tc.name      : IsNotificationSlotFlagsExists_0300
+ * @tc.desc      : Test IsNotificationSlotFlagsExists returns true after slot flags are stored
+ */
+HWTEST_F(NotificationPreferencesDatabaseTest, IsNotificationSlotFlagsExists_0300, Function | SmallTest | Level1)
+{
+    NotificationPreferencesInfo::BundleInfo bundleInfo;
+    bundleInfo.SetBundleName(bundleName_);
+    bundleInfo.SetBundleUid(bundleUid_);
+    EXPECT_EQ(preferncesDB_->PutSlotFlags(bundleInfo, 1), true);
+    sptr<NotificationBundleOption> bundleOption = new NotificationBundleOption(bundleName_, bundleUid_);
+    EXPECT_EQ(preferncesDB_->IsNotificationSlotFlagsExists(bundleOption), true);
+}
+
+/**
+ * @tc.name      : PutTotalBadgeNums_00300
+ * @tc.desc      : Test PutTotalBadgeNums returns false when totalBadgeNum is negative
+ */
+HWTEST_F(NotificationPreferencesDatabaseTest, PutTotalBadgeNums_00300, Function | SmallTest | Level1)
+{
+    NotificationPreferencesInfo::BundleInfo bundleInfo;
+    bundleInfo.SetBundleName(bundleName_);
+    bundleInfo.SetBundleUid(bundleUid_);
+    EXPECT_EQ(preferncesDB_->PutTotalBadgeNums(bundleInfo, -1), false);
+}
+
+/**
+ * @tc.name      : CheckBundle_00200
+ * @tc.desc      : Test CheckBundle returns false when resolved userId is invalid (< 0)
+ */
+HWTEST_F(NotificationPreferencesDatabaseTest, CheckBundle_00200, Function | SmallTest | Level1)
+{
+    MockOsAccountManager::MockGetOsAccountLocalIdFromUid(-1); // invalid userId (< 0)
+    EXPECT_EQ(preferncesDB_->CheckBundle(bundleName_, bundleUid_), false);
+    MockOsAccountManager::MockGetOsAccountLocalIdFromUid(100); // reset to default for subsequent tests
+}
+
+/**
+ * @tc.name      : ParseFromDisturbeDB_0200
+ * @tc.desc      : Test ParseFromDisturbeDB returns false when GetAllActiveOsAccount fails
+ */
+HWTEST_F(NotificationPreferencesDatabaseTest, ParseFromDisturbeDB_0200, Function | SmallTest | Level1)
+{
+    NotificationPreferencesInfo preferencesInfo;
+    MockOsAccountManager::MockQueryActiveOsAccountIds(ERR_ANS_INNER_INVALID_OPERATION); // fail
+    EXPECT_EQ(preferncesDB_->ParseFromDisturbeDB(preferencesInfo, -1), false);
+    MockOsAccountManager::MockQueryActiveOsAccountIds(ERR_OK); // reset to default for subsequent tests
+}
+
+/**
+ * @tc.name      : ParseFromDisturbeDB_0300
+ * @tc.desc      : Test ParseFromDisturbeDB returns true when GetAllActiveOsAccount succeeds
+ */
+HWTEST_F(NotificationPreferencesDatabaseTest, ParseFromDisturbeDB_0300, Function | SmallTest | Level1)
+{
+    NotificationPreferencesInfo preferencesInfo;
+    MockOsAccountManager::MockQueryActiveOsAccountIds(ERR_OK);
+    EXPECT_EQ(preferncesDB_->ParseFromDisturbeDB(preferencesInfo, -1), true);
+}
+
+/**
+ * @tc.name      : GetBundleInfo_00100
+ * @tc.desc      : Test GetBundleInfo returns false when resolved userId is invalid (< 0)
+ */
+HWTEST_F(NotificationPreferencesDatabaseTest, GetBundleInfo_00100, Function | SmallTest | Level1)
+{
+    sptr<NotificationBundleOption> bundleOption = new NotificationBundleOption(bundleName_, bundleUid_);
+    NotificationPreferencesInfo::BundleInfo bundleInfo;
+    MockOsAccountManager::MockGetOsAccountLocalIdFromUid(-1); // invalid userId (< 0)
+    EXPECT_EQ(preferncesDB_->GetBundleInfo(bundleOption, bundleInfo), false);
+    MockOsAccountManager::MockGetOsAccountLocalIdFromUid(100); // reset to default for subsequent tests
+}
+
+/**
+ * @tc.name      : GetBundleInfo_00200
+ * @tc.desc      : Test GetBundleInfo returns true for a stored bundle
+ */
+HWTEST_F(NotificationPreferencesDatabaseTest, GetBundleInfo_00200, Function | SmallTest | Level1)
+{
+    NotificationPreferencesInfo::BundleInfo bundleInfo;
+    bundleInfo.SetBundleName(bundleName_);
+    bundleInfo.SetBundleUid(bundleUid_);
+    std::string bundleKey = bundleName_ + std::to_string(bundleUid_);
+    EXPECT_EQ(preferncesDB_->PutBundleToDisturbeDB(bundleKey, bundleInfo), true);
+    sptr<NotificationBundleOption> bundleOption = new NotificationBundleOption(bundleName_, bundleUid_);
+    NotificationPreferencesInfo::BundleInfo result;
+    EXPECT_EQ(preferncesDB_->GetBundleInfo(bundleOption, result), true);
+}
+
+/**
+ * @tc.name      : RemoveBundleFromDisturbeDB_00300
+ * @tc.desc      : Test RemoveBundleFromDisturbeDB returns false when resolved userId is invalid (< 0)
+ */
+HWTEST_F(NotificationPreferencesDatabaseTest, RemoveBundleFromDisturbeDB_00300, Function | SmallTest | Level1)
+{
+    MockOsAccountManager::MockGetOsAccountLocalIdFromUid(-1); // invalid userId (< 0)
+    EXPECT_EQ(preferncesDB_->RemoveBundleFromDisturbeDB(bundleName_, bundleUid_), false);
+    MockOsAccountManager::MockGetOsAccountLocalIdFromUid(100); // reset to default for subsequent tests
+}
+
+/**
+ * @tc.name      : RemoveSlotFromDisturbeDB_00300
+ * @tc.desc      : Test RemoveSlotFromDisturbeDB returns false when resolved userId is invalid (< 0)
+ */
+HWTEST_F(NotificationPreferencesDatabaseTest, RemoveSlotFromDisturbeDB_00300, Function | SmallTest | Level1)
+{
+    MockOsAccountManager::MockGetOsAccountLocalIdFromUid(-1); // invalid userId (< 0)
+    EXPECT_EQ(preferncesDB_->RemoveSlotFromDisturbeDB(bundleName_ + std::to_string(bundleUid_),
+        NotificationConstant::SlotType::SOCIAL_COMMUNICATION, bundleUid_), false);
+    MockOsAccountManager::MockGetOsAccountLocalIdFromUid(100); // reset to default for subsequent tests
+}
+
 }  // namespace Notification
 }  // namespace OHOS

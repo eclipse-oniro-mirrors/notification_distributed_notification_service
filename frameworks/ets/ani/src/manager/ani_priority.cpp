@@ -15,7 +15,7 @@
 
 #include "ani_priority.h"
 
-#include "notification_helper.h"
+#include "ans_notification.h"
 #include "sts_bundle_option.h"
 #include "sts_common.h"
 #include "sts_throw_erro.h"
@@ -24,6 +24,8 @@
 namespace OHOS {
 namespace NotificationManagerSts {
 using namespace arkts::concurrency_helpers;
+using namespace OHOS::Notification;
+using OHOS::Notification::AnsNotification;
 constexpr int32_t MAX_TEXT_SIZE = 3072;
 void DeleteCallBackInfoWithoutPromise(ani_env* env, AsyncCallbackPriorityInfo* asyncCallbackInfo)
 {
@@ -33,7 +35,10 @@ void DeleteCallBackInfoWithoutPromise(ani_env* env, AsyncCallbackPriorityInfo* a
     }
     if (asyncCallbackInfo->info.callback != nullptr) {
         ANS_LOGD("Delete callback reference");
-        env->GlobalReference_Delete(asyncCallbackInfo->info.callback);
+        ani_status status = env->GlobalReference_Delete(asyncCallbackInfo->info.callback);
+        if (status != ANI_OK) {
+            ANS_LOGW("GlobalReference_Delete failed, status: %{public}d", status);
+        }
     }
     if (asyncCallbackInfo->asyncWork != nullptr) {
         ANS_LOGD("DeleteAsyncWork");
@@ -52,7 +57,10 @@ void DeleteCallBackInfo(ani_env* env, AsyncCallbackPriorityInfo* asyncCallbackIn
     }
     if (asyncCallbackInfo->info.resolve != nullptr) {
         ANS_LOGD("Delete resolve reference");
-        env->GlobalReference_Delete(reinterpret_cast<ani_ref>(asyncCallbackInfo->info.resolve));
+        ani_status status = env->GlobalReference_Delete(reinterpret_cast<ani_ref>(asyncCallbackInfo->info.resolve));
+        if (status != ANI_OK) {
+            ANS_LOGW("GlobalReference_Delete failed, status: %{public}d", status);
+        }
     }
     DeleteCallBackInfoWithoutPromise(env, asyncCallbackInfo);
 }
@@ -72,8 +80,10 @@ bool SetCallbackObject(ani_env* env, ani_object callback, AsyncCallbackPriorityI
 
 bool CheckCompleteEnvironment(ani_env **envCurr, AsyncCallbackPriorityInfo* asyncCallbackInfo)
 {
-    if (asyncCallbackInfo->vm->GetEnv(ANI_VERSION_1, envCurr) != ANI_OK || envCurr == nullptr) {
+    if (asyncCallbackInfo->vm->GetEnv(ANI_VERSION_1, envCurr) != ANI_OK || *envCurr == nullptr) {
         ANS_LOGE("GetEnv failed");
+        delete asyncCallbackInfo;
+        asyncCallbackInfo = nullptr;
         return false;
     }
     if (asyncCallbackInfo->info.returnCode != ERR_OK) {
@@ -101,7 +111,7 @@ void HandlePriorityFunctionCallbackComplete(ani_env* env, WorkStatus status, voi
             ani_string outAniStr;
             if (NotificationSts::GetAniStringByString(envCurr, asyncCallbackInfo->valueStr, outAniStr) != ANI_OK) {
                 ANS_LOGE("GetAniStringByString for valueStr failed");
-                asyncCallbackInfo->info.returnCode = Notification::ERROR_INTERNAL_ERROR;
+                asyncCallbackInfo->info.returnCode = ERR_ANS_INNER_TASK_ERR;
             } else {
                 asyncCallbackInfo->info.result = static_cast<ani_object>(outAniStr);
             }
@@ -113,7 +123,7 @@ void HandlePriorityFunctionCallbackComplete(ani_env* env, WorkStatus status, voi
                 "@ohos.notificationManager.notificationManager.PriorityEnableStatus",
                 asyncCallbackInfo->status, statusItem)) {
                 ANS_LOGE("Convert PriorityEnableStatus to ani failed");
-                asyncCallbackInfo->info.returnCode = Notification::ERROR_INTERNAL_ERROR;
+                asyncCallbackInfo->info.returnCode = ERR_ANS_INNER_TASK_ERR;
             } else {
                 asyncCallbackInfo->info.result = static_cast<ani_object>(statusItem);
             }
@@ -124,7 +134,7 @@ void HandlePriorityFunctionCallbackComplete(ani_env* env, WorkStatus status, voi
                 NotificationSts::CreateBoolean(envCurr, asyncCallbackInfo->isPriorityEnabled);
             if (asyncCallbackInfo->info.result == nullptr) {
                 ANS_LOGE("CreateBoolean for isPriorityEnabled failed");
-                asyncCallbackInfo->info.returnCode = Notification::ERROR_INTERNAL_ERROR;
+                asyncCallbackInfo->info.returnCode = ERR_ANS_INNER_TASK_ERR;
             }
             break;
         }
@@ -143,7 +153,7 @@ void HandleExtFunctionTypeCallback(ani_env* envCurr, AsyncCallbackPriorityInfo* 
             if (!NotificationSts::WrapBundleOptionMap(envCurr,
                 asyncCallbackInfo->info.result, asyncCallbackInfo->priorityEnable)) {
                 ANS_LOGE("WrapBundleOptionMap for getPriorityEnabled faild");
-                asyncCallbackInfo->info.returnCode = Notification::ERROR_INTERNAL_ERROR;
+                asyncCallbackInfo->info.returnCode = ERR_ANS_INNER_TASK_ERR;
             }
             break;
         }
@@ -152,7 +162,7 @@ void HandleExtFunctionTypeCallback(ani_env* envCurr, AsyncCallbackPriorityInfo* 
                 NotificationSts::CreateBoolean(envCurr, asyncCallbackInfo->isPriorityEnabled);
             if (asyncCallbackInfo->info.result == nullptr) {
                 ANS_LOGE("CreateBoolean for isPriorityIntelligentEnabled failed");
-                asyncCallbackInfo->info.returnCode = Notification::ERROR_INTERNAL_ERROR;
+                asyncCallbackInfo->info.returnCode = ERR_ANS_INNER_TASK_ERR;
             }
             break;
         }
@@ -160,7 +170,7 @@ void HandleExtFunctionTypeCallback(ani_env* envCurr, AsyncCallbackPriorityInfo* 
             if (!NotificationSts::WrapBundleOptionMap(envCurr,
                 asyncCallbackInfo->info.result, asyncCallbackInfo->priorityDatas)) {
                 ANS_LOGE("WrapBundleOptionMap for getPriorityStrategy faild");
-                asyncCallbackInfo->info.returnCode = Notification::ERROR_INTERNAL_ERROR;
+                asyncCallbackInfo->info.returnCode = ERR_ANS_INNER_TASK_ERR;
             }
             break;
         }
@@ -192,20 +202,27 @@ ani_object AniSetBundlePriorityConfig(ani_env* env, ani_object obj, ani_string v
         DeleteCallBackInfo(env, asyncCallbackInfo);
         return nullptr;
     }
-    ani_object promise;
+    ani_object promise = nullptr;
     NotificationSts::PaddingCallbackPromiseInfo(env, asyncCallbackInfo->info.callback,
         asyncCallbackInfo->info, promise);
-    env->GetVM(&asyncCallbackInfo->vm);
-    WorkStatus status = CreateAsyncWork(env,
+    ani_status status = env->GetVM(&asyncCallbackInfo->vm);
+    if (status != ANI_OK) {
+        ANS_LOGE("GetVM failed, status: %{public}d", status);
+        NotificationSts::ThrowInternerErrorWithLogE(env, "GetVM failed");
+        DeleteCallBackInfo(env, asyncCallbackInfo);
+        return nullptr;
+    }
+    WorkStatus workStatus = CreateAsyncWork(env,
         [](ani_env* env, void* data) {
             auto asyncCallbackInfo = static_cast<AsyncCallbackPriorityInfo*>(data);
             if (asyncCallbackInfo) {
-                asyncCallbackInfo->info.returnCode = Notification::NotificationHelper::SetBundlePriorityConfig(
-                    asyncCallbackInfo->option, asyncCallbackInfo->valueStr);
+                asyncCallbackInfo->info.returnCode =
+                    AnsNotification::GetInstance()->SetBundlePriorityConfig(
+                        asyncCallbackInfo->option, asyncCallbackInfo->valueStr);
             }
         },
         HandlePriorityFunctionCallbackComplete, (void*)asyncCallbackInfo, &(asyncCallbackInfo->asyncWork));
-    if (status != WorkStatus::OK || WorkStatus::OK != QueueAsyncWork(env, asyncCallbackInfo->asyncWork)) {
+    if (workStatus != WorkStatus::OK || WorkStatus::OK != QueueAsyncWork(env, asyncCallbackInfo->asyncWork)) {
         NotificationSts::ThrowInternerErrorWithLogE(env, "CreateAsyncWork or QueueAsyncWork failed");
         DeleteCallBackInfo(env, asyncCallbackInfo);
         return nullptr;
@@ -234,20 +251,27 @@ ani_object AniGetBundlePriorityConfig(ani_env* env, ani_object obj, ani_object c
         DeleteCallBackInfo(env, asyncCallbackInfo);
         return nullptr;
     }
-    ani_object promise;
+    ani_object promise = nullptr;
     NotificationSts::PaddingCallbackPromiseInfo(env, asyncCallbackInfo->info.callback,
         asyncCallbackInfo->info, promise);
-    env->GetVM(&asyncCallbackInfo->vm);
-    WorkStatus status = CreateAsyncWork(env,
+    ani_status status = env->GetVM(&asyncCallbackInfo->vm);
+    if (status != ANI_OK) {
+        ANS_LOGE("GetVM failed, status: %{public}d", status);
+        NotificationSts::ThrowInternerErrorWithLogE(env, "GetVM failed");
+        DeleteCallBackInfo(env, asyncCallbackInfo);
+        return nullptr;
+    }
+    WorkStatus workStatus = CreateAsyncWork(env,
         [](ani_env* env, void* data) {
             auto asyncCallbackInfo = static_cast<AsyncCallbackPriorityInfo*>(data);
             if (asyncCallbackInfo) {
-                asyncCallbackInfo->info.returnCode = Notification::NotificationHelper::GetBundlePriorityConfig(
-                    asyncCallbackInfo->option, asyncCallbackInfo->valueStr);
+                asyncCallbackInfo->info.returnCode =
+                    AnsNotification::GetInstance()->GetBundlePriorityConfig(
+                        asyncCallbackInfo->option, asyncCallbackInfo->valueStr);
             }
         },
         HandlePriorityFunctionCallbackComplete, (void*)asyncCallbackInfo, &(asyncCallbackInfo->asyncWork));
-    if (status != WorkStatus::OK || WorkStatus::OK != QueueAsyncWork(env, asyncCallbackInfo->asyncWork)) {
+    if (workStatus != WorkStatus::OK || WorkStatus::OK != QueueAsyncWork(env, asyncCallbackInfo->asyncWork)) {
         NotificationSts::ThrowInternerErrorWithLogE(env, "CreateAsyncWork or QueueAsyncWork failed");
         DeleteCallBackInfo(env, asyncCallbackInfo);
         return nullptr;
@@ -281,21 +305,28 @@ ani_object AniSetPriorityEnabledByBundle(ani_env* env, ani_object obj, ani_enum_
         DeleteCallBackInfo(env, asyncCallbackInfo);
         return nullptr;
     }
-    ani_object promise;
+    ani_object promise = nullptr;
     NotificationSts::PaddingCallbackPromiseInfo(env, asyncCallbackInfo->info.callback,
         asyncCallbackInfo->info, promise);
-    env->GetVM(&asyncCallbackInfo->vm);
+    ani_status status = env->GetVM(&asyncCallbackInfo->vm);
+    if (status != ANI_OK) {
+        ANS_LOGE("GetVM failed, status: %{public}d", status);
+        NotificationSts::ThrowInternerErrorWithLogE(env, "GetVM failed");
+        DeleteCallBackInfo(env, asyncCallbackInfo);
+        return nullptr;
+    }
 
-    WorkStatus status = CreateAsyncWork(env,
+    WorkStatus workStatus = CreateAsyncWork(env,
         [](ani_env* env, void* data) {
             auto asyncCallbackInfo = static_cast<AsyncCallbackPriorityInfo*>(data);
             if (asyncCallbackInfo) {
-                asyncCallbackInfo->info.returnCode = Notification::NotificationHelper::SetPriorityEnabledByBundle(
-                    asyncCallbackInfo->option, asyncCallbackInfo->status);
+                asyncCallbackInfo->info.returnCode =
+                    AnsNotification::GetInstance()->SetPriorityEnabledByBundle(
+                        asyncCallbackInfo->option, asyncCallbackInfo->status);
             }
         },
         HandlePriorityFunctionCallbackComplete, (void*)asyncCallbackInfo, &(asyncCallbackInfo->asyncWork));
-    if (status != WorkStatus::OK || WorkStatus::OK != QueueAsyncWork(env, asyncCallbackInfo->asyncWork)) {
+    if (workStatus != WorkStatus::OK || WorkStatus::OK != QueueAsyncWork(env, asyncCallbackInfo->asyncWork)) {
         NotificationSts::ThrowInternerErrorWithLogE(env, "CreateAsyncWork or QueueAsyncWork failed");
         DeleteCallBackInfo(env, asyncCallbackInfo);
         return nullptr;
@@ -324,20 +355,27 @@ ani_object AniIsPriorityEnabledByBundle(ani_env* env, ani_object obj, ani_object
         DeleteCallBackInfo(env, asyncCallbackInfo);
         return nullptr;
     }
-    ani_object promise;
+    ani_object promise = nullptr;
     NotificationSts::PaddingCallbackPromiseInfo(env, asyncCallbackInfo->info.callback,
         asyncCallbackInfo->info, promise);
-    env->GetVM(&asyncCallbackInfo->vm);
-    WorkStatus status = CreateAsyncWork(env,
+    ani_status status = env->GetVM(&asyncCallbackInfo->vm);
+    if (status != ANI_OK) {
+        ANS_LOGE("GetVM failed, status: %{public}d", status);
+        NotificationSts::ThrowInternerErrorWithLogE(env, "GetVM failed");
+        DeleteCallBackInfo(env, asyncCallbackInfo);
+        return nullptr;
+    }
+    WorkStatus workStatus = CreateAsyncWork(env,
         [](ani_env* env, void* data) {
             auto asyncCallbackInfo = static_cast<AsyncCallbackPriorityInfo*>(data);
             if (asyncCallbackInfo) {
-                asyncCallbackInfo->info.returnCode = Notification::NotificationHelper::IsPriorityEnabledByBundle(
-                    asyncCallbackInfo->option, asyncCallbackInfo->status);
+                asyncCallbackInfo->info.returnCode =
+                    AnsNotification::GetInstance()->IsPriorityEnabledByBundle(
+                        asyncCallbackInfo->option, asyncCallbackInfo->status);
             }
         },
         HandlePriorityFunctionCallbackComplete, (void*)asyncCallbackInfo, &(asyncCallbackInfo->asyncWork));
-    if (status != WorkStatus::OK || WorkStatus::OK != QueueAsyncWork(env, asyncCallbackInfo->asyncWork)) {
+    if (workStatus != WorkStatus::OK || WorkStatus::OK != QueueAsyncWork(env, asyncCallbackInfo->asyncWork)) {
         NotificationSts::ThrowInternerErrorWithLogE(env, "CreateAsyncWork or QueueAsyncWork failed");
         DeleteCallBackInfo(env, asyncCallbackInfo);
         return nullptr;
@@ -361,21 +399,28 @@ ani_object AniSetPriorityEnabled(ani_env* env, ani_boolean enable, ani_object ca
         DeleteCallBackInfo(env, asyncCallbackInfo);
         return nullptr;
     }
-    ani_object promise;
+    ani_object promise = nullptr;
     NotificationSts::PaddingCallbackPromiseInfo(env, asyncCallbackInfo->info.callback,
         asyncCallbackInfo->info, promise);
-    env->GetVM(&asyncCallbackInfo->vm);
+    ani_status status = env->GetVM(&asyncCallbackInfo->vm);
+    if (status != ANI_OK) {
+        ANS_LOGE("GetVM failed, status: %{public}d", status);
+        NotificationSts::ThrowInternerErrorWithLogE(env, "GetVM failed");
+        DeleteCallBackInfo(env, asyncCallbackInfo);
+        return nullptr;
+    }
 
-    WorkStatus status = CreateAsyncWork(env,
+    WorkStatus workStatus = CreateAsyncWork(env,
         [](ani_env* env, void* data) {
             auto asyncCallbackInfo = static_cast<AsyncCallbackPriorityInfo*>(data);
             if (asyncCallbackInfo) {
                 asyncCallbackInfo->info.returnCode =
-                    Notification::NotificationHelper::SetPriorityEnabled(asyncCallbackInfo->isPriorityEnabled);
+                    AnsNotification::GetInstance()->SetPriorityEnabled(
+                        asyncCallbackInfo->isPriorityEnabled);
             }
         },
         HandlePriorityFunctionCallbackComplete, (void*)asyncCallbackInfo, &(asyncCallbackInfo->asyncWork));
-    if (status != WorkStatus::OK || WorkStatus::OK != QueueAsyncWork(env, asyncCallbackInfo->asyncWork)) {
+    if (workStatus != WorkStatus::OK || WorkStatus::OK != QueueAsyncWork(env, asyncCallbackInfo->asyncWork)) {
         NotificationSts::ThrowInternerErrorWithLogE(env, "CreateAsyncWork or QueueAsyncWork failed");
         DeleteCallBackInfo(env, asyncCallbackInfo);
         return nullptr;
@@ -400,20 +445,27 @@ ani_object AniIsPriorityEnabled(ani_env* env, ani_object callback)
         DeleteCallBackInfo(env, asyncCallbackInfo);
         return nullptr;
     }
-    ani_object promise;
+    ani_object promise = nullptr;
     NotificationSts::PaddingCallbackPromiseInfo(env, asyncCallbackInfo->info.callback,
         asyncCallbackInfo->info, promise);
-    env->GetVM(&asyncCallbackInfo->vm);
-    WorkStatus status = CreateAsyncWork(env,
+    ani_status status = env->GetVM(&asyncCallbackInfo->vm);
+    if (status != ANI_OK) {
+        ANS_LOGE("GetVM failed, status: %{public}d", status);
+        NotificationSts::ThrowInternerErrorWithLogE(env, "GetVM failed");
+        DeleteCallBackInfo(env, asyncCallbackInfo);
+        return nullptr;
+    }
+    WorkStatus workStatus = CreateAsyncWork(env,
         [](ani_env* env, void* data) {
             auto asyncCallbackInfo = static_cast<AsyncCallbackPriorityInfo*>(data);
             if (asyncCallbackInfo) {
                 asyncCallbackInfo->info.returnCode =
-                    Notification::NotificationHelper::IsPriorityEnabled(asyncCallbackInfo->isPriorityEnabled);
+                    AnsNotification::GetInstance()->IsPriorityEnabled(
+                        asyncCallbackInfo->isPriorityEnabled);
             }
         },
         HandlePriorityFunctionCallbackComplete, (void*)asyncCallbackInfo, &(asyncCallbackInfo->asyncWork));
-    if (status != WorkStatus::OK || WorkStatus::OK != QueueAsyncWork(env, asyncCallbackInfo->asyncWork)) {
+    if (workStatus != WorkStatus::OK || WorkStatus::OK != QueueAsyncWork(env, asyncCallbackInfo->asyncWork)) {
         NotificationSts::ThrowInternerErrorWithLogE(env, "CreateAsyncWork or QueueAsyncWork failed");
         DeleteCallBackInfo(env, asyncCallbackInfo);
         return nullptr;
@@ -426,7 +478,7 @@ ani_object AniIsPriorityEnabled(ani_env* env, ani_object callback)
 
 ani_object AniSetPriorityEnabledByBundles(ani_env *env, ani_object obj)
 {
-    std::vector<std::pair<Notification::NotificationBundleOption, bool>> options;
+    std::vector<std::pair<NotificationBundleOption, bool>> options;
     if (NotificationSts::UnwrapBundleOptionMap(env, obj, options) != ANI_OK) {
         NotificationSts::ThrowInternerErrorWithLogE(env, "UnwrapBundleOptionMap faild");
         return nullptr;
@@ -437,8 +489,8 @@ ani_object AniSetPriorityEnabledByBundles(ani_env *env, ani_object obj)
         return nullptr;
     }
     for (auto& [bundleOpt, enabled] : options) {
-        sptr<Notification::NotificationBundleOption> bo = sptr<Notification::NotificationBundleOption>(
-            new (std::nothrow) Notification::NotificationBundleOption(std::move(bundleOpt)));
+        sptr<NotificationBundleOption> bo = sptr<NotificationBundleOption>(
+            new (std::nothrow) NotificationBundleOption(std::move(bundleOpt)));
         if (bo == nullptr) {
             NotificationSts::ThrowInternerErrorWithLogE(env, "null bundleOption");
             DeleteCallBackInfo(env, asyncCallbackInfo);
@@ -446,21 +498,28 @@ ani_object AniSetPriorityEnabledByBundles(ani_env *env, ani_object obj)
         }
         asyncCallbackInfo->priorityEnable.emplace(bo, enabled);
     }
-    ani_object promise;
+    ani_object promise = nullptr;
     NotificationSts::PaddingCallbackPromiseInfo(env, asyncCallbackInfo->info.callback,
         asyncCallbackInfo->info, promise);
-    env->GetVM(&asyncCallbackInfo->vm);
-    WorkStatus status = CreateAsyncWork(env,
+    ani_status status = env->GetVM(&asyncCallbackInfo->vm);
+    if (status != ANI_OK) {
+        ANS_LOGE("GetVM failed, status: %{public}d", status);
+        NotificationSts::ThrowInternerErrorWithLogE(env, "GetVM failed");
+        DeleteCallBackInfo(env, asyncCallbackInfo);
+        return nullptr;
+    }
+    WorkStatus workStatus = CreateAsyncWork(env,
         [](ani_env* env, void* data) {
             auto asyncCallbackInfo = static_cast<AsyncCallbackPriorityInfo*>(data);
             if (asyncCallbackInfo) {
                 asyncCallbackInfo->info.returnCode =
-                    Notification::NotificationHelper::SetPriorityEnabledByBundles(asyncCallbackInfo->priorityEnable);
-                ANS_LOGI("sts setPriorityEnabledByBundles, errorCode: %{public}d", asyncCallbackInfo->info.returnCode);
+                    AnsNotification::GetInstance()->SetPriorityEnabledByBundles(
+                        asyncCallbackInfo->priorityEnable);
+                ANS_LOGI("sts setPriorityEnabledByBundles, errorCode: %{public}u", asyncCallbackInfo->info.returnCode);
             }
         },
         HandlePriorityFunctionCallbackComplete, (void*)asyncCallbackInfo, &(asyncCallbackInfo->asyncWork));
-    if (status != WorkStatus::OK || WorkStatus::OK != QueueAsyncWork(env, asyncCallbackInfo->asyncWork)) {
+    if (workStatus != WorkStatus::OK || WorkStatus::OK != QueueAsyncWork(env, asyncCallbackInfo->asyncWork)) {
         NotificationSts::ThrowInternerErrorWithLogE(env, "CreateAsyncWork or QueueAsyncWork failed");
         DeleteCallBackInfo(env, asyncCallbackInfo);
         return nullptr;
@@ -476,25 +535,33 @@ ani_object AniGetPriorityEnabledByBundles(ani_env *env, ani_object obj)
         return nullptr;
     }
     if (!NotificationSts::UnwrapArrayBundleOption(env, obj, asyncCallbackInfo->bundles)) {
-        NotificationSts::ThrowInternerErrorWithLogE(env, "AniGetPriorityEnabledByBundles failed:ERROR_INTERNAL_ERROR");
+        NotificationSts::ThrowInternerErrorWithLogE(env,
+            "AniGetPriorityEnabledByBundles failed:ERR_ANS_INNER_TASK_ERR");
         DeleteCallBackInfo(env, asyncCallbackInfo);
         return nullptr;
     }
     asyncCallbackInfo->functionType = GET_PRIORITY_ENABLED;
-    ani_object promise;
+    ani_object promise = nullptr;
     NotificationSts::PaddingCallbackPromiseInfo(env, asyncCallbackInfo->info.callback,
         asyncCallbackInfo->info, promise);
-    env->GetVM(&asyncCallbackInfo->vm);
-    WorkStatus status = CreateAsyncWork(env,
+    ani_status status = env->GetVM(&asyncCallbackInfo->vm);
+    if (status != ANI_OK) {
+        ANS_LOGE("GetVM failed, status: %{public}d", status);
+        NotificationSts::ThrowInternerErrorWithLogE(env, "GetVM failed");
+        DeleteCallBackInfo(env, asyncCallbackInfo);
+        return nullptr;
+    }
+    WorkStatus workStatus = CreateAsyncWork(env,
         [](ani_env* env, void* data) {
             auto asyncCallbackInfo = static_cast<AsyncCallbackPriorityInfo*>(data);
             if (asyncCallbackInfo) {
-                asyncCallbackInfo->info.returnCode = Notification::NotificationHelper::GetPriorityEnabledByBundles(
-                    asyncCallbackInfo->bundles, asyncCallbackInfo->priorityEnable);
+                asyncCallbackInfo->info.returnCode =
+                    AnsNotification::GetInstance()->GetPriorityEnabledByBundles(
+                        asyncCallbackInfo->bundles, asyncCallbackInfo->priorityEnable);
             }
         },
         HandlePriorityFunctionCallbackComplete, (void*)asyncCallbackInfo, &(asyncCallbackInfo->asyncWork));
-    if (status != WorkStatus::OK || WorkStatus::OK != QueueAsyncWork(env, asyncCallbackInfo->asyncWork)) {
+    if (workStatus != WorkStatus::OK || WorkStatus::OK != QueueAsyncWork(env, asyncCallbackInfo->asyncWork)) {
         NotificationSts::ThrowInternerErrorWithLogE(env, "CreateAsyncWork or QueueAsyncWork failed");
         DeleteCallBackInfo(env, asyncCallbackInfo);
         return nullptr;
@@ -510,22 +577,29 @@ ani_object AniSetPriorityIntelligentEnabled(ani_env* env, ani_boolean enable)
         return nullptr;
     }
     asyncCallbackInfo->isPriorityEnabled = NotificationSts::AniBooleanToBool(enable);
-    ani_object promise;
+    ani_object promise = nullptr;
     NotificationSts::PaddingCallbackPromiseInfo(env, asyncCallbackInfo->info.callback,
         asyncCallbackInfo->info, promise);
-    env->GetVM(&asyncCallbackInfo->vm);
-    WorkStatus status = CreateAsyncWork(env,
+    ani_status status = env->GetVM(&asyncCallbackInfo->vm);
+    if (status != ANI_OK) {
+        ANS_LOGE("GetVM failed, status: %{public}d", status);
+        NotificationSts::ThrowInternerErrorWithLogE(env, "GetVM failed");
+        DeleteCallBackInfo(env, asyncCallbackInfo);
+        return nullptr;
+    }
+    WorkStatus workStatus = CreateAsyncWork(env,
         [](ani_env* env, void* data) {
             auto asyncCallbackInfo = static_cast<AsyncCallbackPriorityInfo*>(data);
             if (asyncCallbackInfo) {
-                asyncCallbackInfo->info.returnCode = Notification::NotificationHelper::SetPriorityIntelligentEnabled(
-                    asyncCallbackInfo->isPriorityEnabled);
+                asyncCallbackInfo->info.returnCode =
+                    AnsNotification::GetInstance()->SetPriorityIntelligentEnabled(
+                        asyncCallbackInfo->isPriorityEnabled);
                 ANS_LOGI("sts setPriorityIntelligentEnabled, errorCode: %{public}d",
                     asyncCallbackInfo->info.returnCode);
             }
         },
         HandlePriorityFunctionCallbackComplete, (void*)asyncCallbackInfo, &(asyncCallbackInfo->asyncWork));
-    if (status != WorkStatus::OK || WorkStatus::OK != QueueAsyncWork(env, asyncCallbackInfo->asyncWork)) {
+    if (workStatus != WorkStatus::OK || WorkStatus::OK != QueueAsyncWork(env, asyncCallbackInfo->asyncWork)) {
         NotificationSts::ThrowInternerErrorWithLogE(env, "CreateAsyncWork or QueueAsyncWork failed");
         DeleteCallBackInfo(env, asyncCallbackInfo);
         return nullptr;
@@ -542,20 +616,27 @@ ani_object AniIsPriorityIntelligentEnabled(ani_env *env)
         return nullptr;
     }
     asyncCallbackInfo->functionType = IS_PRIORITY_INTELLIGENT_ENABLED;
-    ani_object promise;
+    ani_object promise = nullptr;
     NotificationSts::PaddingCallbackPromiseInfo(env, asyncCallbackInfo->info.callback,
         asyncCallbackInfo->info, promise);
-    env->GetVM(&asyncCallbackInfo->vm);
-    WorkStatus status = CreateAsyncWork(env,
+    ani_status status = env->GetVM(&asyncCallbackInfo->vm);
+    if (status != ANI_OK) {
+        ANS_LOGE("GetVM failed, status: %{public}d", status);
+        NotificationSts::ThrowInternerErrorWithLogE(env, "GetVM failed");
+        DeleteCallBackInfo(env, asyncCallbackInfo);
+        return nullptr;
+    }
+    WorkStatus workStatus = CreateAsyncWork(env,
         [](ani_env* env, void* data) {
             auto asyncCallbackInfo = static_cast<AsyncCallbackPriorityInfo*>(data);
             if (asyncCallbackInfo) {
-                asyncCallbackInfo->info.returnCode = Notification::NotificationHelper::IsPriorityIntelligentEnabled(
-                    asyncCallbackInfo->isPriorityEnabled);
+                asyncCallbackInfo->info.returnCode =
+                    AnsNotification::GetInstance()->IsPriorityIntelligentEnabled(
+                        asyncCallbackInfo->isPriorityEnabled);
             }
         },
         HandlePriorityFunctionCallbackComplete, (void*)asyncCallbackInfo, &(asyncCallbackInfo->asyncWork));
-    if (status != WorkStatus::OK || WorkStatus::OK != QueueAsyncWork(env, asyncCallbackInfo->asyncWork)) {
+    if (workStatus != WorkStatus::OK || WorkStatus::OK != QueueAsyncWork(env, asyncCallbackInfo->asyncWork)) {
         NotificationSts::ThrowInternerErrorWithLogE(env, "CreateAsyncWork or QueueAsyncWork failed");
         DeleteCallBackInfo(env, asyncCallbackInfo);
         return nullptr;
@@ -565,7 +646,7 @@ ani_object AniIsPriorityIntelligentEnabled(ani_env *env)
 
 ani_object AniSetPriorityStrategyByBundles(ani_env *env, ani_object obj)
 {
-    std::vector<std::pair<Notification::NotificationBundleOption, int64_t>> options;
+    std::vector<std::pair<NotificationBundleOption, int64_t>> options;
     if (NotificationSts::UnwrapBundleOptionMap(env, obj, options) != ANI_OK) {
         NotificationSts::ThrowInternerErrorWithLogE(env, "UnwrapBundleOptionMap faild");
         return nullptr;
@@ -576,8 +657,8 @@ ani_object AniSetPriorityStrategyByBundles(ani_env *env, ani_object obj)
         return nullptr;
     }
     for (auto& [bundleOpt, strategy] : options) {
-        sptr<Notification::NotificationBundleOption> bo = sptr<Notification::NotificationBundleOption>(
-            new (std::nothrow) Notification::NotificationBundleOption(std::move(bundleOpt)));
+        sptr<NotificationBundleOption> bo = sptr<NotificationBundleOption>(
+            new (std::nothrow) NotificationBundleOption(std::move(bundleOpt)));
         if (bo == nullptr) {
             NotificationSts::ThrowInternerErrorWithLogE(env, "null bundleOption");
             DeleteCallBackInfo(env, asyncCallbackInfo);
@@ -585,21 +666,28 @@ ani_object AniSetPriorityStrategyByBundles(ani_env *env, ani_object obj)
         }
         asyncCallbackInfo->priorityDatas.emplace(bo, strategy);
     }
-    ani_object promise;
+    ani_object promise = nullptr;
     NotificationSts::PaddingCallbackPromiseInfo(env, asyncCallbackInfo->info.callback,
         asyncCallbackInfo->info, promise);
-    env->GetVM(&asyncCallbackInfo->vm);
-    WorkStatus status = CreateAsyncWork(env,
+    ani_status status = env->GetVM(&asyncCallbackInfo->vm);
+    if (status != ANI_OK) {
+        ANS_LOGE("GetVM failed, status: %{public}d", status);
+        NotificationSts::ThrowInternerErrorWithLogE(env, "GetVM failed");
+        DeleteCallBackInfo(env, asyncCallbackInfo);
+        return nullptr;
+    }
+    WorkStatus workStatus = CreateAsyncWork(env,
         [](ani_env* env, void* data) {
             auto asyncCallbackInfo = static_cast<AsyncCallbackPriorityInfo*>(data);
             if (asyncCallbackInfo) {
                 asyncCallbackInfo->info.returnCode =
-                    Notification::NotificationHelper::SetPriorityStrategyByBundles(asyncCallbackInfo->priorityDatas);
+                    AnsNotification::GetInstance()->SetPriorityStrategyByBundles(
+                        asyncCallbackInfo->priorityDatas);
                 ANS_LOGI("sts SetPriorityStrategyByBundles, errorCode: %{public}d", asyncCallbackInfo->info.returnCode);
             }
         },
         HandlePriorityFunctionCallbackComplete, (void*)asyncCallbackInfo, &(asyncCallbackInfo->asyncWork));
-    if (status != WorkStatus::OK || WorkStatus::OK != QueueAsyncWork(env, asyncCallbackInfo->asyncWork)) {
+    if (workStatus != WorkStatus::OK || WorkStatus::OK != QueueAsyncWork(env, asyncCallbackInfo->asyncWork)) {
         NotificationSts::ThrowInternerErrorWithLogE(env, "CreateAsyncWork or QueueAsyncWork failed");
         DeleteCallBackInfo(env, asyncCallbackInfo);
         return nullptr;
@@ -615,25 +703,33 @@ ani_object AniGetPriorityStrategyByBundles(ani_env *env, ani_object obj)
         return nullptr;
     }
     if (!NotificationSts::UnwrapArrayBundleOption(env, obj, asyncCallbackInfo->bundles)) {
-        NotificationSts::ThrowInternerErrorWithLogE(env, "AniGetPriorityEnabledByBundles failed:ERROR_INTERNAL_ERROR");
+        NotificationSts::ThrowInternerErrorWithLogE(env,
+            "AniGetPriorityEnabledByBundles failed:ERR_ANS_INNER_TASK_ERR");
         DeleteCallBackInfo(env, asyncCallbackInfo);
         return nullptr;
     }
     asyncCallbackInfo->functionType = GET_PRIORITY_STRATEGY;
-    ani_object promise;
+    ani_object promise = nullptr;
     NotificationSts::PaddingCallbackPromiseInfo(env, asyncCallbackInfo->info.callback,
         asyncCallbackInfo->info, promise);
-    env->GetVM(&asyncCallbackInfo->vm);
-    WorkStatus status = CreateAsyncWork(env,
+    ani_status status = env->GetVM(&asyncCallbackInfo->vm);
+    if (status != ANI_OK) {
+        ANS_LOGE("GetVM failed, status: %{public}d", status);
+        NotificationSts::ThrowInternerErrorWithLogE(env, "GetVM failed");
+        DeleteCallBackInfo(env, asyncCallbackInfo);
+        return nullptr;
+    }
+    WorkStatus workStatus = CreateAsyncWork(env,
         [](ani_env* env, void* data) {
             auto asyncCallbackInfo = static_cast<AsyncCallbackPriorityInfo*>(data);
             if (asyncCallbackInfo) {
-                asyncCallbackInfo->info.returnCode = Notification::NotificationHelper::GetPriorityStrategyByBundles(
-                    asyncCallbackInfo->bundles, asyncCallbackInfo->priorityDatas);
+                asyncCallbackInfo->info.returnCode =
+                    AnsNotification::GetInstance()->GetPriorityStrategyByBundles(
+                        asyncCallbackInfo->bundles, asyncCallbackInfo->priorityDatas);
             }
         },
         HandlePriorityFunctionCallbackComplete, (void*)asyncCallbackInfo, &(asyncCallbackInfo->asyncWork));
-    if (status != WorkStatus::OK || WorkStatus::OK != QueueAsyncWork(env, asyncCallbackInfo->asyncWork)) {
+    if (workStatus != WorkStatus::OK || WorkStatus::OK != QueueAsyncWork(env, asyncCallbackInfo->asyncWork)) {
         NotificationSts::ThrowInternerErrorWithLogE(env, "CreateAsyncWork or QueueAsyncWork failed");
         DeleteCallBackInfo(env, asyncCallbackInfo);
         return nullptr;

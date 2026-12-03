@@ -1,4 +1,4 @@
-# Copyright (C) 2024-2025 Huawei Device Co., Ltd.
+# Copyright (C) 2024-2026 Huawei Device Co., Ltd.
 # Licensed under the Apache License, Version 2.0 (the "License");
 # you may not use this file except in compliance with the License.
 # You may obtain a copy of the License at
@@ -32,6 +32,8 @@ ohos_shared_library("cj_notification_manager_ffi") {
     "${component_path}/frameworks/core/common/include",
   ]
 
+  version_script = "libcj_notification_manager_ffi.map"
+
   if (!defined(defines)) {
     defines = []
   }
@@ -48,12 +50,14 @@ ohos_shared_library("cj_notification_manager_ffi") {
     "ability_runtime:abilitykit_native",
     "ability_runtime:data_ability_helper",
     "ability_runtime:napi_common",
+    "ace_engine:ace_uicontent",
     "c_utils:utils",
     "ffrt:libffrt",
     "hilog:libhilog",
     "image_framework:cj_image_ffi",
     "ipc:ipc_core",
     "napi:ace_napi",
+    "node:node_header_notice",
     "napi:cj_bind_ffi",
     "napi:cj_bind_native",
   ]
@@ -62,6 +66,7 @@ ohos_shared_library("cj_notification_manager_ffi") {
     "src/inner_errors.cpp",
     "src/notification_manager_ffi.cpp",
     "src/notification_manager_impl.cpp",
+    "src/cj_modal_extension_callback.cpp",
     "src/notification_utils.cpp",
     "srcold/cj_notification_manager_ffi.cpp",
     "srcold/cj_notification_manager_impl.cpp",

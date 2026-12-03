@@ -14,13 +14,13 @@
  */
 
 interface OHOS.Notification.IAnsDialogCallback;
-interface OHOS.Notification.IAnsResultDataSynchronizer;
 interface OHOS.Notification.IAnsSubscriberLocalLiveView;
 interface OHOS.Notification.IAnsSubscriber;
 interface OHOS.Notification.IAnsOperationCallback;
 interface OHOS.Notification.IBadgeQueryCallback;
 
 sequenceable OHOS.Notification.NotificationBundleOption;
+sequenceable OHOS.Notification.NotificationBundleIconInfo;
 sequenceable OHOS.Notification.NotificationReminderInfo;
 sequenceable OHOS.Notification.DistributedBundleOption;
 sequenceable OHOS.Notification.NotificationDisable;
@@ -28,6 +28,7 @@ sequenceable OHOS.Notification.NotificationDoNotDisturbDate;
 sequenceable OHOS.Notification.NotificationDoNotDisturbProfile;
 sequenceable OHOS.Notification.NotificationExtensionSubscriptionInfo;
 sequenceable OHOS.Notification.NotificationRequest;
+sequenceable OHOS.Notification.NotificationSilentAuth;
 sequenceable OHOS.Notification.NotificationSlot;
 sequenceable OHOS.Notification.NotificationSubscribeInfo;
 sequenceable OHOS.Notification.NotificationStatistics;
@@ -35,6 +36,7 @@ sequenceable OHOS.Notification.NotificationOperationInfo;
 sequenceable OHOS.Notification.Notification;
 sequenceable OHOS.Notification.NotificationButtonOption;
 sequenceable OHOS.Notification.NotificationCheckRequest;
+sequenceable OHOS.Notification.NotificationClassification;
 sequenceable OHOS.Notification.NotificationRingtoneInfo;
 sequenceable OHOS.Notification.NotificationDistributedBundle;
 sequenceable OHOS.Notification.NotificationParameters;
@@ -48,19 +50,14 @@ interface OHOS.Notification.IAnsManager {
     void PublishNotificationForIndirectProxy([in] sptr<NotificationRequest> notification);
     [ipcincapacity 520] void PublishNotificationForIndirectProxyWithMaxCapacity([in] sptr<NotificationRequest> notification);
 
-    void Cancel([in] int notificationId, [in] String label, [in] String instanceKey, [in] IAnsResultDataSynchronizer synchronizer);
     void Cancel([in] int notificationId, [in] String label, [in] String instanceKey);
 
-    void CancelAll([in] String instanceKey, [in] IAnsResultDataSynchronizer synchronizer);
     void CancelAll([in] String instanceKey);
 
-    void CancelAsBundle([in] int notificationId, [in] String representativeBundle, [in] int userId, [in] IAnsResultDataSynchronizer synchronizer);
     void CancelAsBundle([in] int notificationId, [in] String representativeBundle, [in] int userId);
 
-    void CancelAsBundle([in] sptr<NotificationBundleOption> bundleOption, [in] int notificationId, [in] IAnsResultDataSynchronizer synchronizer);
     void CancelAsBundle([in] sptr<NotificationBundleOption> bundleOption, [in] int notificationId);
 
-    void CancelAsBundle([in] sptr<NotificationBundleOption> bundleOption, [in] int notificationId, [in] int userId, [in] IAnsResultDataSynchronizer synchronizer);
     void CancelAsBundle([in] sptr<NotificationBundleOption> bundleOption, [in] int notificationId, [in] int userId);
 
     void AddSlotByType([in] int slotTypeInt);
@@ -77,12 +74,10 @@ interface OHOS.Notification.IAnsManager {
 
     void GetSlotNumAsBundle([in] sptr<NotificationBundleOption> bundleOption, [out] unsigned long num);
 
-    void GetActiveNotifications([in] String instanceKey, [in] IAnsResultDataSynchronizer synchronizer);
     void GetActiveNotifications([out] sptr<NotificationRequest>[] notifications, [in] String instanceKey);
 
     void GetActiveNotificationNums([out] unsigned long num);
 
-    void GetAllActiveNotifications([in] IAnsResultDataSynchronizer synchronizer);
     void GetAllActiveNotifications([out] sptr<Notification>[] notifications);
 
     void GetAllNotificationsBySlotType([out] sptr<Notification>[] notifications, [in] int slotTypeInt);
@@ -161,13 +156,11 @@ interface OHOS.Notification.IAnsManager {
 
     void SetShowBadgeEnabledForBundles([in] OrderedMap<sptr<NotificationBundleOption>, boolean> bundleOptions);
 
-    void GetShowBadgeEnabledForBundle([in] sptr<NotificationBundleOption> bundleOption, [in] IAnsResultDataSynchronizer synchronizer);
     void GetShowBadgeEnabledForBundle([in] sptr<NotificationBundleOption> bundleOption, [out] boolean enabled);
 
     void GetShowBadgeEnabledForBundles([in] sptr<NotificationBundleOption>[] bundleOptions,
         [out] OrderedMap<sptr<NotificationBundleOption>, boolean> badgeEnabled);
 
-    void GetShowBadgeEnabled([in] IAnsResultDataSynchronizer synchronizer);
     void GetShowBadgeEnabled([out] boolean enabled);
 
     void Subscribe([in] IAnsSubscriber subscriber, [in] unsigned int subscribedFlags);
@@ -289,9 +282,11 @@ interface OHOS.Notification.IAnsManager {
 
     void SetBadgeNumberForDhByBundle([in] sptr<NotificationBundleOption> bundleOption, [in] int badgeNumber);
 
-    void GetSlotFlagsAsBundle([in] sptr<NotificationBundleOption> bundleOption, [out] unsigned int slotFlags);
+    void GetSlotFlagsAsBundle([in] sptr<NotificationBundleOption> bundleOption, [out] unsigned int slotFlags,
+        [in] int notificationType);
 
-    void SetSlotFlagsAsBundle([in] sptr<NotificationBundleOption> bundleOption, [in] unsigned int slotFlags);
+    void SetSlotFlagsAsBundle(
+        [in] sptr<NotificationBundleOption> bundleOption, [in] unsigned int slotFlags, [in] int notificationType);
 
     void GetNotificationSettings([out] unsigned int slotFlags);
 
@@ -314,6 +309,8 @@ interface OHOS.Notification.IAnsManager {
     void UnRegisterBadgeQueryCallback();
 
     [ipcincapacity 1024] void SetAdditionConfig([in] String key, [in] String value);
+
+    void UpdateInnerConfig([in] String configKey, [in] String configValue);
 
     void SetBundlePriorityConfig([in] sptr<NotificationBundleOption> bundleOption, [in] String value);
 
@@ -350,6 +347,9 @@ interface OHOS.Notification.IAnsManager {
 
     void TriggerUpdatePriorityType([in] sptr<NotificationRequest> request);
 
+    void TriggerUpdateAiExtNotification([in] sptr<NotificationRequest> request,
+        [in] sptr<NotificationClassification> notificationClassification);
+
     void SetDistributedBundleOption(
         [in] sptr<DistributedBundleOption>[] bundles, [in] String deviceType);
 
@@ -375,7 +375,6 @@ interface OHOS.Notification.IAnsManager {
 
     void IsDistributedEnabledByBundle([in] sptr<NotificationBundleOption> bundleOption, [in] String deviceType, [in] boolean isNotification, [out] int enabled);
 
-    void CancelAsBundleWithAgent([in] sptr<NotificationBundleOption> bundleOption, [in] int id, [in] IAnsResultDataSynchronizer synchronizer);
     void CancelAsBundleWithAgent([in] sptr<NotificationBundleOption> bundleOption, [in] int id);
 
     void SetTargetDeviceStatus([in] String deviceType, [in] unsigned int status, [in] String deviceId);
@@ -433,6 +432,8 @@ interface OHOS.Notification.IAnsManager {
 
     void NotificationExtensionSubscribe([in] sptr<NotificationExtensionSubscriptionInfo>[] infos);
 
+    void NotificationExtensionSubscribe([in] int priorityStrategy);
+
     void NotificationExtensionUnsubscribe();
 
     void GetSubscribeInfo([out] sptr<NotificationExtensionSubscriptionInfo>[] infos);
@@ -461,7 +462,6 @@ interface OHOS.Notification.IAnsManager {
 
     void SetUserGrantedBundleState([in] sptr<NotificationBundleOption> targetBundle, [in] sptr<NotificationBundleOption>[] enabledBundles, [in] boolean enabled);
 
-
     void ProxyForUnaware([in] int[] uidList, [in] boolean isProxy);
 
     void GetAllSubscriptionBundles([out] sptr<NotificationBundleOption>[] bundles);
@@ -477,4 +477,29 @@ interface OHOS.Notification.IAnsManager {
     [macrodef NOTIFICATION_SMART_REMINDER_SUPPORTED] void RegisterSwingCallback([in] IRemoteObject swingCallback);
 
     void GetStatisticsByBundle([in] sptr<NotificationBundleOption>[] bundleOptions, [out] NotificationStatistics[] statistics);
+
+    void SnoozeNotification([in] String hashCode, [in] long delayTime);
+
+    void SetNotificationSwitch([in] String switchName, [in] boolean switchState, [in] int userId);
+ 
+    void GetNotificationSwitch([in] String switchName, [in] int userId, [out] int switchState);
+
+    [ipcoutcapacity 510] void GetEnabledForBundleSlots(
+        [in] sptr<NotificationBundleOption>[] bundleOptions,
+        [in] int slotType,
+        [out] OrderedMap<sptr<NotificationBundleOption>, boolean> slotEnabled);
+
+    void GetUserGrantedBundleIcon([in] String bundleName, [out] null_sptr<NotificationBundleIconInfo> icon);
+
+    void DisableUserGrantedByBundle([in] sptr<NotificationBundleOption> bundle);
+
+    void RemoveNotificationAsAdmin([in] String hashCode);
+
+    void RemoveAllNotificationsAsAdmin([in] int userId);
+
+    void SetSilentAuthNotificationInfo([in] sptr<NotificationSilentAuth> silentAuthInfo);
+
+    void GetNotificationSwitchLimitedBundles([in] int userId, [out] OrderedMap<String, boolean> switchLimited);
+
+    void GetSilentAuthNotificationBundles([in] int userId, [out] String[] bundleList);
 }

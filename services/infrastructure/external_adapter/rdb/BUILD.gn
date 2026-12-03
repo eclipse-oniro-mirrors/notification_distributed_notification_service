@@ -46,6 +46,13 @@ if (is_build_source_set_ntf) {
     }
     branch_protector_ret = "pac_ret"
 
+    cflags = notification_size_opt_cflags
+    cflags_cc = notification_size_opt_cflags_cc
+
+    include_dirs = [
+      "${component_path}/interfaces/inner_api",
+    ]
+
     sources = [
       "src/notification_rdb_constant.cpp",
       "src/notification_rdb_hook_mgr.cpp",
@@ -69,7 +76,15 @@ if (is_build_source_set_ntf) {
     public_configs = [ ":ans_base_rdb_config_public" ]
 
     external_deps = [
+      "ability_base:want",
+      "ability_runtime:appkit_native",
+      "ability_runtime:wantagent_innerkits",
+      "image_framework:image",
+      "image_framework:image_source",
+      "image_framework:pixelmap",
+      "ability_base:zuri",
       "c_utils:utils",
+      "ipc:ipc_single",
       "ffrt:libffrt",
       "hilog:libhilog",
       "relational_store:native_rdb",
@@ -90,6 +105,10 @@ if (is_build_source_set_ntf) {
     }
     branch_protector_ret = "pac_ret"
 
+    include_dirs = [
+      "${component_path}/interfaces/inner_api",
+    ]
+
     sources = [
       "src/notification_rdb_constant.cpp",
       "src/notification_rdb_hook_mgr.cpp",
@@ -113,7 +132,15 @@ if (is_build_source_set_ntf) {
     public_configs = [ ":ans_base_rdb_config_public" ]
 
     external_deps = [
+      "ability_base:want",
+      "ability_runtime:appkit_native",
+      "ability_runtime:wantagent_innerkits",
+      "image_framework:image",
+      "image_framework:image_source",
+      "image_framework:pixelmap",
+      "ability_base:zuri",
       "c_utils:utils",
+      "ipc:ipc_single",
       "ffrt:libffrt",
       "hilog:libhilog",
       "relational_store:native_rdb",
@@ -154,6 +181,8 @@ ohos_unittest("ans_base_rdb_unittest") {
     "test/src/notification_rdb_hook_mgr_test.cpp",
     "test/src/notification_rdb_mgr_statistics_test.cpp",
     "test/src/notification_rdb_mgr_test.cpp",
+    "test/src/notification_rdb_wrapper_idle_test.cpp",
+    "test/src/notification_rdb_wrapper_query_batch_test.cpp",
     "test/src/notification_rdb_wrapper_statistics_test.cpp",
     "test/src/notification_rdb_wrapper_test.cpp",
     "test/src/priorityinfo_migration_handler_test.cpp",
@@ -161,7 +190,10 @@ ohos_unittest("ans_base_rdb_unittest") {
     "test/src/rdb_store_callback_test.cpp",
   ]
 
-  deps = [ ":ans_base_rdb" ]
+  deps = [
+    ":ans_base_rdb",
+    "${frameworks_module_ans_path}:ans_innerkits",
+  ]
 
   external_deps = [
     "c_utils:utils",

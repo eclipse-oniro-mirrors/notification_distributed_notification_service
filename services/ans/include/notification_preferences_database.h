@@ -17,13 +17,16 @@
 #define BASE_NOTIFICATION_DISTRIBUTED_NOTIFICATION_SERVICE_SERVICES_NOTIFICATION_PREFERENCES_DATABASE_H
 
 #include <functional>
+#include <map>
 #include <memory>
 #include <sstream>
 #include <string>
+#include <vector>
 
-#include "notification_rdb_data_mgr.h"
+#include "notification_bundle_option.h"
 #include "notification_clone_priority_info.h"
 #include "notification_preferences_info.h"
+#include "rdb_errno.h"
 
 namespace OHOS {
 namespace Notification {
@@ -56,14 +59,15 @@ public:
 
     bool PutNotificationStatistics(const int32_t userId, const int64_t insertTime,
         const sptr<NotificationBundleOption> &bundleOption);
-    
+
     bool CleanExperDbData(const int32_t userId);
 
     bool DeleteStatisticsByBundle(const int32_t userId, const std::string &bundleName, int32_t packageId);
 
     bool TimerCleanExperData(const std::vector<int32_t> &userIds);
 
-    bool QueryStatisticsByBundle(const int32_t bundleUid, int32_t &recentCount, int64_t &lastTime);
+    bool QueryStatisticsByBundle(const int32_t bundleUid, const int32_t tableUserId,
+        int32_t &recentCount, int64_t &lastTime);
 
     bool UpdateCustomTimeDbData(int64_t offsetMs);
 
@@ -371,6 +375,7 @@ public:
      */
     bool PutNotificationsEnabled(const int32_t &userId, const bool &enabled);
     bool PutSlotFlags(NotificationPreferencesInfo::BundleInfo &bundleInfo, const int32_t &slotFlags);
+    bool PutPrioritySlotFlags(NotificationPreferencesInfo::BundleInfo &bundleInfo, const int32_t &slotFlags);
     bool PutHasPoppedDialog(const NotificationPreferencesInfo::BundleInfo &bundleInfo, const bool &hasPopped);
 
     /**
@@ -427,6 +432,31 @@ public:
     bool GetAllNotificationEnabledBundles(std::vector<NotificationBundleOption> &bundleOption, const int32_t userId);
 
     /**
+     * @brief Batch query slot enabled state for multiple bundles.
+     *
+     * @param bundleOptions Indicates the bundle options to query.
+     * @param slotType Indicates the slot type.
+     * @param slotEnabled Indicates the output map from bundle option to enabled state.
+     * @param userId Indicates the user id to query.
+     * @return Return true on success, false on failure.
+     */
+    bool GetEnabledForBundleSlots(const std::vector<sptr<NotificationBundleOption>> &bundleOptions,
+        int32_t slotType,
+        std::map<sptr<NotificationBundleOption>, bool> &slotEnabled,
+        int32_t userId);
+
+     /**
+     * @brief Batch query show badge enabled state for multiple bundles.
+     *
+     * @param bundleOptions Indicates the bundle options to query.
+     * @param bundleEnable Indicates the output map from bundle option to badge enabled state.
+     * @param userId Indicates the user id for table routing.
+     * @return Return true on success, false on failure.
+     */
+    bool GetShowBadgeEnabledForBundles(const std::vector<sptr<NotificationBundleOption>> &bundleOptions,
+        std::map<sptr<NotificationBundleOption>, bool> &bundleEnable, int32_t userId);
+
+    /**
      * @brief Delete all slots in the of bundle from disturbe DB.
      *
      * @param bundleKey Indicates to which a bundle.
@@ -444,6 +474,19 @@ public:
      */
     bool GetBundleInfo(const sptr<NotificationBundleOption> &bundleOption,
         NotificationPreferencesInfo::BundleInfo &bundleInfo);
+
+    /**
+     * @brief Batch query the enable notification states of the given bundles from DB with an
+     *        IN-keys query, without a whole-bundle load per bundle. Keys are routed to the
+     *        per-user DB tables internally.
+     *
+     * @param bundleOptions Indicates the bundles to query.
+     * @param bundleStates Indicates the loaded map from bundle option to switch state; bundles
+     *        without an enable record are absent from the map.
+     * @return Return true on success, false on failure.
+     */
+    bool GetBundleEnableStatesFromDisturbeDB(const std::vector<sptr<NotificationBundleOption>> &bundleOptions,
+        std::map<sptr<NotificationBundleOption>, NotificationConstant::SWITCH_STATE> &bundleStates);
 
     /**
      * @brief Query whether there is a agent relationship between the two apps.
@@ -492,21 +535,17 @@ public:
     bool UpdateBundleSlotToDisturbeDB(int32_t userId, const std::string &bundleName,
         const int32_t &bundleUid, const std::vector<sptr<NotificationSlot>> &slots);
     bool IsNotificationSlotFlagsExists(const sptr<NotificationBundleOption> &bundleOption);
-    bool DelCloneProfileInfo(const int32_t &userId, const sptr<NotificationDoNotDisturbProfile>& info);
-    bool UpdateBatchCloneProfileInfo(const int32_t &userId,
-        const std::vector<sptr<NotificationDoNotDisturbProfile>>& profileInfo);
-    void GetAllCloneProfileInfo(const int32_t &userId,
-        std::vector<sptr<NotificationDoNotDisturbProfile>>& profilesInfo);
     void GetAllCloneBundleInfo(const int32_t &userId, std::vector<NotificationCloneBundleInfo>& cloneBundleInfo);
     bool UpdateBatchCloneBundleInfo(const int32_t &userId,
         const std::vector<NotificationCloneBundleInfo>& cloneBundleInfo);
     bool DelCloneBundleInfo(const int32_t &userId, const NotificationCloneBundleInfo& cloneBundleInfo);
-    bool DelBatchCloneProfileInfo(const int32_t &userId,
-        const std::vector<sptr<NotificationDoNotDisturbProfile>>& profileInfo);
     bool DelBatchCloneBundleInfo(const int32_t &userId,
         const std::vector<NotificationCloneBundleInfo>& cloneBundleInfo);
     bool SetDisableNotificationInfo(const sptr<NotificationDisable> &notificationDisable);
     bool GetDisableNotificationInfo(NotificationDisable &notificationDisable);
+    bool SetSilentAuthNotificationInfo(const sptr<NotificationSilentAuth> &silentAuthInfo);
+    bool GetSilentAuthNotificationInfo(NotificationSilentAuth &silentAuthInfo);
+    bool GetUserSilentAuthNotificationInfo(int32_t userId, NotificationSilentAuth &silentAuthInfo);
     bool GetAllDistribuedEnabledBundles(int32_t userId,
         const std::string &deviceType, std::vector<NotificationBundleOption> &bundleOption);
     bool GetUserDisableNotificationInfo(int32_t userId, NotificationDisable &notificationDisable);
@@ -615,7 +654,12 @@ public:
         const sptr<NotificationBundleOption> &bundleOption, const std::string &configValue);
     bool GetBundlePriorityConfig(const sptr<NotificationBundleOption> &bundleOption, std::string &configValue);
     bool GetRestrictedModeTrustList(NotificationPreferencesInfo &info);
-
+    bool SetNotificationSwitch(const std::string &switchName,
+        const NotificationConstant::SWITCH_STATE &state, const int32_t userId);
+    bool GetNotificationSwitch(const std::string &switchName,
+        const int32_t userId, NotificationConstant::SWITCH_STATE &state);
+    bool GetAllNotificationSwitchInfo(const int32_t userId,
+        std::unordered_map<std::string, std::string>& notificationSwitchInfos);
 private:
     bool CheckRdbStore();
 
@@ -655,14 +699,16 @@ private:
     std::string SubUniqueIdentifyFromString(const std::string &findString, const std::string &keyStr) const;
     std::string VectorToString(const std::vector<int64_t> &data) const;
     void StringToVector(const std::string &str, std::vector<int64_t> &data) const;
-    int32_t StringToInt(const std::string &str) const;
-    int64_t StringToInt64(const std::string &str) const;
     void StringSplit(const std::string content, char delim, std::vector<std::string>& result) const;
     bool IsSlotKey(const std::string &bundleKey, const std::string &key) const;
     bool IsSilentReminderKey(const std::string &bundleKey, const std::string &key) const;
     std::string GenerateSlotKey(
         const std::string &bundleKey, const std::string &type = "", const std::string &subType = "") const;
     std::string GenerateBundleKey(const std::string &bundleKey, const std::string &type = "") const;
+    bool GenerateBundleQueryKeyIndex(const std::vector<sptr<NotificationBundleOption>> &bundleOptions,
+        const std::function<std::string(const std::string &)> &generateKey,
+        std::vector<std::string> &keys,
+        std::unordered_map<std::string, size_t> &keyToIndex) const;
     int32_t GetUidFromGenerate(const std::string &generateBundleKey) const;
 
     void ParseSlotFromDisturbeDB(NotificationPreferencesInfo::BundleInfo &bundleInfo, const std::string &bundleKey,
@@ -674,6 +720,8 @@ private:
     void ParseBundleName(NotificationPreferencesInfo::BundleInfo &bundleInfo, const std::string &value) const;
     void ParseBundleImportance(NotificationPreferencesInfo::BundleInfo &bundleInfo, const std::string &value) const;
     void ParseBundleSlotFlags(NotificationPreferencesInfo::BundleInfo &bundleInfo, const std::string &value) const;
+    void ParseBundlePrioritySlotFlags(
+        NotificationPreferencesInfo::BundleInfo &bundleInfo, const std::string &value) const;
     void ParseBundleShowBadgeEnable(NotificationPreferencesInfo::BundleInfo &bundleInfo,
         const std::string &value) const;
     void ParseBundleBadgeNum(NotificationPreferencesInfo::BundleInfo &bundleInfo, const std::string &value) const;
@@ -699,6 +747,7 @@ private:
     void ParseSlotAuthorizedStatus(sptr<NotificationSlot> &slot, const std::string &value) const;
     void ParseSlotAuthHitnCnt(sptr<NotificationSlot> &slot, const std::string &value) const;
     void ParseSlotReminderMode(sptr<NotificationSlot> &slot, const std::string &value) const;
+    void ParseSlotPriorityReminderMode(sptr<NotificationSlot> &slot, const std::string &value) const;
     void ParseBundleExtensionSubscriptionInfos(
         NotificationPreferencesInfo::BundleInfo& bundleInfo, const std::string& value) const;
     void ParseBundleExtensionSubscriptionEnabled(
@@ -717,6 +766,8 @@ private:
         const std::string &deviceType, const int32_t userId) const;
     std::string GenerateBundleLablel(
         const std::string &deviceType, const std::string &deviceId, const int32_t userId) const;
+    std::string GenerateMaskedBundleLablel(
+        const std::string &deviceType, const std::string &deviceId, const int32_t userId) const;
     std::string GenerateLiveViewBundleLabel(
         const NotificationPreferencesInfo::BundleInfo &bundleInfo, const std::string &deviceType) const;
     std::string GenerateSilentReminderKey(
@@ -727,6 +778,7 @@ private:
     void GetEnableAllNotification(NotificationPreferencesInfo &info, int32_t userId);
     void GetDoNotDisturbProfile(NotificationPreferencesInfo &info, int32_t userId);
     void GetDisableNotificationInfo(NotificationPreferencesInfo &info);
+    void GetSilentAuthNotificationInfo(NotificationPreferencesInfo &info);
     void SetSoltProperty(sptr<NotificationSlot> &slot, std::string &typeStr, std::string &valueStr,
         const std::string &findString, const int32_t &userId);
     void ExecuteDisturbeDB(sptr<NotificationSlot> &slot, std::string &typeStr, std::string &valueStr,

@@ -14,16 +14,18 @@
  */
 
 #include "advanced_notification_service.h"
+#include "singleton.h"
 #include "access_token_helper.h"
 #include "aes_gcm_helper.h"
 #include "advanced_datashare_helper.h"
-#include "ans_inner_errors.h"
+#include "ans_service_errors.h"
 #include "ans_log_wrapper.h"
 #include "ans_permission_def.h"
 #include "bluetooth_remote_device.h"
 #include "bundle_manager_helper.h"
 #include "errors.h"
 #include "notification_bluetooth_helper.h"
+#include "notification_bundle_icon_info.h"
 #include "notification_config_parse.h"
 #include "notification_preferences.h"
 #include "notification_timer_info.h"
@@ -39,8 +41,10 @@ namespace Notification {
 using STARTUP = int32_t (*)(std::function<void()>, std::function<void(uint32_t, uint32_t, int32_t, std::string)>,
     std::function<bool()>);
 using SHUTDOWN = void (*)();
+using SET_LIFECYCLE_DESTROY_TIME = void (*)(uint32_t);
 using SUBSCRIBE = void (*)(const sptr<NotificationBundleOption>,
     const std::vector<sptr<NotificationBundleOption>> &);
+using SUBSCRIBE_NOTIFICATION = void (*)(const sptr<NotificationBundleOption>, int32_t);
 using UNSUBSCRIBE = void (*)(const sptr<NotificationBundleOption>);
 using GETSUBSCRIBECOUNT = size_t (*)();
 namespace {
@@ -69,6 +73,17 @@ int32_t AdvancedNotificationService::LoadExtensionService()
     if (startup == nullptr) {
         ANS_LOGW("GetProxyFunc Startup init failed.");
         return -1;
+    }
+
+    // The CCM config is parsed by this process only; push the destroy time to the extension
+    // service so that the extension DSO does not need its own config parser.
+    SET_LIFECYCLE_DESTROY_TIME setDestroyTime =
+        (SET_LIFECYCLE_DESTROY_TIME)notificationExtensionHandler_->GetProxyFunc("SetLifecycleDestroyTime");
+    uint32_t destroyTime = 0;
+    if (setDestroyTime != nullptr &&
+        DelayedSingleton<NotificationConfigParse>::GetInstance()->
+            IsNotificationExtensionLifecycleDestroyTimeConfigured(destroyTime)) {
+        setDestroyTime(destroyTime);
     }
 
     startup(nullptr, [](uint32_t sceneId, uint32_t branchId, int32_t errorCode, std::string message) {
@@ -133,6 +148,23 @@ int32_t AdvancedNotificationService::ShutdownExtensionService()
     return 0;
 }
 
+int32_t AdvancedNotificationService::SubscribeExtensionServiceNotification(
+    const sptr<NotificationBundleOption> &bundleOption, int32_t priorityStrategy)
+{
+    if (!isExtensionServiceExist()) {
+        return -1;
+    }
+
+    SUBSCRIBE_NOTIFICATION subscribeNotification =
+        (SUBSCRIBE_NOTIFICATION)notificationExtensionHandler_->GetProxyFunc("SubscribeWithStrategy");
+    if (subscribeNotification == nullptr) {
+        ANS_LOGW("GetProxyFunc SubscribeNotification init failed.");
+        return -1;
+    }
+    subscribeNotification(bundleOption, priorityStrategy);
+    return 0;
+}
+
 void AdvancedNotificationService::CheckExtensionServiceCondition(
     std::vector<sptr<NotificationBundleOption>> &bundles,
     std::vector<std::pair<sptr<NotificationBundleOption>,
@@ -140,6 +172,8 @@ void AdvancedNotificationService::CheckExtensionServiceCondition(
     std::vector<sptr<NotificationBundleOption>> &unsubscribedBundles)
 {
     subscribedBundleInfos.clear();
+    SeparatePrioritySubscribers(bundles);
+
     HaMetaMessage message = HaMetaMessage(EventSceneId::SCENE_27, EventBranchId::BRANCH_7);
     auto datashareHelper = DelayedSingleton<AdvancedDatashareHelper>::GetInstance();
     if (datashareHelper != nullptr && datashareHelper->IsPCModeEnabled()) {
@@ -172,15 +206,73 @@ void AdvancedNotificationService::CheckExtensionServiceCondition(
         return;
     }
 
-    std::vector<sptr<NotificationBundleOption>> enableBundles;
-    for (auto it = bundles.begin(); it != bundles.end(); ++it) {
-        if (NotificationPreferences::GetInstance()->GetExtensionSubscriptionBundles(*it, enableBundles) == ERR_OK &&
-            !enableBundles.empty()) {
-            subscribedBundleInfos.emplace_back(*it, enableBundles);
+    ClassifyNormalSubscribers(bundles, subscribedBundleInfos);
+}
+
+void AdvancedNotificationService::SeparatePrioritySubscribers(
+    std::vector<sptr<NotificationBundleOption>> &bundles)
+{
+    for (auto it = bundles.begin(); it != bundles.end();) {
+        if (*it == nullptr) {
+            ANS_LOGW("nullptr bundle in SeparatePrioritySubscribers, removing");
+            it = bundles.erase(it);
+            continue;
+        }
+        if (IsSystemTypeSubscriber(*it)) {
+            ANS_LOGI("bundle %{public}s is priority subscriber, skip filter",
+                (*it)->GetBundleName().c_str());
+            it = bundles.erase(it);
         } else {
-            unsubscribedBundles.emplace_back(*it);
+            ++it;
         }
     }
+}
+
+void AdvancedNotificationService::ClassifyNormalSubscribers(
+    const std::vector<sptr<NotificationBundleOption>> &bundles,
+    std::vector<std::pair<sptr<NotificationBundleOption>,
+    std::vector<sptr<NotificationBundleOption>>>> &subscribedBundleInfos)
+{
+    std::vector<sptr<NotificationBundleOption>> enableBundles;
+    for (const auto &bundle : bundles) {
+        if (NotificationPreferences::GetInstance()->GetExtensionSubscriptionBundles(bundle, enableBundles) == ERR_OK &&
+            !enableBundles.empty()) {
+            subscribedBundleInfos.emplace_back(bundle, enableBundles);
+        }
+    }
+}
+
+bool AdvancedNotificationService::IsSystemTypeSubscriber(const sptr<NotificationBundleOption> &bundle)
+{
+    std::vector<sptr<NotificationExtensionSubscriptionInfo>> infos;
+    auto infoResult = NotificationPreferences::GetInstance()->GetExtensionSubscriptionInfos(bundle, infos);
+    if (infoResult != ERR_OK || infos.empty()) {
+        return false;
+    }
+    for (const auto &info : infos) {
+        if (info != nullptr && info->GetType() == NotificationConstant::SubscribeType::SYSTEM) {
+            return true;
+        }
+    }
+    return false;
+}
+
+ErrCode AdvancedNotificationService::GetSystemSubscriptionStrategy(
+    const sptr<NotificationBundleOption> &bundle, int32_t &priorityStrategy)
+{
+    priorityStrategy = 0;
+    std::vector<sptr<NotificationExtensionSubscriptionInfo>> infos;
+    ErrCode result = NotificationPreferences::GetInstance()->GetExtensionSubscriptionInfos(bundle, infos);
+    if (result != ERR_OK) {
+        return result;
+    }
+    for (const auto &info : infos) {
+        if (info != nullptr && info->GetType() == NotificationConstant::SubscribeType::SYSTEM) {
+            priorityStrategy = info->GetPriorityStrategy();
+            break;
+        }
+    }
+    return ERR_OK;
 }
 
 void AdvancedNotificationService::FilterPermissionBundles(std::vector<sptr<NotificationBundleOption>> &bundles,
@@ -191,7 +283,12 @@ void AdvancedNotificationService::FilterPermissionBundles(std::vector<sptr<Notif
     for (auto it = bundles.begin(); it != bundles.end();) {
         AppExecFwk::BundleInfo bundleInfo;
         int32_t userId = -1;
-        OsAccountManagerHelper::GetInstance().GetOsAccountLocalIdFromUid((*it)->GetUid(), userId);
+        if (OsAccountManagerHelper::GetInstance().GetOsAccountLocalIdFromUid((*it)->GetUid(), userId) != ERR_OK ||
+            userId < 0) {
+            ANS_LOGE("Failed to get valid userId from uid, function: %{public}s, uid: %{public}d",
+                __FUNCTION__, (*it)->GetUid());
+            return;
+        }
         int32_t flags = static_cast<int32_t>(AppExecFwk::GetBundleInfoFlag::GET_BUNDLE_INFO_WITH_APPLICATION);
         auto result = BundleManagerHelper::GetInstance()->GetBundleInfoV9(
             (*it)->GetBundleName(), flags, bundleInfo, userId);
@@ -256,11 +353,7 @@ void AdvancedNotificationService::FilterBundlesByBluetoothConnection(
             it = bundles.erase(it);
             continue;
         }
-        bool updateHfp = false;
-        bool hasValidConnection = CheckBluetoothConnectionInInfos(*it, infos, updateHfp);
-        if (updateHfp) {
-            NotificationPreferences::GetInstance()->SetExtensionSubscriptionInfos(*it, infos);
-        }
+        bool hasValidConnection = CheckBluetoothConnectionInInfos(*it, infos);
         if (hasValidConnection) {
             ++it;
         } else {
@@ -281,8 +374,7 @@ void AdvancedNotificationService::FilterBundlesByBluetoothConnection(
 
 bool AdvancedNotificationService::CheckBluetoothConnectionInInfos(
     const sptr<NotificationBundleOption> &bundleOption,
-    const std::vector<sptr<NotificationExtensionSubscriptionInfo>>& infos,
-    bool &updateHfp)
+    const std::vector<sptr<NotificationExtensionSubscriptionInfo>>& infos)
 {
     for (auto& info : infos) {
         if (info == nullptr) {
@@ -294,16 +386,6 @@ bool AdvancedNotificationService::CheckBluetoothConnectionInInfos(
         }
         if (!NotificationBluetoothHelper::GetInstance().CheckBluetoothConditions(bluetoothAddress)) {
             continue;
-        }
-        if (supportHfp_) {
-            bool hfpState = NotificationBluetoothHelper::GetInstance().CheckHfpState(bluetoothAddress);
-            if (hfpState && !info->IsHfp()) {
-                info->SetHfp(true);
-                updateHfp = true;
-            } else if (!hfpState && info->IsHfp()) {
-                continue;
-            }
-            return true;
         }
         return true;
     }
@@ -337,8 +419,7 @@ bool AdvancedNotificationService::EnsureBundlesCanSubscribeOrUnsubscribe(
     const sptr<NotificationBundleOption> &bundle)
 {
     std::vector<sptr<NotificationBundleOption>> bundles{bundle};
-    EnsureBundlesCanSubscribeOrUnsubscribe(bundles);
-    return true;
+    return EnsureBundlesCanSubscribeOrUnsubscribe(bundles);
 }
 
 bool AdvancedNotificationService::EnsureBundlesCanSubscribeOrUnsubscribe(
@@ -361,7 +442,6 @@ bool AdvancedNotificationService::EnsureBundlesCanSubscribeOrUnsubscribe(
     }
     return true;
 }
-
 bool AdvancedNotificationService::ShutdownExtensionServiceAndUnSubscribed(const sptr<NotificationBundleOption> &bundle)
 {
     if (UnSubscribeExtensionService(bundle) != 0) {
@@ -435,7 +515,12 @@ void AdvancedNotificationService::HandleBundleUpdate(const sptr<NotificationBund
         }
         int32_t installedUserId = -1;
         int32_t currentUserId = -1;
-        OsAccountManagerHelper::GetInstance().GetOsAccountLocalIdFromUid(bundleOption->GetUid(), installedUserId);
+        if (OsAccountManagerHelper::GetInstance().GetOsAccountLocalIdFromUid(
+            bundleOption->GetUid(), installedUserId) != ERR_OK || installedUserId < 0) {
+            ANS_LOGE("Failed to get valid userId from uid, function: %{public}s, uid: %{public}d",
+                __FUNCTION__, bundleOption->GetUid());
+            return;
+        }
         OsAccountManagerHelper::GetInstance().GetCurrentActiveUserId(currentUserId);
         if (installedUserId != currentUserId) {
             ANS_LOGE("update another user package, skip check extensionService");
@@ -517,6 +602,28 @@ void AdvancedNotificationService::HandleNewWhitelistBundle(const sptr<Notificati
     }
     ANS_LOGD("HandleNewWhitelistBundle exit");
 }
+
+bool AdvancedNotificationService::EnsureBundlesCanSubscribePriority(
+    const sptr<NotificationBundleOption> &bundle)
+{
+    if (bundle == nullptr) {
+        ANS_LOGE("null bundle");
+        return false;
+    }
+    if (!isExtensionServiceExist() && LoadExtensionService() != 0) {
+        ANS_LOGW("Failed to load extension service.");
+        return false;
+    }
+    int32_t priorityStrategy = 0;
+    ErrCode strategyResult = GetSystemSubscriptionStrategy(bundle, priorityStrategy);
+    if (strategyResult != ERR_OK) {
+        ANS_LOGE("Failed to get system subscription strategy, ret: %{public}d", strategyResult);
+        return false;
+    }
+    SubscribeExtensionServiceNotification(bundle, priorityStrategy);
+    return true;
+}
+
 #endif
 
 void AdvancedNotificationService::GetCachedNotificationExtensionBundles(
@@ -527,17 +634,15 @@ void AdvancedNotificationService::GetCachedNotificationExtensionBundles(
     } else {
         GetNotificationExtensionEnabledBundles(extensionBundles);
     }
+#ifdef NOTIFICATION_EXTENSION_SUBSCRIPTION_SUPPORTED
+    // Priority subscribers should not be affected by ordinary bundle lifecycle events
+    // (e.g. uninstall/grant change), otherwise a normal bundle uninstall could trigger
+    // CheckExtensionServiceCondition on the priority subscriber and cause unexpected
+    // unsubscribe. Filter them out from the result so they bypass the filter chain.
+    SeparatePrioritySubscribers(extensionBundles);
+#endif
 }
 #ifdef NOTIFICATION_EXTENSION_SUBSCRIPTION_SUPPORTED
-void AdvancedNotificationService::OnHfpDeviceConnectChanged(
-    const OHOS::Bluetooth::BluetoothRemoteDevice &device, int state)
-{
-    notificationSvrQueue_.Submit(std::bind([=]() {
-        ANS_LOGD("ffrt enter!");
-        ProcessHfpDeviceStateChange(state);
-    }));
-}
-
 void AdvancedNotificationService::OnBluetoothStateChanged(int status)
 {
     notificationSvrQueue_.Submit(std::bind([=]() {
@@ -555,24 +660,11 @@ void AdvancedNotificationService::OnBluetoothPairedStatusChanged(
     }));
 }
 
-void AdvancedNotificationService::CheckBleAndHfpStateChange(bool filterHfpOnly)
+void AdvancedNotificationService::CheckBluetoothStateChange()
 {
     std::vector<sptr<NotificationBundleOption>> bundles;
-    if (cacheNotificationExtensionBundles_.size() != 0) {
-        bundles = cacheNotificationExtensionBundles_;
-    } else {
-        GetNotificationExtensionEnabledBundles(bundles);
-    }
+    GetCachedNotificationExtensionBundles(bundles);
     EnsureBundlesCanSubscribeOrUnsubscribe(bundles);
-}
-
-void AdvancedNotificationService::ProcessHfpDeviceStateChange(int state)
-{
-    ANS_LOGD("ProcessHfpDeviceStateChange: state: %{public}d", state);
-    if (state == static_cast<int32_t>(Bluetooth::BTConnectState::CONNECTED) ||
-        state == static_cast<int32_t>(Bluetooth::BTConnectState::DISCONNECTED)) {
-        CheckBleAndHfpStateChange(true);
-    }
 }
 
 void AdvancedNotificationService::ProcessBluetoothStateChanged(const int status)
@@ -580,12 +672,8 @@ void AdvancedNotificationService::ProcessBluetoothStateChanged(const int status)
     ANS_LOGD("ProcessBluetoothStateChanged");
     if (status == OHOS::Bluetooth::BTStateID::STATE_TURN_ON) {
         std::vector<sptr<NotificationBundleOption>> bundles;
-        if (cacheNotificationExtensionBundles_.size() != 0) {
-            bundles = cacheNotificationExtensionBundles_;
-        } else {
-            GetNotificationExtensionEnabledBundles(bundles);
-        }
-        if (bundles.size() == 0) {
+        GetCachedNotificationExtensionBundles(bundles);
+        if (bundles.empty()) {
             ANS_LOGD("No bundle match conditon");
             return;
         }
@@ -600,32 +688,88 @@ void AdvancedNotificationService::ProcessBluetoothPairedStatusChange(int state)
 {
     ANS_LOGD("ProcessBluetoothPairedStatusChange: state: %{public}d", state);
     if (state == OHOS::Bluetooth::PAIR_PAIRED || state == OHOS::Bluetooth::PAIR_NONE) {
-        CheckBleAndHfpStateChange(false);
+        CheckBluetoothStateChange();
     }
 }
 
 bool AdvancedNotificationService::TryStartExtensionSubscribeService()
 {
-    NotificationConfigParse::GetInstance()->IsNotificationExtensionSubscribeSupportHfp(supportHfp_);
     notificationSvrQueue_.Submit(std::bind([=]() {
         ANS_LOGD("ffrt enter!");
-        NotificationBluetoothHelper::GetInstance().RegisterHfpObserver();
         NotificationBluetoothHelper::GetInstance().RegisterBluetoothPairedDeviceObserver();
         std::vector<sptr<NotificationBundleOption>> bundles;
-        if (!NotificationBluetoothHelper::GetInstance().CheckBluetoothSwitchState()) {
+        bool hasBundles = GetNotificationExtensionEnabledBundles(bundles) == ERR_OK && !bundles.empty();
+        std::vector<sptr<NotificationBundleOption>> priorityBundles;
+        std::vector<sptr<NotificationBundleOption>> normalBundles;
+        ClassifyExtensionBundles(bundles, priorityBundles, normalBundles);
+        bool btEnabled = NotificationBluetoothHelper::GetInstance().CheckBluetoothSwitchState();
+        if (!btEnabled) {
             ANS_LOGW("Bluetooth is not enabled, skip checking extension service condition");
             NotificationBluetoothHelper::GetInstance().RegisterBluetoothAccessObserver();
-            return;
         }
-        if (GetNotificationExtensionEnabledBundles(bundles) != ERR_OK || bundles.empty()) {
-            ANS_LOGW("No bundle has extensionAbility, skip loading ExtensionService");
-            return;
+        if (!normalBundles.empty() && btEnabled) {
+            EnsureBundlesCanSubscribeOrUnsubscribe(normalBundles);
         }
-        EnsureBundlesCanSubscribeOrUnsubscribe(bundles);
+        if (!priorityBundles.empty()) {
+            RecoverPrioritySubscriptions(priorityBundles);
+        }
     }));
     return true;
 }
+
+bool AdvancedNotificationService::IsPriorityBundle(const sptr<NotificationBundleOption> &bundle)
+{
+    std::vector<sptr<NotificationExtensionSubscriptionInfo>> infos;
+    auto infoResult = NotificationPreferences::GetInstance()->GetExtensionSubscriptionInfos(bundle, infos);
+    if (infoResult == ERR_OK) {
+        for (const auto &info : infos) {
+            if (info != nullptr &&
+                info->GetType() == NotificationConstant::SubscribeType::SYSTEM) {
+                return true;
+            }
+        }
+    }
+    return false;
+}
+
+void AdvancedNotificationService::ClassifyExtensionBundles(
+    const std::vector<sptr<NotificationBundleOption>> &bundles,
+    std::vector<sptr<NotificationBundleOption>> &priorityBundles,
+    std::vector<sptr<NotificationBundleOption>> &normalBundles)
+{
+    for (const auto &bundle : bundles) {
+        if (bundle == nullptr) {
+            continue;
+        }
+        if (IsPriorityBundle(bundle)) {
+            priorityBundles.push_back(bundle);
+        } else {
+            normalBundles.push_back(bundle);
+        }
+    }
+}
+
+void AdvancedNotificationService::RecoverPrioritySubscriptions(
+    const std::vector<sptr<NotificationBundleOption>> &bundles)
+{
+    for (const auto &bundle : bundles) {
+        if (bundle == nullptr) {
+            continue;
+        }
+        int32_t priorityStrategy = 0;
+        auto result = GetSystemSubscriptionStrategy(bundle, priorityStrategy);
+        if (result != ERR_OK || priorityStrategy == 0) {
+            continue;
+        }
+        if (!isExtensionServiceExist() && LoadExtensionService() != 0) {
+            ANS_LOGW("Failed to load extension service for priority recovery.");
+            return;
+        }
+        SubscribeExtensionServiceNotification(bundle, priorityStrategy);
+    }
+}
 #endif
+
 ErrCode AdvancedNotificationService::GetNotificationExtensionEnabledBundles(
     std::vector<sptr<NotificationBundleOption>>& bundles)
 {
@@ -638,8 +782,8 @@ ErrCode AdvancedNotificationService::GetNotificationExtensionEnabledBundles(
     if (!BundleManagerHelper::GetInstance()->QueryExtensionInfos(extensionInfos, userId)) {
         ANS_LOGE("Failed to QueryExtensionInfos, ret: %{public}d", result);
         NotificationAnalyticsUtil::ReportModifyEvent(
-            message.ErrorCode(ERR_ANS_PERMISSION_DENIED).BranchId(BRANCH_4));
-        return ERR_ANS_INVALID_PARAM;
+            message.ErrorCode(ERR_ANS_INNER_PERMISSION_DENIED).BranchId(BRANCH_4));
+        return ERR_ANS_INNER_INVALID_PARAM;
     }
 
     for (const auto& extensionInfo : extensionInfos) {
@@ -654,7 +798,7 @@ ErrCode AdvancedNotificationService::GetNotificationExtensionEnabledBundles(
             bundleInfo.applicationInfo.accessTokenId, OHOS_PERMISSION_SUBSCRIBE_NOTIFICATION)) {
             ANS_LOGW("GetNotificationExtensionEnabledBundles No Permission");
             NotificationAnalyticsUtil::ReportModifyEvent(
-                message.ErrorCode(ERR_ANS_PERMISSION_DENIED).Message("Permission denied").BranchId(BRANCH_1));
+                message.ErrorCode(ERR_ANS_INNER_PERMISSION_DENIED).Message("Permission denied").BranchId(BRANCH_1));
             continue;
         }
 
@@ -677,33 +821,33 @@ ErrCode AdvancedNotificationService::NotificationExtensionSubscribe(
     HaMetaMessage message = HaMetaMessage(EventSceneId::SCENE_27, EventBranchId::BRANCH_0);
     if (!AccessTokenHelper::CheckPermission(OHOS_PERMISSION_SUBSCRIBE_NOTIFICATION)) {
         NotificationAnalyticsUtil::ReportModifyEvent(
-            message.ErrorCode(ERR_ANS_PERMISSION_DENIED).Message("Permission denied").BranchId(BRANCH_1));
-        return ERR_ANS_PERMISSION_DENIED;
+            message.ErrorCode(ERR_ANS_INNER_PERMISSION_DENIED).Message("Permission denied").BranchId(BRANCH_1));
+        return ERR_ANS_INNER_PERMISSION_DENIED;
     }
 
     if (infos.empty()) {
         ANS_LOGE("subscribe list is empty.");
-        return ERR_ANS_INVALID_PARAM;
+        return ERR_ANS_INNER_INVALID_PARAM;
     }
 
     sptr<NotificationBundleOption> bundleOption = GenerateBundleOption();
     if (bundleOption == nullptr) {
         ANS_LOGE("Failed to create NotificationBundleOption");
-        NotificationAnalyticsUtil::ReportModifyEvent(message.ErrorCode(ERR_ANS_INVALID_PARAM).BranchId(BRANCH_5));
-        return ERR_ANS_INVALID_PARAM;
+        NotificationAnalyticsUtil::ReportModifyEvent(message.ErrorCode(ERR_ANS_INNER_INVALID_PARAM).BranchId(BRANCH_5));
+        return ERR_ANS_INNER_INVALID_PARAM;
     }
 
     if (!BundleManagerHelper::GetInstance()->CheckBundleImplExtensionAbility(bundleOption)) {
         ANS_LOGE("App Not Implement NotificationSubscriberExtensionAbility.");
-        NotificationAnalyticsUtil::ReportModifyEvent(message.ErrorCode(ERR_ANS_NOT_IMPL_EXTENSIONABILITY).Message(
+        NotificationAnalyticsUtil::ReportModifyEvent(message.ErrorCode(ERR_ANS_INNER_NOT_IMPL_EXTENSIONABILITY).Message(
             "Not implement NotificationSubscriberExtensionAbility").BranchId(BRANCH_3));
-        return ERR_ANS_NOT_IMPL_EXTENSIONABILITY;
+        return ERR_ANS_INNER_NOT_IMPL_EXTENSIONABILITY;
     }
     if (bundleOption->GetAppIndex() > 0) {
         ANS_LOGE("Clone app cannot subscribe.");
-        NotificationAnalyticsUtil::ReportModifyEvent(message.ErrorCode(ERR_ANS_PERMISSION_DENIED).Message(
+        NotificationAnalyticsUtil::ReportModifyEvent(message.ErrorCode(ERR_ANS_INNER_PERMISSION_DENIED).Message(
             "Clone app cannot subscribe").BranchId(BRANCH_13));
-        return ERR_ANS_PERMISSION_DENIED;
+        return ERR_ANS_INNER_PERMISSION_DENIED;
     }
 
     ErrCode result = ERR_OK;
@@ -716,16 +860,59 @@ ErrCode AdvancedNotificationService::NotificationExtensionSubscribe(
     return result;
 }
 
+ErrCode AdvancedNotificationService::NotificationExtensionSubscribe(int32_t priorityStrategy)
+{
+    ANS_LOGD("AdvancedNotificationService::NotificationExtensionSubscribe with priorityStrategy");
+    HaMetaMessage message = HaMetaMessage(EventSceneId::SCENE_27, EventBranchId::BRANCH_0);
+    if (!AccessTokenHelper::IsSystemApp()) {
+        NotificationAnalyticsUtil::ReportModifyEvent(
+            message.ErrorCode(ERR_ANS_INNER_NON_SYSTEM_APP).Message("Not systemApp").BranchId(BRANCH_1));
+        return ERR_ANS_INNER_NON_SYSTEM_APP;
+    }
+    if (!AccessTokenHelper::CheckPermission(OHOS_PERMISSION_NOTIFICATION_SYSTEM_SUBSCRIBER)) {
+        NotificationAnalyticsUtil::ReportModifyEvent(
+            message.ErrorCode(ERR_ANS_INNER_PERMISSION_DENIED).Message("Permission denied").BranchId(BRANCH_2));
+        return ERR_ANS_INNER_PERMISSION_DENIED;
+    }
+    sptr<NotificationBundleOption> bundleOption;
+    ErrCode validateResult = ValidateExtensionBundleOption(bundleOption);
+    if (validateResult != ERR_OK) {
+        return validateResult;
+    }
+
+    sptr<NotificationExtensionSubscriptionInfo> systemInfo =
+        new (std::nothrow) NotificationExtensionSubscriptionInfo();
+    if (systemInfo == nullptr) {
+        ANS_LOGE("Failed to create system subscription info.");
+        return ERR_ANS_INNER_INVALID_PARAM;
+    }
+    systemInfo->SetType(NotificationConstant::SubscribeType::SYSTEM);
+    systemInfo->SetPriorityStrategy(priorityStrategy);
+
+    ErrCode result = ERR_OK;
+    auto submitResult = notificationSvrQueue_.SyncSubmit([&result, &message, systemInfo, bundleOption]() {
+        result = NotificationPreferences::GetInstance()->SetExtensionSubscriptionInfos(
+            bundleOption, {systemInfo});
+        if (result != ERR_OK) {
+            ANS_LOGE("Failed to set extension subscription infos, ret: %{public}d", result);
+            return;
+        }
+#ifdef NOTIFICATION_EXTENSION_SUBSCRIPTION_SUPPORTED
+        AdvancedNotificationService::GetInstance()->EnsureBundlesCanSubscribePriority(bundleOption);
+#endif
+        NotificationAnalyticsUtil::ReportModifyEvent(message.BranchId(BRANCH_12).Message(bundleOption->GetBundleName() +
+            ":" + std::to_string(bundleOption->GetUid()) + " subscribe notification"));
+    });
+    ANS_COND_DO_ERR(submitResult != ERR_OK, return submitResult,
+        "Notification extension subscribe notification.");
+    return result;
+}
+
 void AdvancedNotificationService::ProcessExtensionSubscriptionInfos(
     const sptr<NotificationBundleOption>& bundleOption,
     const std::vector<sptr<NotificationExtensionSubscriptionInfo>>& infos, ErrCode& result)
 {
     ANS_LOGD("ffrt enter!");
-    for (auto &info : infos) {
-        if (supportHfp_ && NotificationBluetoothHelper::GetInstance().CheckHfpState(info->GetAddr())) {
-            info->SetHfp(true);
-        }
-    }
     result = NotificationPreferences::GetInstance()->SetExtensionSubscriptionInfos(bundleOption, infos);
     if (result != ERR_OK) {
         ANS_LOGE("Failed to insert subscription info into db, ret: %{public}d", result);
@@ -742,15 +929,15 @@ ErrCode AdvancedNotificationService::NotificationExtensionUnsubscribe()
     HaMetaMessage message = HaMetaMessage(EventSceneId::SCENE_27, EventBranchId::BRANCH_0);
     if (!AccessTokenHelper::CheckPermission(OHOS_PERMISSION_SUBSCRIBE_NOTIFICATION)) {
         NotificationAnalyticsUtil::ReportModifyEvent(
-            message.ErrorCode(ERR_ANS_PERMISSION_DENIED).Message("Permission denied").BranchId(BRANCH_1));
-        return ERR_ANS_PERMISSION_DENIED;
+            message.ErrorCode(ERR_ANS_INNER_PERMISSION_DENIED).Message("Permission denied").BranchId(BRANCH_1));
+        return ERR_ANS_INNER_PERMISSION_DENIED;
     }
 
     sptr<NotificationBundleOption> bundleOption = GenerateBundleOption();
     if (bundleOption == nullptr) {
         ANS_LOGE("Failed to create NotificationBundleOption");
-        NotificationAnalyticsUtil::ReportModifyEvent(message.ErrorCode(ERR_ANS_INVALID_PARAM).BranchId(BRANCH_5));
-        return ERR_ANS_INVALID_PARAM;
+        NotificationAnalyticsUtil::ReportModifyEvent(message.ErrorCode(ERR_ANS_INNER_INVALID_PARAM).BranchId(BRANCH_5));
+        return ERR_ANS_INNER_INVALID_PARAM;
     }
 
     ErrCode result = ERR_OK;
@@ -780,15 +967,15 @@ ErrCode AdvancedNotificationService::GetSubscribeInfo(std::vector<sptr<Notificat
     HaMetaMessage message = HaMetaMessage(EventSceneId::SCENE_27, EventBranchId::BRANCH_0);
     if (!AccessTokenHelper::CheckPermission(OHOS_PERMISSION_SUBSCRIBE_NOTIFICATION)) {
         NotificationAnalyticsUtil::ReportModifyEvent(
-            message.ErrorCode(ERR_ANS_PERMISSION_DENIED).Message("Permission denied").BranchId(BRANCH_1));
-        return ERR_ANS_PERMISSION_DENIED;
+            message.ErrorCode(ERR_ANS_INNER_PERMISSION_DENIED).Message("Permission denied").BranchId(BRANCH_1));
+        return ERR_ANS_INNER_PERMISSION_DENIED;
     }
 
     sptr<NotificationBundleOption> bundleOption = GenerateBundleOption();
     if (bundleOption == nullptr) {
         ANS_LOGE("Failed to create NotificationBundleOption");
-        NotificationAnalyticsUtil::ReportModifyEvent(message.ErrorCode(ERR_ANS_INVALID_PARAM).BranchId(BRANCH_5));
-        return ERR_ANS_INVALID_PARAM;
+        NotificationAnalyticsUtil::ReportModifyEvent(message.ErrorCode(ERR_ANS_INNER_INVALID_PARAM).BranchId(BRANCH_5));
+        return ERR_ANS_INNER_INVALID_PARAM;
     }
 
     ErrCode result = ERR_OK;
@@ -812,14 +999,14 @@ ErrCode AdvancedNotificationService::GetAllSubscriptionBundles(std::vector<sptr<
     bool isSubsystem = AccessTokenHelper::VerifyNativeToken(IPCSkeleton::GetCallingTokenID());
     if (!isSubsystem && !AccessTokenHelper::IsSystemApp()) {
         NotificationAnalyticsUtil::ReportModifyEvent(
-            message.ErrorCode(ERR_ANS_NON_SYSTEM_APP).Message("Not systemApp").BranchId(BRANCH_1));
-        return ERR_ANS_NON_SYSTEM_APP;
+            message.ErrorCode(ERR_ANS_INNER_NON_SYSTEM_APP).Message("Not systemApp").BranchId(BRANCH_1));
+        return ERR_ANS_INNER_NON_SYSTEM_APP;
     }
 
     if (!AccessTokenHelper::CheckPermission(OHOS_PERMISSION_NOTIFICATION_CONTROLLER)) {
         NotificationAnalyticsUtil::ReportModifyEvent(
-            message.ErrorCode(ERR_ANS_PERMISSION_DENIED).Message("Permission denied").BranchId(BRANCH_1));
-        return ERR_ANS_PERMISSION_DENIED;
+            message.ErrorCode(ERR_ANS_INNER_PERMISSION_DENIED).Message("Permission denied").BranchId(BRANCH_1));
+        return ERR_ANS_INNER_PERMISSION_DENIED;
     }
     ErrCode result = ERR_OK;
     auto submitResult = notificationSvrQueue_.SyncSubmit(std::bind([&]() {
@@ -840,15 +1027,15 @@ ErrCode AdvancedNotificationService::IsUserGranted(bool& isEnabled)
     HaMetaMessage message = HaMetaMessage(EventSceneId::SCENE_27, EventBranchId::BRANCH_0);
     if (!AccessTokenHelper::CheckPermission(OHOS_PERMISSION_SUBSCRIBE_NOTIFICATION)) {
         NotificationAnalyticsUtil::ReportModifyEvent(
-            message.ErrorCode(ERR_ANS_PERMISSION_DENIED).Message("Permission denied").BranchId(BRANCH_1));
-        return ERR_ANS_PERMISSION_DENIED;
+            message.ErrorCode(ERR_ANS_INNER_PERMISSION_DENIED).Message("Permission denied").BranchId(BRANCH_1));
+        return ERR_ANS_INNER_PERMISSION_DENIED;
     }
 
     sptr<NotificationBundleOption> bundleOption = GenerateBundleOption();
     if (bundleOption == nullptr) {
         ANS_LOGE("Failed to create NotificationBundleOption");
-        NotificationAnalyticsUtil::ReportModifyEvent(message.ErrorCode(ERR_ANS_INVALID_PARAM).BranchId(BRANCH_5));
-        return ERR_ANS_INVALID_PARAM;
+        NotificationAnalyticsUtil::ReportModifyEvent(message.ErrorCode(ERR_ANS_INNER_INVALID_PARAM).BranchId(BRANCH_5));
+        return ERR_ANS_INNER_INVALID_PARAM;
     }
 
     ErrCode result = ERR_OK;
@@ -875,28 +1062,28 @@ ErrCode AdvancedNotificationService::GetUserGrantedState(
     bool isSubsystem = AccessTokenHelper::VerifyNativeToken(IPCSkeleton::GetCallingTokenID());
     if (!isSubsystem && !AccessTokenHelper::IsSystemApp()) {
         NotificationAnalyticsUtil::ReportModifyEvent(
-            message.ErrorCode(ERR_ANS_NON_SYSTEM_APP).Message("Not systemApp"));
-        return ERR_ANS_NON_SYSTEM_APP;
+            message.ErrorCode(ERR_ANS_INNER_NON_SYSTEM_APP).Message("Not systemApp"));
+        return ERR_ANS_INNER_NON_SYSTEM_APP;
     }
 
     if (!AccessTokenHelper::CheckPermission(OHOS_PERMISSION_NOTIFICATION_CONTROLLER)) {
         NotificationAnalyticsUtil::ReportModifyEvent(
-            message.ErrorCode(ERR_ANS_PERMISSION_DENIED).Message("Permission denied").BranchId(BRANCH_1));
-        return ERR_ANS_PERMISSION_DENIED;
+            message.ErrorCode(ERR_ANS_INNER_PERMISSION_DENIED).Message("Permission denied").BranchId(BRANCH_1));
+        return ERR_ANS_INNER_PERMISSION_DENIED;
     }
 
     sptr<NotificationBundleOption> bundle = GenerateValidBundleOptionV2(targetBundle);
     if (bundle == nullptr) {
         ANS_LOGE("Bundle is null.");
         ReportInvalidBundleOption(targetBundle, message);
-        return ERR_ANS_INVALID_BUNDLE_OPTION;
+        return ERR_ANS_INNER_INVALID_BUNDLE_OPTION;
     }
 
     if (!BundleManagerHelper::GetInstance()->CheckBundleImplExtensionAbility(bundle)) {
         ANS_LOGE("App Not Implement NotificationSubscriberExtensionAbility.");
-        NotificationAnalyticsUtil::ReportModifyEvent(message.ErrorCode(ERR_ANS_NOT_IMPL_EXTENSIONABILITY).Message(
+        NotificationAnalyticsUtil::ReportModifyEvent(message.ErrorCode(ERR_ANS_INNER_NOT_IMPL_EXTENSIONABILITY).Message(
             "Not implement NotificationSubscriberExtensionAbility").BranchId(BRANCH_3));
-        return ERR_ANS_INVALID_BUNDLE_OPTION;
+        return ERR_ANS_INNER_INVALID_BUNDLE_OPTION;
     }
 
     ErrCode result = ERR_OK;
@@ -924,28 +1111,28 @@ ErrCode AdvancedNotificationService::SetUserGrantedState(
     bool isSubsystem = AccessTokenHelper::VerifyNativeToken(IPCSkeleton::GetCallingTokenID());
     if (!isSubsystem && !AccessTokenHelper::IsSystemApp()) {
         NotificationAnalyticsUtil::ReportModifyEvent(
-            message.ErrorCode(ERR_ANS_NON_SYSTEM_APP).Message("Not systemApp"));
-        return ERR_ANS_NON_SYSTEM_APP;
+            message.ErrorCode(ERR_ANS_INNER_NON_SYSTEM_APP).Message("Not systemApp"));
+        return ERR_ANS_INNER_NON_SYSTEM_APP;
     }
 
     if (!AccessTokenHelper::CheckPermission(OHOS_PERMISSION_NOTIFICATION_CONTROLLER)) {
         NotificationAnalyticsUtil::ReportModifyEvent(
-            message.ErrorCode(ERR_ANS_PERMISSION_DENIED).Message("Permission denied").BranchId(BRANCH_1));
-        return ERR_ANS_PERMISSION_DENIED;
+            message.ErrorCode(ERR_ANS_INNER_PERMISSION_DENIED).Message("Permission denied").BranchId(BRANCH_1));
+        return ERR_ANS_INNER_PERMISSION_DENIED;
     }
 
     sptr<NotificationBundleOption> bundle = GenerateValidBundleOptionV2(targetBundle);
     if (bundle == nullptr) {
         ANS_LOGE("Bundle is null.");
         ReportInvalidBundleOption(targetBundle, message);
-        return ERR_ANS_INVALID_BUNDLE_OPTION;
+        return ERR_ANS_INNER_INVALID_BUNDLE_OPTION;
     }
 
     if (!BundleManagerHelper::GetInstance()->CheckBundleImplExtensionAbility(bundle)) {
         ANS_LOGE("App Not Implement NotificationSubscriberExtensionAbility.");
-        NotificationAnalyticsUtil::ReportModifyEvent(message.ErrorCode(ERR_ANS_NOT_IMPL_EXTENSIONABILITY).Message(
+        NotificationAnalyticsUtil::ReportModifyEvent(message.ErrorCode(ERR_ANS_INNER_NOT_IMPL_EXTENSIONABILITY).Message(
             "Not implement NotificationSubscriberExtensionAbility").BranchId(BRANCH_3));
-        return ERR_ANS_INVALID_BUNDLE_OPTION;
+        return ERR_ANS_INNER_INVALID_BUNDLE_OPTION;
     }
 
     ErrCode result = ERR_OK;
@@ -964,28 +1151,28 @@ ErrCode AdvancedNotificationService::GetUserGrantedEnabledBundles(
     bool isSubsystem = AccessTokenHelper::VerifyNativeToken(IPCSkeleton::GetCallingTokenID());
     if (!isSubsystem && !AccessTokenHelper::IsSystemApp()) {
         NotificationAnalyticsUtil::ReportModifyEvent(
-            message.ErrorCode(ERR_ANS_NON_SYSTEM_APP).Message("Not systemApp"));
-        return ERR_ANS_NON_SYSTEM_APP;
+            message.ErrorCode(ERR_ANS_INNER_NON_SYSTEM_APP).Message("Not systemApp"));
+        return ERR_ANS_INNER_NON_SYSTEM_APP;
     }
 
     if (!AccessTokenHelper::CheckPermission(OHOS_PERMISSION_NOTIFICATION_CONTROLLER)) {
         NotificationAnalyticsUtil::ReportModifyEvent(
-            message.ErrorCode(ERR_ANS_PERMISSION_DENIED).Message("Permission denied").BranchId(BRANCH_1));
-        return ERR_ANS_PERMISSION_DENIED;
+            message.ErrorCode(ERR_ANS_INNER_PERMISSION_DENIED).Message("Permission denied").BranchId(BRANCH_1));
+        return ERR_ANS_INNER_PERMISSION_DENIED;
     }
 
     sptr<NotificationBundleOption> bundle = GenerateValidBundleOptionV2(targetBundle);
     if (bundle == nullptr) {
         ANS_LOGE("Bundle is null.");
         ReportInvalidBundleOption(targetBundle, message);
-        return ERR_ANS_INVALID_BUNDLE_OPTION;
+        return ERR_ANS_INNER_INVALID_BUNDLE_OPTION;
     }
 
     if (!BundleManagerHelper::GetInstance()->CheckBundleImplExtensionAbility(bundle)) {
         ANS_LOGE("App Not Implement NotificationSubscriberExtensionAbility.");
-        NotificationAnalyticsUtil::ReportModifyEvent(message.ErrorCode(ERR_ANS_NOT_IMPL_EXTENSIONABILITY).Message(
+        NotificationAnalyticsUtil::ReportModifyEvent(message.ErrorCode(ERR_ANS_INNER_NOT_IMPL_EXTENSIONABILITY).Message(
             "Not implement NotificationSubscriberExtensionAbility").BranchId(BRANCH_3));
-        return ERR_ANS_INVALID_BUNDLE_OPTION;
+        return ERR_ANS_INNER_INVALID_BUNDLE_OPTION;
     }
 
     ErrCode result = ERR_OK;
@@ -1008,15 +1195,15 @@ ErrCode AdvancedNotificationService::GetUserGrantedEnabledBundlesForSelf(
     HaMetaMessage message = HaMetaMessage(EventSceneId::SCENE_27, EventBranchId::BRANCH_0);
     if (!AccessTokenHelper::CheckPermission(OHOS_PERMISSION_SUBSCRIBE_NOTIFICATION)) {
         NotificationAnalyticsUtil::ReportModifyEvent(
-            message.ErrorCode(ERR_ANS_PERMISSION_DENIED).Message("Permission denied").BranchId(BRANCH_1));
-        return ERR_ANS_PERMISSION_DENIED;
+            message.ErrorCode(ERR_ANS_INNER_PERMISSION_DENIED).Message("Permission denied").BranchId(BRANCH_1));
+        return ERR_ANS_INNER_PERMISSION_DENIED;
     }
 
     sptr<NotificationBundleOption> bundleOption = GenerateBundleOption();
     if (bundleOption == nullptr) {
         ANS_LOGE("Failed to create NotificationBundleOption");
-        NotificationAnalyticsUtil::ReportModifyEvent(message.ErrorCode(ERR_ANS_INVALID_PARAM).BranchId(BRANCH_5));
-        return ERR_ANS_INVALID_PARAM;
+        NotificationAnalyticsUtil::ReportModifyEvent(message.ErrorCode(ERR_ANS_INNER_INVALID_PARAM).BranchId(BRANCH_5));
+        return ERR_ANS_INNER_INVALID_PARAM;
     }
 
     ErrCode result = ERR_OK;
@@ -1036,6 +1223,88 @@ ErrCode AdvancedNotificationService::GetUserGrantedEnabledBundlesForSelf(
     return result;
 }
 
+void AdvancedNotificationService::ProcessGetUserGrantedBundleIcon(
+    const sptr<NotificationBundleOption>& bundleOption, const std::string& bundleName,
+    int32_t& grantedUid, int32_t& grantedAppIndex, ErrCode& result)
+{
+    ANS_LOGD("ffrt enter GetUserGrantedBundleIcon!");
+    std::vector<sptr<NotificationBundleOption>> grantedBundles;
+    result = NotificationPreferences::GetInstance()->GetExtensionSubscriptionBundles(bundleOption,
+        grantedBundles);
+    if (result != ERR_OK) {
+        ANS_LOGE("Failed to get enabled bundles from database, ret: %{public}d", result);
+        return;
+    }
+    sptr<NotificationBundleOption> grantedBundle = nullptr;
+    for (const auto& candidate : grantedBundles) {
+        if (candidate != nullptr && candidate->GetBundleName() == bundleName) {
+            grantedBundle = candidate;
+            break;
+        }
+    }
+    if (grantedBundle == nullptr) {
+        ANS_LOGE("Bundle is not in the granted list, bundleName: %{public}s", bundleName.c_str());
+        HaMetaMessage message = HaMetaMessage(EventSceneId::SCENE_27, EventBranchId::BRANCH_0);
+        sptr<NotificationBundleOption> invalidBundle(
+            new (std::nothrow) NotificationBundleOption(bundleName, -1));
+        ReportInvalidBundleOption(invalidBundle, message);
+        result = ERR_ANS_INNER_INVALID_BUNDLE_OPTION;
+        return;
+    }
+    grantedUid = grantedBundle->GetUid();
+    grantedAppIndex = grantedBundle->GetAppIndex();
+}
+
+ErrCode AdvancedNotificationService::GetUserGrantedBundleIcon(
+    const std::string& bundleName, sptr<NotificationBundleIconInfo>& bundleIcon)
+{
+    ANS_LOGD("AdvancedNotificationService::GetUserGrantedBundleIcon");
+    HaMetaMessage message = HaMetaMessage(EventSceneId::SCENE_27, EventBranchId::BRANCH_0);
+    if (!AccessTokenHelper::CheckPermission(OHOS_PERMISSION_SUBSCRIBE_NOTIFICATION)) {
+        NotificationAnalyticsUtil::ReportModifyEvent(
+            message.ErrorCode(ERR_ANS_INNER_PERMISSION_DENIED).Message("Permission denied").BranchId(BRANCH_1));
+        return ERR_ANS_INNER_PERMISSION_DENIED;
+    }
+
+    if (bundleName.empty()) {
+        ANS_LOGE("Invalid bundle name.");
+        sptr<NotificationBundleOption> invalidBundle(new (std::nothrow) NotificationBundleOption(bundleName, -1));
+        ReportInvalidBundleOption(invalidBundle, message);
+        return ERR_ANS_INNER_INVALID_BUNDLE_OPTION;
+    }
+
+    sptr<NotificationBundleOption> bundleOption = GenerateBundleOption();
+    if (bundleOption == nullptr) {
+        ANS_LOGE("Failed to create NotificationBundleOption");
+        NotificationAnalyticsUtil::ReportModifyEvent(message.ErrorCode(ERR_ANS_INNER_INVALID_PARAM).BranchId(BRANCH_5));
+        return ERR_ANS_INNER_INVALID_PARAM;
+    }
+
+    ErrCode result = ERR_OK;
+    int32_t grantedUid = -1;
+    int32_t grantedAppIndex = -1;
+    auto submitResult = notificationSvrQueue_.SyncSubmit(std::bind([&]() {
+        ProcessGetUserGrantedBundleIcon(bundleOption, bundleName, grantedUid, grantedAppIndex, result);
+    }));
+    ANS_COND_DO_ERR(submitResult != ERR_OK, return submitResult, "Get user granted bundle icon.");
+    if (result != ERR_OK) {
+        return result;
+    }
+
+    std::shared_ptr<Media::PixelMap> icon = nullptr;
+    if (BundleManagerHelper::GetInstance()->GetBundleIcon(bundleName, grantedAppIndex, icon)
+        != ERR_OK || icon == nullptr) {
+        ANS_LOGE("Failed to get icon for bundle: %{public}s", bundleName.c_str());
+        return ERR_ANS_INNER_TASK_ERR;
+    }
+    bundleIcon = new (std::nothrow) NotificationBundleIconInfo(bundleName, grantedUid, grantedAppIndex, icon);
+    if (bundleIcon == nullptr) {
+        ANS_LOGE("Failed to create NotificationBundleIconInfo");
+        return ERR_ANS_INNER_TASK_ERR;
+    }
+    return ERR_OK;
+}
+
 ErrCode AdvancedNotificationService::SetUserGrantedBundleState(
     const sptr<NotificationBundleOption>& targetBundle,
     const std::vector<sptr<NotificationBundleOption>>& enabledBundles, bool enabled)
@@ -1045,21 +1314,21 @@ ErrCode AdvancedNotificationService::SetUserGrantedBundleState(
     bool isSubsystem = AccessTokenHelper::VerifyNativeToken(IPCSkeleton::GetCallingTokenID());
     if (!isSubsystem && !AccessTokenHelper::IsSystemApp()) {
         NotificationAnalyticsUtil::ReportModifyEvent(
-            message.ErrorCode(ERR_ANS_NON_SYSTEM_APP).Message("Not systemApp"));
-        return ERR_ANS_NON_SYSTEM_APP;
+            message.ErrorCode(ERR_ANS_INNER_NON_SYSTEM_APP).Message("Not systemApp"));
+        return ERR_ANS_INNER_NON_SYSTEM_APP;
     }
 
     if (!AccessTokenHelper::CheckPermission(OHOS_PERMISSION_NOTIFICATION_CONTROLLER)) {
         NotificationAnalyticsUtil::ReportModifyEvent(
-            message.ErrorCode(ERR_ANS_PERMISSION_DENIED).Message("Permission denied").BranchId(BRANCH_1));
-        return ERR_ANS_PERMISSION_DENIED;
+            message.ErrorCode(ERR_ANS_INNER_PERMISSION_DENIED).Message("Permission denied").BranchId(BRANCH_1));
+        return ERR_ANS_INNER_PERMISSION_DENIED;
     }
 
     sptr<NotificationBundleOption> bundle = GenerateValidBundleOptionV2(targetBundle);
     if (bundle == nullptr) {
         ANS_LOGE("Bundle is null.");
         ReportInvalidBundleOption(targetBundle, message);
-        return ERR_ANS_INVALID_BUNDLE_OPTION;
+        return ERR_ANS_INNER_INVALID_BUNDLE_OPTION;
     }
 
     std::vector<sptr<NotificationBundleOption>> enabledBundlesProcessed;
@@ -1068,16 +1337,16 @@ ErrCode AdvancedNotificationService::SetUserGrantedBundleState(
         if (bundleProcessed == nullptr) {
             ANS_LOGE("Failed to create NotificationBundleOption");
             ReportInvalidBundleOption(enabledBundle, message);
-            return ERR_ANS_INVALID_BUNDLE_OPTION;
+            return ERR_ANS_INNER_INVALID_BUNDLE_OPTION;
         }
         enabledBundlesProcessed.emplace_back(bundleProcessed);
     }
 
     if (!BundleManagerHelper::GetInstance()->CheckBundleImplExtensionAbility(bundle)) {
         ANS_LOGE("App Not Implement NotificationSubscriberExtensionAbility.");
-        NotificationAnalyticsUtil::ReportModifyEvent(message.ErrorCode(ERR_ANS_NOT_IMPL_EXTENSIONABILITY).Message(
+        NotificationAnalyticsUtil::ReportModifyEvent(message.ErrorCode(ERR_ANS_INNER_NOT_IMPL_EXTENSIONABILITY).Message(
             "Not implement NotificationSubscriberExtensionAbility").BranchId(BRANCH_3));
-        return ERR_ANS_INVALID_BUNDLE_OPTION;
+        return ERR_ANS_INNER_INVALID_BUNDLE_OPTION;
     }
 
     ErrCode result = ERR_OK;
@@ -1088,33 +1357,111 @@ ErrCode AdvancedNotificationService::SetUserGrantedBundleState(
     return result;
 }
 
+void AdvancedNotificationService::ProcessDisableUserGrantedByBundle(
+    const sptr<NotificationBundleOption>& bundleOption,
+    const sptr<NotificationBundleOption>& bundleProcessed, ErrCode& result)
+{
+    ANS_LOGD("ffrt enter DisableUserGrantedByBundle!");
+    std::vector<sptr<NotificationBundleOption>> grantedBundles;
+    result = NotificationPreferences::GetInstance()->GetExtensionSubscriptionBundles(bundleOption,
+        grantedBundles);
+    if (result != ERR_OK) {
+        ANS_LOGE("Failed to get enabled bundles from database, ret: %{public}d", result);
+        return;
+    }
+    bool isGranted = false;
+    for (const auto& grantedBundle : grantedBundles) {
+        if (grantedBundle != nullptr &&
+            grantedBundle->GetBundleName() == bundleProcessed->GetBundleName() &&
+            grantedBundle->GetUid() == bundleProcessed->GetUid()) {
+            isGranted = true;
+            break;
+        }
+    }
+    if (!isGranted) {
+        ANS_LOGE("Bundle is not in the granted list, bundleName: %{public}s",
+            bundleProcessed->GetBundleName().c_str());
+        HaMetaMessage message = HaMetaMessage(EventSceneId::SCENE_27, EventBranchId::BRANCH_0);
+        ReportInvalidBundleOption(bundleProcessed, message);
+        result = ERR_ANS_INNER_INVALID_BUNDLE_OPTION;
+        return;
+    }
+    std::vector<sptr<NotificationBundleOption>> toDisable = { bundleProcessed };
+    ProcessSetUserGrantedBundleState(bundleOption, toDisable, false, result);
+}
+
+ErrCode AdvancedNotificationService::DisableUserGrantedByBundle(const sptr<NotificationBundleOption>& bundle)
+{
+    ANS_LOGD("AdvancedNotificationService::DisableUserGrantedByBundle");
+    HaMetaMessage message = HaMetaMessage(EventSceneId::SCENE_27, EventBranchId::BRANCH_0);
+    if (!AccessTokenHelper::CheckPermission(OHOS_PERMISSION_SUBSCRIBE_NOTIFICATION)) {
+        NotificationAnalyticsUtil::ReportModifyEvent(
+            message.ErrorCode(ERR_ANS_INNER_PERMISSION_DENIED).Message("Permission denied").BranchId(BRANCH_1));
+        return ERR_ANS_INNER_PERMISSION_DENIED;
+    }
+
+    sptr<NotificationBundleOption> bundleProcessed = GenerateValidBundleOptionV2(bundle);
+    if (bundleProcessed == nullptr) {
+        ANS_LOGE("Failed to create NotificationBundleOption");
+        ReportInvalidBundleOption(bundle, message);
+        return ERR_ANS_INNER_INVALID_BUNDLE_OPTION;
+    }
+
+    sptr<NotificationBundleOption> bundleOption = GenerateBundleOption();
+    if (bundleOption == nullptr) {
+        ANS_LOGE("Failed to create NotificationBundleOption");
+        NotificationAnalyticsUtil::ReportModifyEvent(message.ErrorCode(ERR_ANS_INNER_INVALID_PARAM).BranchId(BRANCH_5));
+        return ERR_ANS_INNER_INVALID_PARAM;
+    }
+
+    ErrCode result = ERR_OK;
+    auto submitResult = notificationSvrQueue_.SyncSubmit(std::bind([&]() {
+        ProcessDisableUserGrantedByBundle(bundleOption, bundleProcessed, result);
+    }));
+    ANS_COND_DO_ERR(submitResult != ERR_OK, return submitResult, "Disable user granted by bundle.");
+    return result;
+}
+
 ErrCode AdvancedNotificationService::CanOpenSubscribeSettings()
 {
     ANS_LOGD("AdvancedNotificationService::CanOpenSubscribeSettings");
     HaMetaMessage message = HaMetaMessage(EventSceneId::SCENE_27, EventBranchId::BRANCH_0);
     if (!AccessTokenHelper::CheckPermission(OHOS_PERMISSION_SUBSCRIBE_NOTIFICATION)) {
         NotificationAnalyticsUtil::ReportModifyEvent(
-            message.ErrorCode(ERR_ANS_PERMISSION_DENIED).Message("Permission denied").BranchId(BRANCH_1));
-        return ERR_ANS_PERMISSION_DENIED;
+            message.ErrorCode(ERR_ANS_INNER_PERMISSION_DENIED).Message("Permission denied").BranchId(BRANCH_1));
+        return ERR_ANS_INNER_PERMISSION_DENIED;
     }
-    sptr<NotificationBundleOption> bundleOption = GenerateBundleOption();
+    sptr<NotificationBundleOption> bundleOption;
+    ErrCode result = ValidateExtensionBundleOption(bundleOption);
+    if (result != ERR_OK) {
+        return result;
+    }
+    return ERR_OK;
+}
+
+ErrCode AdvancedNotificationService::ValidateExtensionBundleOption(
+    sptr<NotificationBundleOption> &bundleOption)
+{
+    HaMetaMessage message = HaMetaMessage(EventSceneId::SCENE_27, EventBranchId::BRANCH_0);
+    bundleOption = GenerateBundleOption();
     if (bundleOption == nullptr) {
         ANS_LOGE("Failed to create NotificationBundleOption");
-        NotificationAnalyticsUtil::ReportModifyEvent(message.ErrorCode(ERR_ANS_INVALID_PARAM).BranchId(BRANCH_5));
-        return ERR_ANS_INVALID_PARAM;
+        NotificationAnalyticsUtil::ReportModifyEvent(message.ErrorCode(ERR_ANS_INNER_INVALID_PARAM).BranchId(BRANCH_5));
+        return ERR_ANS_INNER_INVALID_PARAM;
     }
-
     if (!BundleManagerHelper::GetInstance()->CheckBundleImplExtensionAbility(bundleOption)) {
         ANS_LOGE("App Not Implement NotificationSubscriberExtensionAbility.");
-        NotificationAnalyticsUtil::ReportModifyEvent(message.ErrorCode(ERR_ANS_NOT_IMPL_EXTENSIONABILITY).Message(
-            "Not implement NotificationSubscriberExtensionAbility").BranchId(BRANCH_3));
-        return ERR_ANS_NOT_IMPL_EXTENSIONABILITY;
+        NotificationAnalyticsUtil::ReportModifyEvent(
+            message.ErrorCode(ERR_ANS_INNER_NOT_IMPL_EXTENSIONABILITY)
+                .Message("Not implement NotificationSubscriberExtensionAbility")
+                .BranchId(BRANCH_3));
+        return ERR_ANS_INNER_NOT_IMPL_EXTENSIONABILITY;
     }
     if (bundleOption->GetAppIndex() > 0) {
         ANS_LOGE("Clone app cannot open subscription settings.");
-        NotificationAnalyticsUtil::ReportModifyEvent(message.ErrorCode(ERR_ANS_PERMISSION_DENIED).Message(
+        NotificationAnalyticsUtil::ReportModifyEvent(message.ErrorCode(ERR_ANS_INNER_PERMISSION_DENIED).Message(
             "Clone app cannot open subscription settings").BranchId(BRANCH_13));
-        return ERR_ANS_PERMISSION_DENIED;
+        return ERR_ANS_INNER_PERMISSION_DENIED;
     }
     return ERR_OK;
 }
@@ -1209,7 +1556,7 @@ void AdvancedNotificationService::ReportInvalidBundleOption(
         msg += targetBundle->GetBundleName() + ", uid: " + std::to_string(targetBundle->GetUid());
     }
     NotificationAnalyticsUtil::ReportModifyEvent(
-        message.ErrorCode(ERR_ANS_INVALID_BUNDLE_OPTION).Message(msg).BranchId(BRANCH_6));
+        message.ErrorCode(ERR_ANS_INNER_INVALID_BUNDLE_OPTION).Message(msg).BranchId(BRANCH_6));
 }
 #ifdef NOTIFICATION_EXTENSION_SUBSCRIPTION_SUPPORTED
 std::vector<sptr<NotificationBundleOption>>::iterator AdvancedNotificationService::FindBundleInCache(

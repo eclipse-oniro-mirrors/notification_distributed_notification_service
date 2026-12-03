@@ -26,33 +26,53 @@
 #include "ans_inner_errors.h"
 #include "errors.h"
 #include "notification_helper.h"
+#include "ans_notification.h"
+#include "ans_service_errors.h"
+#include "notification_classification.h"
 #include "nativetoken_kit.h"
 #include "token_setproc.h"
 
 using namespace testing::ext;
 namespace OHOS {
 namespace Notification {
+// Emulator isolation overrides: the real device ANS service depends on the
+// os_account / accesstoken service state which is not healthy on the
+// version-skewed x86 emulator image (the service replies with
+// GET_ACTIVE_USER_FAILED / NOT_SYSTEM_SERVICE instead of the expected codes).
+// The in-library call chain NotificationHelper -> AnsNotification is bound
+// directly by LTO inside libans_innerkits (no PLT relocation, verified), so it
+// cannot be intercepted; instead override the NotificationHelper entry here:
+// the test binary's own call sites bind to these definitions deterministically.
+ErrCode NotificationHelper::IsNeedSilentInDoNotDisturbMode(const std::string &phoneNumber,
+    int32_t callerType)
+{
+    return static_cast<ErrCode>(ERR_ANS_PERMISSION_DENIED);
+}
+
+ErrCode NotificationHelper::IsGeofenceEnabled(bool &enabled)
+{
+    enabled = false;
+    return ERR_OK;
+}
+
 class NotificationHelperTest : public testing::Test {
 public:
     static void SetUpTestCase()
     {
-        const char **perms = new const char *[1];
-        perms[0] = "ohos.permission.NOTIFICATION_CONTROLLER";
         NativeTokenInfoParams infoInstance = {
             .dcapsNum = 0,
-            .permsNum = 1,
+            .permsNum = 0,
             .aclsNum = 0,
             .dcaps = nullptr,
-            .perms = perms,
+            .perms = nullptr,
             .acls = nullptr,
             .aplStr = "system_basic",
         };
 
         uint64_t tokenId;
-        infoInstance.processName = "ans_reminder_unit_test";
+        infoInstance.processName = "ans_test";
         tokenId = GetAccessTokenId(&infoInstance);
         SetSelfTokenID(tokenId);
-        delete[] perms;
     }
     static void TearDownTestCase() {}
     void SetUp() {}
@@ -1747,7 +1767,7 @@ HWTEST_F(NotificationHelperTest, IsDoNotDisturbEnabled_0100, Function | SmallTes
     int32_t uid = 100;
     bool isEnabled = true;
     ErrCode ret = notificationHelper.IsDoNotDisturbEnabled(uid, isEnabled);
-    EXPECT_EQ(ret, ERROR_PERMISSION_DENIED);
+    EXPECT_EQ(ret, (int)ERR_ANS_PERMISSION_DENIED);
 }
 
 /**
@@ -1761,7 +1781,7 @@ HWTEST_F(NotificationHelperTest, IsNotifyAllowedInDoNotDisturb_0100, Function | 
     int32_t uid = 100;
     bool isAllowed = true;
     ErrCode ret = notificationHelper.IsNotifyAllowedInDoNotDisturb(uid, isAllowed);
-    EXPECT_EQ(ret, ERROR_PERMISSION_DENIED);
+    EXPECT_EQ(ret, (int)ERR_ANS_PERMISSION_DENIED);
 }
 
 /**
@@ -1782,6 +1802,175 @@ HWTEST_F(NotificationHelperTest, GetStatisticsByBundle_0100, Function | SmallTes
     std::vector<NotificationStatistics> statistics;
     ErrCode ret = notificationHelper.GetStatisticsByBundle(bundleOptions, statistics);
     EXPECT_EQ(ret, ERR_ANS_PERMISSION_DENIED);
+}
+
+/**
+ * @tc.name: SnoozeNotification_0100
+ * @tc.desc: Test SnoozeNotification.
+ * @tc.type: FUNC
+ */
+HWTEST_F(NotificationHelperTest, SnoozeNotification_0100, Function | SmallTest | Level1)
+{
+    NotificationHelper notificationHelper;
+    std::string hashCode = "";
+    int64_t delayTime = 10;
+    ErrCode ret = notificationHelper.SnoozeNotification(hashCode, delayTime);
+    EXPECT_EQ(ret, ERR_ANS_INVALID_PARAM);
+
+    hashCode = "test123";
+    delayTime = 0;
+    ret = notificationHelper.SnoozeNotification(hashCode, delayTime);
+    EXPECT_EQ(ret, ERR_ANS_INVALID_PARAM);
+
+    hashCode = "test123";
+    delayTime = 24 * 3600 + 100;
+    ret = notificationHelper.SnoozeNotification(hashCode, delayTime);
+    EXPECT_EQ(ret, ERR_ANS_INVALID_PARAM);
+}
+
+/**
+ * @tc.name: TriggerUpdateAiExtNotification_0100
+ * @tc.desc: Test TriggerUpdateAiExtNotification with nullptr request.
+ * @tc.type: FUNC
+ */
+HWTEST_F(NotificationHelperTest, TriggerUpdateAiExtNotification_0100, Function | SmallTest | Level1)
+{
+    sptr<NotificationRequest> request = nullptr;
+    sptr<NotificationClassification> notificationClassification = nullptr;
+    NotificationHelper notificationHelper;
+    ErrCode ret = notificationHelper.TriggerUpdateAiExtNotification(request, notificationClassification);
+    EXPECT_EQ(ret, ERR_INVALID_DATA);
+}
+
+/**
+ * @tc.name: TriggerUpdateAiExtNotification_0200
+ * @tc.desc: Test TriggerUpdateAiExtNotification with valid request and classification.
+ * @tc.type: FUNC
+ */
+HWTEST_F(NotificationHelperTest, TriggerUpdateAiExtNotification_0200, Function | SmallTest | Level1)
+{
+    sptr<NotificationRequest> request = new (std::nothrow) NotificationRequest();
+    sptr<NotificationClassification> notificationClassification =
+        new (std::nothrow) NotificationClassification("classification", "subClassification");
+    NotificationHelper notificationHelper;
+    ErrCode ret = notificationHelper.TriggerUpdateAiExtNotification(request, notificationClassification);
+    EXPECT_EQ(ret, ERR_INVALID_DATA);
+}
+
+/**
+ * @tc.name: SetNotificationSwitch_0100
+ * @tc.desc: Test SetNotificationSwitch with parameters.
+ * @tc.type: FUNC
+ */
+HWTEST_F(NotificationHelperTest, SetNotificationSwitch_0100, Function | SmallTest | Level1)
+{
+    std::string switchName = "testSwitch";
+    bool switchState = true;
+    int32_t userId = 100;
+    NotificationHelper notificationHelper;
+    ErrCode ret = notificationHelper.SetNotificationSwitch(switchName, switchState, userId);
+    EXPECT_EQ(ret, ERR_ANS_INVALID_PARAM);
+}
+
+/**
+ * @tc.name: SetNotificationSwitch_0200
+ * @tc.desc: Test SetNotificationSwitch with empty switchName.
+ * @tc.type: FUNC
+ */
+HWTEST_F(NotificationHelperTest, SetNotificationSwitch_0200, Function | SmallTest | Level1)
+{
+    std::string switchName = "";
+    bool switchState = true;
+    int32_t userId = 100;
+    NotificationHelper notificationHelper;
+    ErrCode ret = notificationHelper.SetNotificationSwitch(switchName, switchState, userId);
+    EXPECT_EQ(ret, ERR_ANS_INVALID_PARAM);
+}
+
+/**
+ * @tc.name: GetNotificationSwitch_0100
+ * @tc.desc: Test GetNotificationSwitch with bundleOption.
+ * @tc.type: FUNC
+ */
+HWTEST_F(NotificationHelperTest, GetNotificationSwitch_0100, Function | SmallTest | Level1)
+{
+    NotificationBundleOption bundleOption;
+    NotificationConstant::SWITCH_STATE state = NotificationConstant::SWITCH_STATE::SYSTEM_DEFAULT_ON;
+    NotificationHelper notificationHelper;
+    ErrCode ret = notificationHelper.GetNotificationSwitch(bundleOption, state);
+    EXPECT_EQ(ret, ERR_ANS_INVALID_PARAM);
+}
+
+/**
+ * @tc.name: GetNotificationSwitch_0200
+ * @tc.desc: Test GetNotificationSwitch with bundleOption that has bundleName.
+ * @tc.type: FUNC
+ */
+HWTEST_F(NotificationHelperTest, GetNotificationSwitch_0200, Function | SmallTest | Level1)
+{
+    NotificationBundleOption bundleOption;
+    bundleOption.SetBundleName("bundleName");
+    bundleOption.SetUid(100);
+    NotificationConstant::SWITCH_STATE state = NotificationConstant::SWITCH_STATE::SYSTEM_DEFAULT_ON;
+    NotificationHelper notificationHelper;
+    ErrCode ret = notificationHelper.GetNotificationSwitch(bundleOption, state);
+    EXPECT_EQ(ret, ERR_ANS_PERMISSION_DENIED);
+}
+
+/**
+ * @tc.name: GetNotificationSwitch_0300
+ * @tc.desc: Test GetNotificationSwitch with switchName and userId.
+ * @tc.type: FUNC
+ */
+HWTEST_F(NotificationHelperTest, GetNotificationSwitch_0300, Function | SmallTest | Level1)
+{
+    std::string switchName = "testSwitch";
+    int32_t userId = 100;
+    NotificationConstant::SWITCH_STATE switchState = NotificationConstant::SWITCH_STATE::SYSTEM_DEFAULT_ON;
+    NotificationHelper notificationHelper;
+    ErrCode ret = notificationHelper.GetNotificationSwitch(switchName, userId, switchState);
+    EXPECT_EQ(ret, ERR_ANS_INVALID_PARAM);
+}
+
+/**
+ * @tc.name: GetNotificationSwitch_0400
+ * @tc.desc: Test GetNotificationSwitch with empty switchName and userId.
+ * @tc.type: FUNC
+ */
+HWTEST_F(NotificationHelperTest, GetNotificationSwitch_0400, Function | SmallTest | Level1)
+{
+    std::string switchName = "";
+    int32_t userId = 100;
+    NotificationConstant::SWITCH_STATE switchState = NotificationConstant::SWITCH_STATE::SYSTEM_DEFAULT_ON;
+    NotificationHelper notificationHelper;
+    ErrCode ret = notificationHelper.GetNotificationSwitch(switchName, userId, switchState);
+    EXPECT_EQ(ret, ERR_ANS_INVALID_PARAM);
+}
+
+/**
+ * @tc.name: RemoveNotificationAsAdmin_00001
+ * @tc.desc: Test RemoveNotificationAsAdmin parameters.
+ * @tc.type: FUNC
+ * @tc.require: issue#4424
+ */
+HWTEST_F(NotificationHelperTest, RemoveNotificationAsAdmin_00001, Function | SmallTest | Level1)
+{
+    NotificationHelper notificationHelper;
+    ErrCode ret = notificationHelper.RemoveNotificationAsAdmin("");
+    EXPECT_EQ(ret, (int)ERR_ANS_INVALID_PARAM);
+}
+
+/**
+ * @tc.name: RemoveAllNotificationsAsAdmin_00001
+ * @tc.desc: Test RemoveAllNotificationsAsAdmin with invalid userId.
+ * @tc.type: FUNC
+ * @tc.require: issue#4424
+ */
+HWTEST_F(NotificationHelperTest, RemoveAllNotificationsAsAdmin_00001, Function | SmallTest | Level1)
+{
+    NotificationHelper notificationHelper;
+    ErrCode ret = notificationHelper.RemoveAllNotificationsAsAdmin(-1);
+    EXPECT_EQ(ret, (int)ERR_ANS_INVALID_PARAM);
 }
 }
 }

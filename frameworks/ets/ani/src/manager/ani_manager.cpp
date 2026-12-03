@@ -24,6 +24,7 @@
 #include "ani_slot.h"
 #include "ani_local_live_view.h"
 #include "ani_notification_enable.h"
+#include "ani_notification_switch.h"
 #include "ani_get_notification_parameters.h"
 #include "ani_on.h"
 #include "ani_open_settings.h"
@@ -34,6 +35,7 @@
 #include "ani_reminder_info.h"
 #include "ani_ringtone_info_by_bundle.h"
 #include "ani_silent_reminder_enable.h"
+#include "ani_snooze_notification.h"
 #include "ani_statistics.h"
 #include "ani_support_template.h"
 #include "ani_sync_config.h"
@@ -44,7 +46,7 @@ namespace OHOS {
 namespace NotificationManagerSts {
 void ThrowSystemCapErr(ani_env *env)
 {
-    NotificationSts::ThrowErrorWithCode(env, OHOS::Notification::ERROR_SYSTEM_CAP_ERROR);
+    NotificationSts::ThrowErrorWithCode(env, OHOS::Notification::ERR_ANS_INNER_DEVICE_NOT_SUPPORT);
 }
 
 static std::array kitManagerFunctions = {
@@ -89,6 +91,8 @@ static std::array kitManagerFunctions = {
         reinterpret_cast<void *>(AniGetActiveNotificationCount)},
     ani_native_function {"nativeGetActiveNotificationByFilter", nullptr,
         reinterpret_cast<void *>(AniGetActiveNotificationByFilter)},
+    ani_native_function {"nativeGetActiveNotification", nullptr,
+        reinterpret_cast<void *>(AniGetActiveNotification)},
     ani_native_function {"nativeIsSupportTemplate", nullptr, reinterpret_cast<void *>(AniIsSupportTemplate)},
     ani_native_function {"nativesetDistributedEnabledBySlot", nullptr,
         reinterpret_cast<void *>(AniSetDistributedEnableBySlot)},
@@ -117,50 +121,38 @@ static std::array kitManagerFunctions = {
         reinterpret_cast<void *>(AniSetSilentReminderEnabled)},
     ani_native_function {"nativeIsSilentReminderEnabled", nullptr,
         reinterpret_cast<void *>(AniIsSilentReminderEnabled)},
-#ifdef ANS_FEATURE_NOTIFICATION_STATISTICS
+    ani_native_function {"nativeSetNotificationSwitch", nullptr,
+        reinterpret_cast<void *>(AniSetNotificationSwitch)},
+    ani_native_function {"nativeGetNotificationSwitch", nullptr,
+        reinterpret_cast<void *>(AniGetNotificationSwitch)},
+    ani_native_function {"nativeGetNotificationSwitchLimitedBundles", nullptr,
+        reinterpret_cast<void *>(AniGetNotificationSwitchLimitedBundles)},
+    ani_native_function {"nativeSetNotificationSnooze", nullptr,
+        reinterpret_cast<void *>(AniSetNotificationSnooze)},
     ani_native_function {"nativeGetNotificationStatisticsByBundle", nullptr,
         reinterpret_cast<void *>(AniGetNotificationStatisticsByBundle)},
-#else
-    ani_native_function {"nativeGetNotificationStatisticsByBundle", nullptr,
-        reinterpret_cast<void *>(ThrowSystemCapErr)},
-#endif
-#ifdef DISABLE_NOTIFICATION_FEATURE_ENABLE
     ani_native_function {"nativedisableNotificationFeature", nullptr,
         reinterpret_cast<void *>(AniDisableNotificationFeature)},
     ani_native_function {"nativeDisableNotificationFeatureWithId", nullptr,
         reinterpret_cast<void *>(AniDisableNotificationFeatureWithId)},
-#else
-    ani_native_function {"nativedisableNotificationFeature", nullptr, reinterpret_cast<void *>(ThrowSystemCapErr)},
-    ani_native_function {"nativeDisableNotificationFeatureWithId", nullptr,
-        reinterpret_cast<void *>(ThrowSystemCapErr)},
-#endif
-#ifdef ANS_FEATURE_BADGE_MANAGER
+    ani_native_function {"nativeGetSyncNotificationEnabledWithoutApp", nullptr,
+        reinterpret_cast<void *>(AniGetSyncNotificationEnabledWithoutApp)},
+    ani_native_function {"nativeSetSyncNotificationEnabledWithoutApp", nullptr,
+        reinterpret_cast<void *>(AniSetSyncNotificationEnabledWithoutApp)},
     ani_native_function {"nativeDisplayBadge", nullptr, reinterpret_cast<void *>(AniDisplayBadge)},
     ani_native_function {"nativeIsBadgeDisplayed", nullptr, reinterpret_cast<void *>(AniIsBadgeDisplayed)},
-    ani_native_function {"nativeGetBadgeNumber", nullptr, reinterpret_cast<void *>(AniGetBadgeNumber)},
     ani_native_function {"nativeSetBadgeNumber", nullptr, reinterpret_cast<void *>(AniSetBadgeNumber)},
     ani_native_function {"nativeSetBadgeNumberByBundle", nullptr, reinterpret_cast<void *>(AniSetBadgeNumberByBundle)},
     ani_native_function {"nativeSetBadgeDisplayStatusByBundles", nullptr,
         reinterpret_cast<void *>(AniSetBadgeDisplayStatusByBundles)},
     ani_native_function {"nativeGetBadgeDisplayStatusByBundles", nullptr,
         reinterpret_cast<void *>(AniGetBadgeDisplayStatusByBundles)},
+    ani_native_function {"nativeGetBadgeNumber", nullptr, reinterpret_cast<void *>(AniGetBadgeNumber)},
     ani_native_function {"nativeOnBadgeNumberQuery", "C{std.core.Function1}:",
         reinterpret_cast<void *>(AniOnBadgeNumberQuery)},
     ani_native_function {"nativeOffBadgeNumberQuery", nullptr, reinterpret_cast<void *>(AniOffBadgeNumberQuery)},
     ani_native_function {"nativeHandleBadgeNumberPromise",
         nullptr, reinterpret_cast<void *>(AniHandleBadgeNumberPromise)},
-#else
-    ani_native_function {"nativeDisplayBadge", nullptr, reinterpret_cast<void *>(ThrowSystemCapErr)},
-    ani_native_function {"nativeIsBadgeDisplayed", nullptr, reinterpret_cast<void *>(ThrowSystemCapErr)},
-    ani_native_function {"nativeGetBadgeNumber", nullptr, reinterpret_cast<void *>(ThrowSystemCapErr)},
-    ani_native_function {"nativeSetBadgeNumber", nullptr, reinterpret_cast<void *>(ThrowSystemCapErr)},
-    ani_native_function {"nativeSetBadgeNumberByBundle", nullptr, reinterpret_cast<void *>(ThrowSystemCapErr)},
-    ani_native_function {"nativeSetBadgeDisplayStatusByBundles", nullptr, reinterpret_cast<void *>(ThrowSystemCapErr)},
-    ani_native_function {"nativeGetBadgeDisplayStatusByBundles", nullptr, reinterpret_cast<void *>(ThrowSystemCapErr)},
-    ani_native_function {"nativeOnBadgeNumberQuery", nullptr, reinterpret_cast<void *>(ThrowSystemCapErr)},
-    ani_native_function {"nativeOffBadgeNumberQuery", nullptr, reinterpret_cast<void *>(ThrowSystemCapErr)},
-    ani_native_function {"nativeHandleBadgeNumberPromise", nullptr, reinterpret_cast<void *>(ThrowSystemCapErr)},
-#endif
 
 #ifdef ANS_FEATURE_ORIGINAL_DISTRIBUTED
     ani_native_function {"nativeIsDistributedEnabled", nullptr, reinterpret_cast<void *>(AniIsDistributedEnabled)},
@@ -170,10 +162,6 @@ static std::array kitManagerFunctions = {
         reinterpret_cast<void *>(AniSetDistributedEnableByBundle)},
     ani_native_function {"nativeIsDistributedEnabledByBundle", nullptr,
         reinterpret_cast<void *>(AniIsDistributedEnabledByBundle)},
-    ani_native_function {"nativeSetSyncNotificationEnabledWithoutApp", nullptr,
-        reinterpret_cast<void *>(AniSetSyncNotificationEnabledWithoutApp)},
-    ani_native_function {"nativeGetSyncNotificationEnabledWithoutApp", nullptr,
-        reinterpret_cast<void *>(AniGetSyncNotificationEnabledWithoutApp)},
     ani_native_function {"nativeGetDeviceRemindType", nullptr, reinterpret_cast<void *>(AniGetDeviceRemindType)},
 #else
     ani_native_function {"nativeIsDistributedEnabled", nullptr, reinterpret_cast<void *>(ThrowSystemCapErr)},
@@ -181,10 +169,6 @@ static std::array kitManagerFunctions = {
     ani_native_function {"nativesetDistributedEnableByBundle", nullptr,
         reinterpret_cast<void *>(ThrowSystemCapErr)},
     ani_native_function {"nativeIsDistributedEnabledByBundle", nullptr, reinterpret_cast<void *>(ThrowSystemCapErr)},
-    ani_native_function {"nativeSetSyncNotificationEnabledWithoutApp", nullptr,
-        reinterpret_cast<void *>(ThrowSystemCapErr)},
-    ani_native_function {"nativeGetSyncNotificationEnabledWithoutApp", nullptr,
-        reinterpret_cast<void *>(ThrowSystemCapErr)},
     ani_native_function {"nativeGetDeviceRemindType", nullptr, reinterpret_cast<void *>(ThrowSystemCapErr)},
 #endif
 
@@ -262,10 +246,21 @@ static std::array kitManagerFunctions = {
         reinterpret_cast<void *>(AniSetNotificationEnableSlotWithForce)},
     ani_native_function {"nativeIsNotificationSlotEnabled", nullptr,
         reinterpret_cast<void *>(AniIsNotificationSlotEnabled)},
+    ani_native_function {"nativeIsNotificationSlotEnabledByBundles", nullptr,
+        reinterpret_cast<void *>(AniIsNotificationSlotEnabledByBundles)},
     ani_native_function {"nativeSetSlotFlagsByBundle", nullptr, reinterpret_cast<void *>(AniSetSlotFlagsByBundle)},
     ani_native_function {"nativeGetSlotFlagsByBundle", nullptr, reinterpret_cast<void *>(AniGetSlotFlagsByBundle)},
     ani_native_function {"nativeGetSlotByBundle", nullptr, reinterpret_cast<void *>(AniGetSlotByBundle)},
     ani_native_function {"nativeGetSlotNumByBundle", nullptr, reinterpret_cast<void *>(AniGetSlotNumByBundle)},
+#ifdef ANS_FEATURE_PRIORITY_NOTIFICATION
+    ani_native_function {"nativeSetSlotFlagsByBundleWithType", nullptr,
+        reinterpret_cast<void *>(AniSetSlotFlagsByBundleWithType)},
+    ani_native_function {"nativeGetSlotFlagsByBundleWithType", nullptr,
+        reinterpret_cast<void *>(AniGetSlotFlagsByBundleWithType)},
+#else
+    ani_native_function {"nativeSetSlotFlagsByBundleWithType", nullptr, reinterpret_cast<void *>(ThrowSystemCapErr)},
+    ani_native_function {"nativeGetSlotFlagsByBundleWithType", nullptr, reinterpret_cast<void *>(ThrowSystemCapErr)},
+#endif
 #else
     ani_native_function {"nativeSetSlotByBundle", nullptr, reinterpret_cast<void *>(ThrowSystemCapErr)},
     ani_native_function {"nativeGetSlotsByBundle", nullptr, reinterpret_cast<void *>(ThrowSystemCapErr)},
@@ -273,8 +268,12 @@ static std::array kitManagerFunctions = {
     ani_native_function {"nativeSetNotificationEnableSlotWithForce", nullptr,
         reinterpret_cast<void *>(ThrowSystemCapErr)},
     ani_native_function {"nativeIsNotificationSlotEnabled", nullptr, reinterpret_cast<void *>(ThrowSystemCapErr)},
+    ani_native_function {"nativeIsNotificationSlotEnabledByBundles", nullptr,
+        reinterpret_cast<void *>(ThrowSystemCapErr)},
     ani_native_function {"nativeSetSlotFlagsByBundle", nullptr, reinterpret_cast<void *>(ThrowSystemCapErr)},
     ani_native_function {"nativeGetSlotFlagsByBundle", nullptr, reinterpret_cast<void *>(ThrowSystemCapErr)},
+    ani_native_function {"nativeSetSlotFlagsByBundleWithType", nullptr, reinterpret_cast<void *>(ThrowSystemCapErr)},
+    ani_native_function {"nativeGetSlotFlagsByBundleWithType", nullptr, reinterpret_cast<void *>(ThrowSystemCapErr)},
     ani_native_function {"nativeGetSlotByBundle", nullptr, reinterpret_cast<void *>(ThrowSystemCapErr)},
     ani_native_function {"nativeGetSlotNumByBundle", nullptr, reinterpret_cast<void *>(ThrowSystemCapErr)},
 #endif

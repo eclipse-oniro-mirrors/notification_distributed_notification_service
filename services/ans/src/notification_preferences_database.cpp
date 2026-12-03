@@ -14,13 +14,16 @@
  */
 
 #include "notification_preferences_database.h"
+#include "singleton.h"
 
+#include <cerrno>
+#include <climits>
 #include <regex>
-#include <string>
 #include <sstream>
+#include <string>
 
 #include "ans_const_define.h"
-#include "ans_inner_errors.h"
+#include "ans_common_utils.h"
 #include "os_account_manager_helper.h"
 #include "ans_log_wrapper.h"
 #include "ans_trace_wrapper.h"
@@ -33,6 +36,7 @@
 #include "distributed_data_define.h"
 #include "ans_rdb_mgr_builder.h"
 #include "notification_rdb_mgr.h"
+#include "rdb_errno.h"
 #include "advanced_notification_inline.h"
 
 namespace OHOS {
@@ -226,6 +230,7 @@ const static std::string KEY_SLOT_ENABLED = "enabled";
  * Indicates whether the type of bundle is flags.
  */
 const static std::string KEY_BUNDLE_SLOTFLGS_TYPE = "bundleReminderFlagsType";
+const static std::string KEY_BUNDLE_PRIORITY_SLOTFLGS_TYPE = "bundlePriorityReminderFlagsType";
 
 /**
  * Indicates the ringtone of bundle.
@@ -251,6 +256,7 @@ const static std::string KEY_SLOT_AUTH_HINT_CNT = "authHintCnt";
  * Indicates that reminder mode of slot.
  */
 const static std::string KEY_REMINDER_MODE = "reminderMode";
+const static std::string KEY_PRIORITY_REMINDER_MODE = "priorityReminderMode";
 
 const static std::string KEY_EXTENSION_SUBSCRIPTION_INFO = "extensionSubscriptionInfo";
 const static std::string KEY_EXTENSION_SUBSCRIPTION_ENABLED = "enableExtensionSubscription";
@@ -277,6 +283,26 @@ const static std::string KEY_SECOND_REMOVED_FLAG = "2";
 
 constexpr int32_t CLEAR_SLOT_FROM_AVSEESAION = 1;
 
+/**
+ * Indicates that boolean value stored in disturbe DB: disabled.
+ */
+constexpr int32_t SILENT_REMINDER_DISABLED = 0;
+
+/**
+ * Indicates that boolean value stored in disturbe DB: enabled.
+ */
+constexpr int32_t SILENT_REMINDER_ENABLED = 1;
+
+/**
+ * Indicates that bundle has not popped dialog stored in disturbe DB.
+ */
+constexpr int32_t BUNDLE_POPPED_DIALOG_NOT_POPPED = 0;
+
+/**
+ * Indicates that bundle has popped dialog stored in disturbe DB.
+ */
+constexpr int32_t BUNDLE_POPPED_DIALOG_POPPED = 1;
+
 constexpr int32_t QUERY_STATISTICS_HOURS = 6 * 24;
 
 /**
@@ -285,9 +311,9 @@ constexpr int32_t QUERY_STATISTICS_HOURS = 6 * 24;
 const static std::string KEY_HASH_CODE_RULE = "hashCodeRule";
 
 const static std::string CLONE_BUNDLE = "bundle_";
-const static std::string CLONE_PROFILE = "profile_";
 const static std::string CLONE_PRIORITY = "priority_";
 const static std::string KEY_DISABLE_NOTIFICATION = "disableNotificationFeature";
+const static std::string KEY_SILENT_AUTH_NOTIFICATION = "silentAuthNotification";
 const static std::string NITIFICATION_CREATE_TYPE = "1";
 constexpr int32_t ZERO_USER_ID = 0;
 const static int32_t DISTRIBUTED_KEY_NUM = 4;
@@ -318,7 +344,7 @@ static const char* const KEY_PRIORITY_NOTIFICATION_SWITCH = "priorityNotificatio
  * Indicates that priority notification switch for bundle.
  */
 static const char* const KEY_PRIORITY_NOTIFICATION_SWITCH_FOR_BUNDLE = "priorityNotificationSwitchForBundle";
- 
+
 /**
  * Indicates that priority config for bundle.
  */
@@ -338,6 +364,11 @@ static const char* const KEY_PRIORITY_NOTIFICATION_SWITCH_FOR_BUNDLE_V2 = "prior
  * Indicates that priority strategy for bundle.
  */
 static const char* const KEY_PRIORITY_STRATEGY_FOR_BUNDLE = "priorityStrategyForBundle";
+
+/**
+ * Indicates that disturbe key which notification switch.
+ */
+static const char* const KEY_NOTIFICATION_SWITCH = "notificationSwitch";
 
 /**
  * Indicates the target device's authorization status.
@@ -394,7 +425,11 @@ bool NotificationPreferencesDatabase::PutSlotsToDisturbeDB(
         }
     }
     int32_t userId = -1;
-    OsAccountManagerHelper::GetInstance().GetOsAccountLocalIdFromUid(bundleUid, userId);
+    if (OsAccountManagerHelper::GetInstance().GetOsAccountLocalIdFromUid(bundleUid, userId) != ERR_OK ||
+        userId < 0) {
+        ANS_LOGE("Failed to get valid userId from uid %{public}d", bundleUid);
+        return false;
+    }
     if (!CheckRdbStore()) {
         ANS_LOGE("null RdbStore");
         return false;
@@ -423,12 +458,14 @@ bool NotificationPreferencesDatabase::UpdateCustomTimeDbData(int64_t offsetMs)
 }
 
 bool NotificationPreferencesDatabase::QueryStatisticsByBundle(
-    const int32_t bundleUid, int32_t &recentCount, int64_t &lastTime)
+    const int32_t bundleUid, const int32_t tableUserId, int32_t &recentCount, int64_t &lastTime)
 {
-    int32_t userId = -1;
-    OsAccountManagerHelper::GetInstance().GetOsAccountLocalIdFromUid(bundleUid, userId);
     if (!CheckRdbStore()) {
         ANS_LOGE("null RdbStore");
+        return false;
+    }
+    if (tableUserId < 0) {
+        ANS_LOGE("invalid tableUserId: %{public}d", tableUserId);
         return false;
     }
     auto startDuration = getTodayStartLocalDuration();
@@ -436,8 +473,9 @@ bool NotificationPreferencesDatabase::QueryStatisticsByBundle(
     auto targetUtc = std::chrono::system_clock::time_point(targetLocalDuration - getCurrentTimezoneOffset());
     auto beginDuration = std::chrono::duration_cast<std::chrono::milliseconds>(targetUtc.time_since_epoch());
     int64_t beginTime = beginDuration.count();
-    int32_t result = rdbDataManager_->QueryStatisticsByBundle(bundleUid, userId, beginTime, recentCount, lastTime);
-    
+    int32_t result = rdbDataManager_->QueryStatisticsByBundle(
+        bundleUid, tableUserId, beginTime, recentCount, lastTime);
+
     return result == NativeRdb::E_OK ? true : false;
 }
 
@@ -518,7 +556,13 @@ bool NotificationPreferencesDatabase::PutBundlePropertyToDisturbeDB(
     std::string values;
     std::string bundleKeyStr = KEY_BUNDLE_LABEL + GenerateBundleLablel(bundleInfo);
     int32_t userId = -1;
-    OsAccountManagerHelper::GetInstance().GetOsAccountLocalIdFromUid(bundleInfo.GetBundleUid(), userId);
+    if ((OsAccountManagerHelper::GetInstance().GetOsAccountLocalIdFromUid(
+        bundleInfo.GetBundleUid(), userId) != ERR_OK) || (userId < 0)) {
+        ANS_LOGE("Get valid userId failed, function: %{public}s, bundleUid: %{public}d",
+            __FUNCTION__, bundleInfo.GetBundleUid());
+        NotificationAnalyticsUtil::ReportModifyEvent(message.BranchId(BRANCH_1));
+        return false;
+    }
     bool result = false;
     GetValueFromDisturbeDB(bundleKeyStr, userId, [&](const int32_t &status, std::string &value) {
         switch (status) {
@@ -546,7 +590,12 @@ bool NotificationPreferencesDatabase::IsNotificationSlotFlagsExists(const sptr<N
     std::string key = GenerateBundleKey(bundleKey, KEY_BUNDLE_SLOTFLGS_TYPE);
     std::string value;
     int32_t userId = -1;
-    OsAccountManagerHelper::GetInstance().GetOsAccountLocalIdFromUid(bundleOption->GetUid(), userId);
+    if (OsAccountManagerHelper::GetInstance().GetOsAccountLocalIdFromUid(bundleOption->GetUid(), userId) != ERR_OK ||
+        userId < 0) {
+        ANS_LOGE("Failed to get valid userId from uid, function: %{public}s, uid: %{public}d",
+            __FUNCTION__, bundleOption->GetUid());
+        return false;
+    }
     int32_t result = rdbDataManager_->QueryData(key, value, userId);
     return  (result == NativeRdb::E_OK) || (!value.empty());
 }
@@ -607,6 +656,11 @@ bool NotificationPreferencesDatabase::PutTotalBadgeNums(
         NotificationAnalyticsUtil::ReportModifyEvent(message);
         return false;
     }
+    if (totalBadgeNum < 0) {
+        ANS_LOGE("invalid totalBadgeNum: %{public}d", totalBadgeNum);
+        NotificationAnalyticsUtil::ReportModifyEvent(message);
+        return false;
+    }
     ANS_LOGI("bundelName:%{public}s, uid:%{public}d, totalBadgeNum[%{public}d]",
         bundleInfo.GetBundleName().c_str(), bundleInfo.GetBundleUid(), totalBadgeNum);
 
@@ -662,6 +716,10 @@ bool NotificationPreferencesDatabase::PutNotificationsEnabled(const int32_t &use
 bool NotificationPreferencesDatabase::PutSlotFlags(NotificationPreferencesInfo::BundleInfo &bundleInfo,
     const int32_t &slotFlags)
 {
+    if (bundleInfo.GetBundleName().empty()) {
+        ANS_LOGE("Bundle name is null.");
+        return false;
+    }
     if (!CheckRdbStore()) {
         ANS_LOGE("null RdbStore");
         return false;
@@ -671,6 +729,26 @@ bool NotificationPreferencesDatabase::PutSlotFlags(NotificationPreferencesInfo::
         bundleInfo.GetBundleName().c_str(), bundleInfo.GetBundleUid(), slotFlags);
     std::string bundleKey = GenerateBundleLablel(bundleInfo);
     int32_t result = PutBundlePropertyToDisturbeDB(bundleKey, BundleType::BUNDLE_SLOTFLGS_TYPE, slotFlags,
+        bundleInfo.GetBundleUid());
+    return (result == NativeRdb::E_OK);
+}
+
+bool NotificationPreferencesDatabase::PutPrioritySlotFlags(NotificationPreferencesInfo::BundleInfo &bundleInfo,
+    const int32_t &slotFlags)
+{
+    if (bundleInfo.GetBundleName().empty()) {
+        ANS_LOGE("Bundle name is null.");
+        return false;
+    }
+    if (!CheckRdbStore()) {
+        ANS_LOGE("null RdbStore");
+        return false;
+    }
+
+    ANS_LOGI("bundelName:%{public}s, uid:%{public}d, prioritySlotFlags[%{public}d]",
+        bundleInfo.GetBundleName().c_str(), bundleInfo.GetBundleUid(), slotFlags);
+    std::string bundleKey = GenerateBundleLablel(bundleInfo);
+    int32_t result = PutBundlePropertyToDisturbeDB(bundleKey, BundleType::BUNDLE_PRIORITY_SLOTFLGS_TYPE, slotFlags,
         bundleInfo.GetBundleUid());
     return (result == NativeRdb::E_OK);
 }
@@ -849,7 +927,11 @@ bool NotificationPreferencesDatabase::CheckBundle(const std::string &bundleName,
     ANS_LOGD("CheckBundle bundleKeyStr %{public}s", bundleKeyStr.c_str());
     bool result = true;
     int32_t userId = -1;
-    OsAccountManagerHelper::GetInstance().GetOsAccountLocalIdFromUid(bundleUid, userId);
+    if ((OsAccountManagerHelper::GetInstance().GetOsAccountLocalIdFromUid(bundleUid, userId) != ERR_OK) ||
+        (userId < 0)) {
+        ANS_LOGE("Get valid userId failed, function: %{public}s, bundleUid: %{public}d", __FUNCTION__, bundleUid);
+        return false;
+    }
     GetValueFromDisturbeDB(bundleKeyStr, userId, [&](const int32_t &status, std::string &value) {
         switch (status) {
             case NativeRdb::E_EMPTY_VALUES_BUCKET: {
@@ -906,7 +988,12 @@ bool NotificationPreferencesDatabase::PutBundlePropertyValueToDisturbeDB(
         return false;
     }
     int32_t userId = -1;
-    OsAccountManagerHelper::GetInstance().GetOsAccountLocalIdFromUid(bundleInfo.GetBundleUid(), userId);
+    if ((OsAccountManagerHelper::GetInstance().GetOsAccountLocalIdFromUid(
+        bundleInfo.GetBundleUid(), userId) != ERR_OK) || (userId < 0)) {
+        ANS_LOGE("Get valid userId failed, function: %{public}s, bundleUid: %{public}d",
+            __FUNCTION__, bundleInfo.GetBundleUid());
+        return false;
+    }
     int32_t result = rdbDataManager_->InsertBatchData(values, userId);
     if (result != NativeRdb::E_OK) {
         ANS_LOGE("Store bundle failed. %{public}d", result);
@@ -924,7 +1011,10 @@ bool NotificationPreferencesDatabase::ParseFromDisturbeDB(NotificationPreference
     }
     std::vector<int> activeUserId;
     if (userId == -1) {
-        OsAccountManagerHelper::GetInstance().GetAllActiveOsAccount(activeUserId);
+        if (OsAccountManagerHelper::GetInstance().GetAllActiveOsAccount(activeUserId) != ERR_OK) {
+            ANS_LOGE("GetAllActiveOsAccount failed");
+            return false;
+        }
     } else {
         activeUserId.push_back(userId);
     }
@@ -937,6 +1027,7 @@ bool NotificationPreferencesDatabase::ParseFromDisturbeDB(NotificationPreference
         GetDoNotDisturbProfile(info, iter);
     }
     GetDisableNotificationInfo(info);
+    GetSilentAuthNotificationInfo(info);
     GetRestrictedModeTrustList(info);
 
     return true;
@@ -949,7 +1040,12 @@ bool NotificationPreferencesDatabase::GetBundleInfo(const sptr<NotificationBundl
     std::string bundleDBKey = KEY_BUNDLE_LABEL + bundleOption->GetBundleName() +
         std::to_string(bundleOption->GetUid());
     int32_t userId = -1;
-    OsAccountManagerHelper::GetInstance().GetOsAccountLocalIdFromUid(bundleOption->GetUid(), userId);
+    if (OsAccountManagerHelper::GetInstance().GetOsAccountLocalIdFromUid(bundleOption->GetUid(), userId) != ERR_OK ||
+        userId < 0) {
+        ANS_LOGE("Failed to get valid userId from uid, function: %{public}s, uid: %{public}d",
+            __FUNCTION__, bundleOption->GetUid());
+        return false;
+    }
     std::string bundleKey;
     int32_t result = rdbDataManager_->QueryData(bundleDBKey, bundleKey, userId);
     if (result != NativeRdb::E_OK) {
@@ -981,6 +1077,56 @@ bool NotificationPreferencesDatabase::GetBundleInfo(const sptr<NotificationBundl
     return true;
 }
 
+bool NotificationPreferencesDatabase::GetBundleEnableStatesFromDisturbeDB(
+    const std::vector<sptr<NotificationBundleOption>> &bundleOptions,
+    std::map<sptr<NotificationBundleOption>, NotificationConstant::SWITCH_STATE> &bundleStates)
+{
+    if (!CheckRdbStore()) {
+        ANS_LOGE("null RdbStore");
+        return false;
+    }
+    // Bundle records are stored in per-user DB tables, so group the enable keys by user.
+    std::unordered_map<std::string, sptr<NotificationBundleOption>> keyToOption;
+    std::map<int32_t, std::vector<std::string>> userKeys;
+    for (const auto &bundleOption : bundleOptions) {
+        if (bundleOption == nullptr) {
+            continue;
+        }
+        int32_t userId = -1;
+        if (OsAccountManagerHelper::GetInstance().GetOsAccountLocalIdFromUid(bundleOption->GetUid(), userId)
+            != ERR_OK || userId < 0) {
+            ANS_LOGE("Failed to get valid userId from uid, uid: %{public}d", bundleOption->GetUid());
+            return false;
+        }
+        std::string enableKey = GenerateBundleKey(bundleOption->GetBundleName() +
+            std::to_string(bundleOption->GetUid()), KEY_BUNDLE_ENABLE_NOTIFICATION);
+        keyToOption[enableKey] = bundleOption;
+        userKeys[userId].push_back(enableKey);
+    }
+    for (const auto &userKey : userKeys) {
+        std::unordered_map<std::string, std::string> results;
+        int32_t queryResult = rdbDataManager_->QueryDataInKeys(userKey.second, results, userKey.first);
+        if (queryResult != NativeRdb::E_OK && queryResult != NativeRdb::E_EMPTY_VALUES_BUCKET) {
+            ANS_LOGE("Query enable states failed, userId: %{public}d", userKey.first);
+            return false;
+        }
+        for (const auto &result : results) {
+            auto option = keyToOption.find(result.first);
+            if (option == keyToOption.end()) {
+                continue;
+            }
+            int32_t switchValue = AnsCommonUtils::StringToInt(result.second);
+            if (switchValue < static_cast<int32_t>(NotificationConstant::SWITCH_STATE::USER_MODIFIED_OFF) ||
+                switchValue > static_cast<int32_t>(NotificationConstant::SWITCH_STATE::SYSTEM_DEFAULT_ON)) {
+                ANS_LOGE("Invalid switch state: %{public}d", switchValue);
+                continue;
+            }
+            bundleStates[option->second] = static_cast<NotificationConstant::SWITCH_STATE>(switchValue);
+        }
+    }
+    return true;
+}
+
 bool NotificationPreferencesDatabase::RemoveAllDataFromDisturbeDB()
 {
     ANS_LOGD("called");
@@ -1001,7 +1147,11 @@ bool NotificationPreferencesDatabase::RemoveBundleFromDisturbeDB(
         return false;
     }
     int32_t userId = -1;
-    OsAccountManagerHelper::GetInstance().GetOsAccountLocalIdFromUid(bundleUid, userId);
+    if (OsAccountManagerHelper::GetInstance().GetOsAccountLocalIdFromUid(bundleUid, userId) != ERR_OK ||
+        userId < 0) {
+        ANS_LOGE("Failed to get valid userId from uid, function: %{public}s, uid: %{public}d", __FUNCTION__, bundleUid);
+        return false;
+    }
 
     std::unordered_map<std::string, std::string> values;
     int32_t result = rdbDataManager_->QueryDataBeginWithKey(
@@ -1033,7 +1183,11 @@ bool NotificationPreferencesDatabase::RemoveSlotFromDisturbeDB(
     NOTIFICATION_HITRACE(HITRACE_TAG_NOTIFICATION);
     ANS_LOGD("called");
     int32_t userId = -1;
-    OsAccountManagerHelper::GetInstance().GetOsAccountLocalIdFromUid(bundleUid, userId);
+    if ((OsAccountManagerHelper::GetInstance().GetOsAccountLocalIdFromUid(bundleUid, userId) != ERR_OK) ||
+        (userId < 0)) {
+        ANS_LOGE("Get valid userId failed, function: %{public}s, bundleUid: %{public}d", __FUNCTION__, bundleUid);
+        return false;
+    }
     if (bundleKey.empty()) {
         ANS_LOGE("Bundle name is empty.");
         return false;
@@ -1074,10 +1228,13 @@ bool NotificationPreferencesDatabase::GetAllNotificationEnabledBundlesInner(
         return false;
     }
     std::unordered_map<std::string, std::string> datas;
-    const std::string ANS_BUNDLE_BEGIN = "ans_bundle_";
-    int32_t errCode = rdbDataManager_->QueryDataBeginWithKey(ANS_BUNDLE_BEGIN, datas, userId);
+    int32_t errCode = rdbDataManager_->QueryEnabledBundles(datas, userId);
     if (errCode != NativeRdb::E_OK) {
-        ANS_LOGE("Query data begin with ans_bundle_ from db error");
+        ANS_LOGE("QueryEnabledBundles from db error");
+        return false;
+    }
+    if (datas.empty()) {
+        ANS_LOGE("QueryEnabledBundles from db empty");
         return false;
     }
     return HandleDataBaseMap(datas, bundleOption, userId);
@@ -1087,7 +1244,11 @@ bool NotificationPreferencesDatabase::GetAllNotificationEnabledBundles(
     std::vector<NotificationBundleOption> &bundleOption)
 {
     int32_t userId = -1;
-    OsAccountManagerHelper::GetInstance().GetCurrentActiveUserId(userId);
+    if ((OsAccountManagerHelper::GetInstance().GetCurrentActiveUserId(userId) != ERR_OK) ||
+        (userId < 0)) {
+        ANS_LOGE("Get valid userId failed, function: %{public}s, userId: %{public}d", __FUNCTION__, userId);
+        return false;
+    }
     return GetAllNotificationEnabledBundlesInner(bundleOption, userId);
 }
 
@@ -1102,44 +1263,128 @@ bool NotificationPreferencesDatabase::GetAllNotificationEnabledBundles(
     return GetAllNotificationEnabledBundlesInner(bundleOption, userId);
 }
 
+bool NotificationPreferencesDatabase::GetEnabledForBundleSlots(
+    const std::vector<sptr<NotificationBundleOption>> &bundleOptions,
+    int32_t slotType,
+    std::map<sptr<NotificationBundleOption>, bool> &slotEnabled,
+    int32_t userId)
+{
+    ANS_LOGD("called");
+    if (!CheckRdbStore()) {
+        return false;
+    }
+    if (bundleOptions.empty()) {
+        return false;
+    }
+
+    std::vector<std::string> keys;
+    std::unordered_map<std::string, size_t> keyToIndex;
+    if (!GenerateBundleQueryKeyIndex(bundleOptions,
+        [this, slotType](const std::string &bundleKey) {
+            return GenerateSlotKey(bundleKey, std::to_string(slotType), KEY_SLOT_ENABLED);
+        },
+        keys, keyToIndex)) {
+        return true;
+    }
+
+    std::unordered_map<std::string, std::string> results;
+    if (rdbDataManager_->QueryDataInKeys(keys, results, userId) != NativeRdb::E_OK) {
+        return false;
+    }
+
+    for (const auto &entry : results) {
+        auto it = keyToIndex.find(entry.first);
+        if (it == keyToIndex.end()) {
+            continue;
+        }
+        bool enabled = static_cast<bool>(AnsCommonUtils::StringToInt(entry.second));
+        slotEnabled[bundleOptions[it->second]] = enabled;
+    }
+    return true;
+}
+
+bool NotificationPreferencesDatabase::GetShowBadgeEnabledForBundles(
+    const std::vector<sptr<NotificationBundleOption>> &bundleOptions,
+    std::map<sptr<NotificationBundleOption>, bool> &bundleEnable,
+    int32_t userId)
+{
+    ANS_LOGD("called");
+    if (!CheckRdbStore()) {
+        return false;
+    }
+    if (bundleOptions.empty()) {
+        return false;
+    }
+
+    std::vector<std::string> keys;
+    std::unordered_map<std::string, size_t> keyToIndex;
+    if (!GenerateBundleQueryKeyIndex(bundleOptions,
+        [this](const std::string &bundleKey) { return GenerateBundleKey(bundleKey, KEY_BUNDLE_SHOW_BADGE); },
+        keys, keyToIndex)) {
+        return true;
+    }
+
+    std::unordered_map<std::string, std::string> results;
+    if (rdbDataManager_->QueryDataInKeys(keys, results, userId) != NativeRdb::E_OK) {
+        return false;
+    }
+
+    for (const auto &entry : results) {
+        auto it = keyToIndex.find(entry.first);
+        if (it == keyToIndex.end()) {
+            continue;
+        }
+        bool enabled = static_cast<bool>(AnsCommonUtils::StringToInt(entry.second));
+        bundleEnable[bundleOptions[it->second]] = enabled;
+    }
+    return true;
+}
+
 bool NotificationPreferencesDatabase::HandleDataBaseMapInner(
     const std::unordered_map<std::string, std::string> &datas,
     std::vector<NotificationBundleOption> &bundleOption, const int32_t currentUserId)
 {
-    std::regex matchBundlenamePattern("^ans_bundle_(.*)_name$");
-    std::smatch match;
-    constexpr int MIDDLE_KEY = 1;
+    const std::string suffix = KEY_UNDER_LINE + KEY_BUNDLE_ENABLE_NOTIFICATION;
+    const std::string nameSuffix = KEY_UNDER_LINE + KEY_BUNDLE_NAME;
+    const std::string uidSuffix = KEY_UNDER_LINE + KEY_BUNDLE_UID;
+    // bundleName/uid are resolved from the persisted _name/_uid values (the enabled key
+    // concatenates bundleName+uid with no separator, which is ambiguous when the bundle
+    // name ends with digits). If either entry is missing the record is anomalous and skipped.
     for (const auto &dataMapItem : datas) {
         const std::string &key = dataMapItem.first;
         const std::string &value = dataMapItem.second;
-        if (!std::regex_match(key, match, matchBundlenamePattern)) {
+        if (key.size() <= suffix.size() ||
+            key.compare(key.size() - suffix.size(), suffix.size(), suffix) != 0) {
             continue;
         }
-        std::string matchKey = match[MIDDLE_KEY].str();
-        std::string matchUid = "ans_bundle_" + matchKey + "_uid";
-        std::string matchEnableNotification = "ans_bundle_" + matchKey + "_enabledNotification";
-        auto enableNotificationItem = datas.find(matchEnableNotification);
-        if (enableNotificationItem == datas.end()) {
+        std::string bundleKeyPrefix = key.substr(0, key.size() - suffix.size());
+        auto nameIt = datas.find(bundleKeyPrefix + nameSuffix);
+        auto uidIt = datas.find(bundleKeyPrefix + uidSuffix);
+        if (nameIt == datas.end() || uidIt == datas.end()) {
             continue;
         }
-        NotificationConstant::SWITCH_STATE state = static_cast<NotificationConstant::SWITCH_STATE>(
-            StringToInt(enableNotificationItem->second));
+        std::string bundleName = nameIt->second;
+        int32_t uid = AnsCommonUtils::StringToInt(uidIt->second);
+
+        int32_t switchValue = AnsCommonUtils::StringToInt(value);
+        if (switchValue < static_cast<int32_t>(NotificationConstant::SWITCH_STATE::USER_MODIFIED_OFF) ||
+            switchValue > static_cast<int32_t>(NotificationConstant::SWITCH_STATE::SYSTEM_DEFAULT_ON)) {
+            ANS_LOGE("Invalid switch state: %{public}d", switchValue);
+            continue;
+        }
+        NotificationConstant::SWITCH_STATE state = static_cast<NotificationConstant::SWITCH_STATE>(switchValue);
         bool enabled = (state == NotificationConstant::SWITCH_STATE::USER_MODIFIED_ON ||
             state == NotificationConstant::SWITCH_STATE::SYSTEM_DEFAULT_ON);
         if (enabled) {
-            auto uidItem = datas.find(matchUid);
-            if (uidItem == datas.end()) {
-                continue;
-            }
             int userid = -1;
             ErrCode result =
-                OsAccountManagerHelper::GetInstance().GetOsAccountLocalIdFromUid(StringToInt(uidItem->second), userid);
+                OsAccountManagerHelper::GetInstance().GetOsAccountLocalIdFromUid(uid, userid);
             if (result != ERR_OK) {
                 return false;
             }
             if (userid == currentUserId || (currentUserId == DEFAULT_USER_ID && userid == ZERO_USER_ID) ||
                 (currentUserId > DEFAULT_USER_ID && userid > ZERO_USER_ID && userid < DEFAULT_USER_ID)) {
-                NotificationBundleOption obj(value, StringToInt(uidItem->second));
+                NotificationBundleOption obj(bundleName, uid);
                 bundleOption.emplace_back(obj);
             }
         }
@@ -1176,7 +1421,11 @@ bool NotificationPreferencesDatabase::RemoveAllSlotsFromDisturbeDB(
 {
     ANS_LOGD("called");
     int32_t userId = -1;
-    OsAccountManagerHelper::GetInstance().GetOsAccountLocalIdFromUid(bundleUid, userId);
+    if (OsAccountManagerHelper::GetInstance().GetOsAccountLocalIdFromUid(bundleUid, userId) != ERR_OK ||
+        userId < 0) {
+        ANS_LOGE("Failed to get valid userId from uid, function: %{public}s, uid: %{public}d", __FUNCTION__, bundleUid);
+        return false;
+    }
     if (bundleKey.empty()) {
         ANS_LOGE("Bundle name is null.");
         return false;
@@ -1228,18 +1477,27 @@ int32_t NotificationPreferencesDatabase::PutBundlePropertyToDisturbeDB(
             ANS_LOGD("Into BUNDLE_SLOTFLGS_TYPE:GenerateBundleKey.");
             keyStr = GenerateBundleKey(bundleKey, KEY_BUNDLE_SLOTFLGS_TYPE);
             break;
+        case BundleType::BUNDLE_PRIORITY_SLOTFLGS_TYPE:
+            ANS_LOGD("Into BUNDLE_PRIORITY_SLOTFLGS_TYPE:GenerateBundleKey.");
+            keyStr = GenerateBundleKey(bundleKey, KEY_BUNDLE_PRIORITY_SLOTFLGS_TYPE);
+            break;
         case BundleType::BUNDLE_EXTENSION_SUBSCRIPTION_ENABLED_TYPE:
             keyStr = GenerateBundleKey(bundleKey, KEY_EXTENSION_SUBSCRIPTION_ENABLED);
             break;
         default:
-            break;
+            ANS_LOGE("unknown BundleType: %{public}d", static_cast<int32_t>(type));
+            return ERR_ANS_INNER_INVALID_PARAM;
     }
     if (!CheckRdbStore()) {
         ANS_LOGE("null RdbStore");
         return false;
     }
     int32_t userId = -1;
-    OsAccountManagerHelper::GetInstance().GetOsAccountLocalIdFromUid(bundleUid, userId);
+    if ((OsAccountManagerHelper::GetInstance().GetOsAccountLocalIdFromUid(bundleUid, userId) != ERR_OK) ||
+        (userId < 0)) {
+        ANS_LOGE("Get valid userId failed, function: %{public}s, bundleUid: %{public}d", __FUNCTION__, bundleUid);
+        return ERR_ANS_INNER_GET_ACTIVE_USER_FAILED;
+    }
     std::string valueStr = std::to_string(t);
     int32_t result = rdbDataManager_->InsertData(keyStr, valueStr, userId);
     return result;
@@ -1253,7 +1511,12 @@ bool NotificationPreferencesDatabase::PutBundleToDisturbeDB(
         return false;
     }
     int32_t userId = -1;
-    OsAccountManagerHelper::GetInstance().GetOsAccountLocalIdFromUid(bundleInfo.GetBundleUid(), userId);
+    if ((OsAccountManagerHelper::GetInstance().GetOsAccountLocalIdFromUid(
+        bundleInfo.GetBundleUid(), userId) != ERR_OK) || (userId < 0)) {
+        ANS_LOGE("Get valid userId failed, function: %{public}s, bundleUid: %{public}d",
+            __FUNCTION__, bundleInfo.GetBundleUid());
+        return false;
+    }
 
     ANS_LOGD("Key not fund, so create a bundle, bundle key is %{public}s.", bundleKey.c_str());
     int32_t result = rdbDataManager_->InsertData(bundleKey, GenerateBundleLablel(bundleInfo), userId);
@@ -1322,6 +1585,8 @@ void NotificationPreferencesDatabase::GenerateSlotEntry(const std::string &bundl
         std::to_string(slot->GetAuthHintCnt()), values);
     GenerateEntry(GenerateSlotKey(bundleKey, slotType, KEY_REMINDER_MODE),
         std::to_string(slot->GetReminderMode()), values);
+    GenerateEntry(GenerateSlotKey(bundleKey, slotType, KEY_PRIORITY_REMINDER_MODE),
+        std::to_string(slot->GetPriorityReminderMode()), values);
 }
 
 void NotificationPreferencesDatabase::GetDistributedEnabledForClone(const int32_t &userId,
@@ -1343,7 +1608,7 @@ void NotificationPreferencesDatabase::GetDistributedEnabledForClone(const int32_
         bundleItem.SetCollaborationSwitch(collaborationSwitch);
     }
 }
- 
+
 void NotificationPreferencesDatabase::GetDistributedEnabledForBundle(
     const NotificationPreferencesInfo::BundleInfo& bundleInfo,
     const std::string& deviceType, NotificationDistributedBundle& distributedBundle)
@@ -1359,7 +1624,7 @@ void NotificationPreferencesDatabase::GetDistributedEnabledForBundle(
     }
     ANS_LOGI("Get distributed enabled %{public}s", distributedBundle.Dump().c_str());
 }
- 
+
 void NotificationPreferencesDatabase::ParseDistributedInfoFromDB(const std::string& deviceType, const int32_t &userId,
     const std::unordered_map<std::string, std::string> &values, std::vector<NotificationDistributedBundle>& bundles)
 {
@@ -1370,7 +1635,12 @@ void NotificationPreferencesDatabase::ParseDistributedInfoFromDB(const std::stri
     for (auto item : values) {
         std::string bundleKey = item.second;
         std::unordered_map<std::string, std::string> bundleEntries;
-        rdbDataManager_->QueryDataBeginWithKey((GenerateBundleKey(bundleKey)), bundleEntries, userId);
+        int32_t queryRet =
+            rdbDataManager_->QueryDataBeginWithKey((GenerateBundleKey(bundleKey)), bundleEntries, userId);
+        if (queryRet == NativeRdb::E_ERROR) {
+            ANS_LOGE("QueryDataBeginWithKey failed for bundleKey: %{public}s", bundleKey.c_str());
+            continue;
+        }
         std::string keyStr = GenerateBundleKey(bundleKey, KEY_BUNDLE_SHOW_BADGE);
         NotificationPreferencesInfo::BundleInfo bundleInfo;
         for (auto bundleEntry : bundleEntries) {
@@ -1473,7 +1743,7 @@ void NotificationPreferencesDatabase::ParseAncoBundleFromDistureDB(
                 ParseBundleUid(bundleInfo, valueStr);
             }
             if (typeStr.compare(KEY_BUNDLE_USERID) == 0) {
-                bundleInfo.SetBundleUserId(StringToInt(valueStr));
+                bundleInfo.SetBundleUserId(AnsCommonUtils::StringToInt(valueStr));
             }
         }
         bundleList.push_back(bundleInfo);
@@ -1525,7 +1795,7 @@ void NotificationPreferencesDatabase::ParsePriorityInfosFromDisturbeDB(
         if (type == NotificationClonePriorityInfo::CLONE_PRIORITY_TYPE::PRIORITY_CONFIG) {
             priorityInfo.SetPriorityConfig(item.second);
         } else {
-            priorityInfo.SetSwitchState(StringToInt(item.second));
+            priorityInfo.SetSwitchState(AnsCommonUtils::StringToInt(item.second));
         }
         cloneInfos.emplace_back(priorityInfo);
     }
@@ -1536,7 +1806,13 @@ void NotificationPreferencesDatabase::ParseSlotFromDisturbeDB(NotificationPrefer
 {
     std::string slotKey = entry.first;
     std::string typeStr = SubUniqueIdentifyFromString(GenerateSlotKey(bundleKey) + KEY_UNDER_LINE, slotKey);
-    NotificationConstant::SlotType slotType = static_cast<NotificationConstant::SlotType>(StringToInt(typeStr));
+    int32_t slotValue = AnsCommonUtils::StringToInt(typeStr);
+    if (slotValue < static_cast<int32_t>(NotificationConstant::SlotType::SOCIAL_COMMUNICATION) ||
+        slotValue >= static_cast<int32_t>(NotificationConstant::SlotType::ILLEGAL_TYPE)) {
+        ANS_LOGE("Invalid slot type: %{public}d", slotValue);
+        return;
+    }
+    NotificationConstant::SlotType slotType = static_cast<NotificationConstant::SlotType>(slotValue);
     sptr<NotificationSlot> slot = nullptr;
     if (!bundleInfo.GetSlot(slotType, slot)) {
         slot = new (std::nothrow) NotificationSlot(slotType);
@@ -1554,7 +1830,12 @@ void NotificationPreferencesDatabase::ParseSilentReminderFromDisturbeDB(
     NotificationPreferencesInfo::SilentReminderInfo &silentReminderInfo,
     const std::pair<std::string, std::string> &entry)
 {
-    bool enable = static_cast<bool>(StringToInt(entry.second));
+    int32_t enableValue = AnsCommonUtils::StringToInt(entry.second);
+    if (enableValue != SILENT_REMINDER_DISABLED && enableValue != SILENT_REMINDER_ENABLED) {
+        ANS_LOGE("invalid silent reminder enable value: %{public}d", enableValue);
+        return;
+    }
+    bool enable = (enableValue == SILENT_REMINDER_ENABLED);
     silentReminderInfo.enableStatus =
         enable ? NotificationConstant::SWITCH_STATE::USER_MODIFIED_ON
         : NotificationConstant::SWITCH_STATE::USER_MODIFIED_OFF;
@@ -1589,11 +1870,14 @@ void NotificationPreferencesDatabase::ParseBundlePropertyFromDisturbeDB(
         return ParseBundleUid(bundleInfo, valueStr);
     }
     if (typeStr.compare(KEY_BUNDLE_USERID) == 0) {
-        bundleInfo.SetBundleUserId(StringToInt(valueStr));
+        bundleInfo.SetBundleUserId(AnsCommonUtils::StringToInt(valueStr));
         return;
     }
     if (typeStr.compare(KEY_BUNDLE_SLOTFLGS_TYPE) == 0) {
         return ParseBundleSlotFlags(bundleInfo, valueStr);
+    }
+    if (typeStr.compare(KEY_BUNDLE_PRIORITY_SLOTFLGS_TYPE) == 0) {
+        return ParseBundlePrioritySlotFlags(bundleInfo, valueStr);
     }
     if (typeStr.compare(KEY_EXTENSION_SUBSCRIPTION_INFO) == 0) {
         return ParseBundleExtensionSubscriptionInfos(bundleInfo, valueStr);
@@ -1672,6 +1956,9 @@ void NotificationPreferencesDatabase::ExecuteDisturbeDB(sptr<NotificationSlot> &
     if (typeStr.compare(KEY_REMINDER_MODE) == 0) {
         return ParseSlotReminderMode(slot, valueStr);
     }
+    if (typeStr.compare(KEY_PRIORITY_REMINDER_MODE) == 0) {
+        return ParseSlotPriorityReminderMode(slot, valueStr);
+    }
     if (!typeStr.compare(KEY_SLOT_VIBRATION_STYLE)) {
         GetValueFromDisturbeDB(findString + KEY_SLOT_ENABLE_VRBRATION, userId,
             [&](std::string &value) { ParseSlotEnableVrbration(slot, value); });
@@ -1683,7 +1970,7 @@ std::string NotificationPreferencesDatabase::FindLastString(
 {
     std::string keyStr;
     size_t pos = findString.size();
-    if (pos != std::string::npos) {
+    if (pos <= inputString.size()) {
         keyStr = inputString.substr(pos);
     }
     return keyStr;
@@ -1692,40 +1979,29 @@ std::string NotificationPreferencesDatabase::FindLastString(
 std::string NotificationPreferencesDatabase::VectorToString(const std::vector<int64_t> &data) const
 {
     std::stringstream streamStr;
-    std::copy(data.begin(), data.end(), std::ostream_iterator<int>(streamStr, KEY_UNDER_LINE.c_str()));
+    for (size_t i = 0; i < data.size(); ++i) {
+        streamStr << data[i] << KEY_UNDER_LINE;
+    }
     return streamStr.str();
 }
 
 void NotificationPreferencesDatabase::StringToVector(const std::string &str, std::vector<int64_t> &data) const
 {
-    if (str.empty()) {
+    if (str.empty() || KEY_UNDER_LINE.empty()) {
         return;
     }
-
-    if (str.find_first_of(KEY_UNDER_LINE) != std::string::npos) {
-        std::string str1 = str.substr(0, str.find_first_of(KEY_UNDER_LINE));
-        std::string afterStr = str.substr(str.find_first_of(KEY_UNDER_LINE) + 1);
-        data.push_back(StringToInt(str1));
-        StringToVector(afterStr, data);
+    size_t start = 0;
+    size_t pos = str.find(KEY_UNDER_LINE, start);
+    while (pos != std::string::npos) {
+        if (pos > start) {
+            data.push_back(AnsCommonUtils::StringToInt64(str.substr(start, pos - start)));
+        }
+        start = pos + KEY_UNDER_LINE.size();
+        pos = str.find(KEY_UNDER_LINE, start);
     }
-}
-
-int32_t NotificationPreferencesDatabase::StringToInt(const std::string &str) const
-{
-    int32_t value = 0;
-    if (!str.empty()) {
-        value = atoi(str.c_str());
+    if (start < str.size()) {
+        data.push_back(AnsCommonUtils::StringToInt64(str.substr(start)));
     }
-    return value;
-}
-
-int64_t NotificationPreferencesDatabase::StringToInt64(const std::string &str) const
-{
-    int64_t value = 0;
-    if (!str.empty()) {
-        value = atoll(str.c_str());
-    }
-    return value;
 }
 
 bool NotificationPreferencesDatabase::IsSlotKey(const std::string &bundleKey, const std::string &key) const
@@ -1804,6 +2080,25 @@ std::string NotificationPreferencesDatabase::GenerateBundleKey(
     return key;
 }
 
+bool NotificationPreferencesDatabase::GenerateBundleQueryKeyIndex(
+    const std::vector<sptr<NotificationBundleOption>> &bundleOptions,
+    const std::function<std::string(const std::string &)> &generateKey,
+    std::vector<std::string> &keys,
+    std::unordered_map<std::string, size_t> &keyToIndex) const
+{
+    keys.reserve(bundleOptions.size());
+    for (size_t i = 0; i < bundleOptions.size(); ++i) {
+        if (bundleOptions[i] == nullptr) {
+            continue;
+        }
+        std::string bundleKey = bundleOptions[i]->GetBundleName() + std::to_string(bundleOptions[i]->GetUid());
+        std::string queryKey = generateKey(bundleKey);
+        keys.push_back(queryKey);
+        keyToIndex[queryKey] = i;
+    }
+    return !keys.empty();
+}
+
 int32_t NotificationPreferencesDatabase::GetUidFromGenerate(const std::string &generateBundleKey) const
 {
     auto pos = generateBundleKey.rfind(KEY_UNDER_LINE);
@@ -1815,7 +2110,7 @@ int32_t NotificationPreferencesDatabase::GetUidFromGenerate(const std::string &g
     if (pos == std::string::npos) {
         return INVALID_USER_ID;
     }
-    return StringToInt(localGenerateKey.substr(pos + 1));
+    return AnsCommonUtils::StringToInt(localGenerateKey.substr(pos + 1));
 }
 
 std::string NotificationPreferencesDatabase::SubUniqueIdentifyFromString(
@@ -1842,42 +2137,59 @@ void NotificationPreferencesDatabase::ParseBundleImportance(
     NotificationPreferencesInfo::BundleInfo &bundleInfo, const std::string &value) const
 {
     ANS_LOGD("SetBundleImportance bundle importance is %{public}s.", value.c_str());
-    bundleInfo.SetImportance(static_cast<NotificationSlot::NotificationLevel>(StringToInt(value)));
+    int32_t level = AnsCommonUtils::StringToInt(value);
+    if (level < static_cast<int32_t>(NotificationSlot::NotificationLevel::LEVEL_NONE) ||
+        level > static_cast<int32_t>(NotificationSlot::NotificationLevel::LEVEL_UNDEFINED)) {
+        ANS_LOGE("invalid NotificationLevel: %{public}d, function: %{public}s", level, __FUNCTION__);
+        return;
+    }
+    bundleInfo.SetImportance(static_cast<NotificationSlot::NotificationLevel>(level));
 }
 
 void NotificationPreferencesDatabase::ParseBundleShowBadgeEnable(
     NotificationPreferencesInfo::BundleInfo &bundleInfo, const std::string &value) const
 {
     ANS_LOGD("SetBundleShowBadge bundle show badge is %{public}s.", value.c_str());
-    bundleInfo.SetIsShowBadge(static_cast<bool>(StringToInt(value)));
+    bundleInfo.SetIsShowBadge(static_cast<bool>(AnsCommonUtils::StringToInt(value)));
 }
 
 void NotificationPreferencesDatabase::ParseBundleBadgeNum(
     NotificationPreferencesInfo::BundleInfo &bundleInfo, const std::string &value) const
 {
     ANS_LOGD("SetBundleBadgeNum bundle badge num is %{public}s.", value.c_str());
-    bundleInfo.SetBadgeTotalNum(StringToInt(value));
+    bundleInfo.SetBadgeTotalNum(AnsCommonUtils::StringToInt(value));
 }
 
 void NotificationPreferencesDatabase::ParseBundleEnableNotification(
     NotificationPreferencesInfo::BundleInfo &bundleInfo, const std::string &value) const
 {
     ANS_LOGD("SetBundleEnableNotification bundle enable is %{public}s.", value.c_str());
-    bundleInfo.SetEnableNotification(static_cast<NotificationConstant::SWITCH_STATE>(StringToInt(value)));
+    int32_t switchValue = AnsCommonUtils::StringToInt(value);
+    if (switchValue < static_cast<int32_t>(NotificationConstant::SWITCH_STATE::USER_MODIFIED_OFF) ||
+        switchValue > static_cast<int32_t>(NotificationConstant::SWITCH_STATE::SYSTEM_DEFAULT_ON)) {
+        ANS_LOGE("Invalid switch state: %{public}d", switchValue);
+    } else {
+        bundleInfo.SetEnableNotification(static_cast<NotificationConstant::SWITCH_STATE>(switchValue));
+    }
 }
 
 void NotificationPreferencesDatabase::ParseBundlePoppedDialog(
     NotificationPreferencesInfo::BundleInfo &bundleInfo, const std::string &value) const
 {
     ANS_LOGD("SetBundlePoppedDialog bundle has popped dialog is %{public}s.", value.c_str());
-    bundleInfo.SetHasPoppedDialog(static_cast<bool>(StringToInt(value)));
+    int32_t poppedDialog = AnsCommonUtils::StringToInt(value);
+    if (poppedDialog != BUNDLE_POPPED_DIALOG_NOT_POPPED && poppedDialog != BUNDLE_POPPED_DIALOG_POPPED) {
+        ANS_LOGE("invalid poppedDialog value: %{public}d", poppedDialog);
+        return;
+    }
+    bundleInfo.SetHasPoppedDialog(poppedDialog == BUNDLE_POPPED_DIALOG_POPPED);
 }
 
 void NotificationPreferencesDatabase::ParseBundleUid(
     NotificationPreferencesInfo::BundleInfo &bundleInfo, const std::string &value) const
 {
     ANS_LOGD("SetBundleUid uuid is %{public}s.", value.c_str());
-    bundleInfo.SetBundleUid(StringToInt(value));
+    bundleInfo.SetBundleUid(AnsCommonUtils::StringToInt(value));
 }
 
 void NotificationPreferencesDatabase::ParseSlotDescription(sptr<NotificationSlot> &slot, const std::string &value) const
@@ -1890,21 +2202,31 @@ void NotificationPreferencesDatabase::ParseSlotDescription(sptr<NotificationSlot
 void NotificationPreferencesDatabase::ParseSlotLevel(sptr<NotificationSlot> &slot, const std::string &value) const
 {
     ANS_LOGD("ParseSlotLevel slot level is %{public}s.", value.c_str());
-    NotificationSlot::NotificationLevel level = static_cast<NotificationSlot::NotificationLevel>(StringToInt(value));
-    slot->SetLevel(level);
+    int32_t level = AnsCommonUtils::StringToInt(value);
+    if (level < static_cast<int32_t>(NotificationSlot::NotificationLevel::LEVEL_NONE) ||
+        level > static_cast<int32_t>(NotificationSlot::NotificationLevel::LEVEL_UNDEFINED)) {
+        ANS_LOGE("invalid NotificationLevel: %{public}d, function: %{public}s", level, __FUNCTION__);
+        return;
+    }
+    slot->SetLevel(static_cast<NotificationSlot::NotificationLevel>(level));
 }
 
 void NotificationPreferencesDatabase::ParseSlotShowBadge(sptr<NotificationSlot> &slot, const std::string &value) const
 {
     ANS_LOGD("ParseSlotShowBadge slot show badge is %{public}s.", value.c_str());
-    bool showBadge = static_cast<bool>(StringToInt(value));
+    bool showBadge = static_cast<bool>(AnsCommonUtils::StringToInt(value));
     slot->EnableBadge(showBadge);
 }
 
 void NotificationPreferencesDatabase::ParseSlotFlags(sptr<NotificationSlot> &slot, const std::string &value) const
 {
     ANS_LOGD("ParseSlotFlags slot show flags is %{public}s.", value.c_str());
-    uint32_t slotFlags = static_cast<uint32_t>(StringToInt(value));
+    int32_t flagsValue = AnsCommonUtils::StringToInt(value);
+    if (flagsValue < 0) {
+        ANS_LOGE("invalid slotFlags value: %{public}d", flagsValue);
+        return;
+    }
+    uint32_t slotFlags = static_cast<uint32_t>(flagsValue);
     slot->SetSlotFlags(slotFlags);
 }
 
@@ -1912,13 +2234,20 @@ void NotificationPreferencesDatabase::ParseBundleSlotFlags(NotificationPreferenc
     const std::string &value) const
 {
     ANS_LOGD("ParseBundleSlotFlags slot show flags is %{public}s.", value.c_str());
-    bundleInfo.SetSlotFlags(StringToInt(value));
+    bundleInfo.SetSlotFlags(AnsCommonUtils::StringToInt(value));
+}
+
+void NotificationPreferencesDatabase::ParseBundlePrioritySlotFlags(
+    NotificationPreferencesInfo::BundleInfo &bundleInfo, const std::string &value) const
+{
+    ANS_LOGD("ParseBundlePrioritySlotFlags slot show flags is %{public}s.", value.c_str());
+    bundleInfo.SetPrioritySlotFlags(AnsCommonUtils::StringToInt(value));
 }
 
 void NotificationPreferencesDatabase::ParseSlotEnableLight(sptr<NotificationSlot> &slot, const std::string &value) const
 {
     ANS_LOGD("ParseSlotEnableLight slot enable light is %{public}s.", value.c_str());
-    bool enableLight = static_cast<bool>(StringToInt(value));
+    bool enableLight = static_cast<bool>(AnsCommonUtils::StringToInt(value));
     slot->SetEnableLight(enableLight);
 }
 
@@ -1926,7 +2255,7 @@ void NotificationPreferencesDatabase::ParseSlotEnableVrbration(
     sptr<NotificationSlot> &slot, const std::string &value) const
 {
     ANS_LOGD("ParseSlotEnableVrbration slot enable vir is %{public}s.", value.c_str());
-    bool enableVrbration = static_cast<bool>(StringToInt(value));
+    bool enableVrbration = static_cast<bool>(AnsCommonUtils::StringToInt(value));
     slot->SetEnableVibration(enableVrbration);
 }
 
@@ -1934,17 +2263,16 @@ void NotificationPreferencesDatabase::ParseSlotLedLightColor(
     sptr<NotificationSlot> &slot, const std::string &value) const
 {
     ANS_LOGD("ParseSlotLedLightColor slot led is %{public}s.", value.c_str());
-    int32_t ledLightColor = static_cast<int32_t>(StringToInt(value));
+    int32_t ledLightColor = static_cast<int32_t>(AnsCommonUtils::StringToInt(value));
     slot->SetLedLightColor(ledLightColor);
 }
 
 void NotificationPreferencesDatabase::ParseSlotLockscreenVisibleness(
     sptr<NotificationSlot> &slot, const std::string &value) const
 {
-
     ANS_LOGD("ParseSlotLockscreenVisibleness slot visible is %{public}s.", value.c_str());
     NotificationConstant::VisiblenessType visible =
-        static_cast<NotificationConstant::VisiblenessType>(StringToInt(value));
+        static_cast<NotificationConstant::VisiblenessType>(AnsCommonUtils::StringToInt(value));
     slot->SetLockscreenVisibleness(visible);
 }
 
@@ -1969,7 +2297,7 @@ void NotificationPreferencesDatabase::ParseSlotEnableBypassDnd(
     sptr<NotificationSlot> &slot, const std::string &value) const
 {
     ANS_LOGD("ParseSlotEnableBypassDnd slot by pass dnd is %{public}s.", value.c_str());
-    bool enable = static_cast<bool>(StringToInt(value));
+    bool enable = static_cast<bool>(AnsCommonUtils::StringToInt(value));
     slot->EnableBypassDnd(enable);
 }
 
@@ -1977,7 +2305,7 @@ void NotificationPreferencesDatabase::ParseSlotEnabled(
     sptr<NotificationSlot> &slot, const std::string &value) const
 {
     ANS_LOGD("ParseSlotEnabled slot enabled is %{public}s.", value.c_str());
-    bool enabled = static_cast<bool>(StringToInt(value));
+    bool enabled = static_cast<bool>(AnsCommonUtils::StringToInt(value));
     slot->SetEnable(enabled);
 }
 
@@ -1985,7 +2313,7 @@ void NotificationPreferencesDatabase::ParseSlotAuthorizedStatus(
     sptr<NotificationSlot> &slot, const std::string &value) const
 {
     ANS_LOGD("ParseSlotAuthorizedStatus slot status is %{public}s.", value.c_str());
-    int32_t status = static_cast<int32_t>(StringToInt(value));
+    int32_t status = static_cast<int32_t>(AnsCommonUtils::StringToInt(value));
     slot->SetAuthorizedStatus(status);
 }
 
@@ -1993,7 +2321,7 @@ void NotificationPreferencesDatabase::ParseSlotAuthHitnCnt(
     sptr<NotificationSlot> &slot, const std::string &value) const
 {
     ANS_LOGD("ParseSlotAuthHitnCnt slot count is %{public}s.", value.c_str());
-    int32_t count = static_cast<int32_t>(StringToInt(value));
+    int32_t count = static_cast<int32_t>(AnsCommonUtils::StringToInt(value));
     slot->SetAuthHintCnt(count);
 }
 
@@ -2001,8 +2329,16 @@ void NotificationPreferencesDatabase::ParseSlotReminderMode(
     sptr<NotificationSlot> &slot, const std::string &value) const
 {
     ANS_LOGD("ParseSlotReminderMode slot reminder mode is %{public}s.", value.c_str());
-    int32_t reminderMode = static_cast<int32_t>(StringToInt(value));
+    int32_t reminderMode = static_cast<int32_t>(AnsCommonUtils::StringToInt(value));
     slot->SetReminderMode(reminderMode);
+}
+
+void NotificationPreferencesDatabase::ParseSlotPriorityReminderMode(
+    sptr<NotificationSlot> &slot, const std::string &value) const
+{
+    ANS_LOGD("ParseSlotPriorityReminderMode slot priority reminder mode is %{public}s.", value.c_str());
+    int32_t priorityReminderMode = static_cast<int32_t>(AnsCommonUtils::StringToInt(value));
+    slot->SetPriorityReminderMode(priorityReminderMode);
 }
 
 void NotificationPreferencesDatabase::ParseBundleExtensionSubscriptionInfos(
@@ -2016,7 +2352,14 @@ void NotificationPreferencesDatabase::ParseBundleExtensionSubscriptionEnabled(
     NotificationPreferencesInfo::BundleInfo &bundleInfo, const std::string &value) const
 {
     ANS_LOGD("ParseBundleExtensionSubscriptionEnabled bundle enabled is %{public}s.", value.c_str());
-    bundleInfo.SetExtensionSubscriptionEnabled(static_cast<NotificationConstant::SWITCH_STATE>(StringToInt(value)));
+    int32_t switchValue = AnsCommonUtils::StringToInt(value);
+    if (switchValue < static_cast<int32_t>(NotificationConstant::SWITCH_STATE::USER_MODIFIED_OFF) ||
+        switchValue > static_cast<int32_t>(NotificationConstant::SWITCH_STATE::SYSTEM_DEFAULT_ON)) {
+        ANS_LOGE("Invalid switch state: %{public}d", switchValue);
+    } else {
+        bundleInfo.SetExtensionSubscriptionEnabled(
+            static_cast<NotificationConstant::SWITCH_STATE>(switchValue));
+    }
 }
 
 void NotificationPreferencesDatabase::ParseBundleExtensionSubscriptionBundles(
@@ -2055,8 +2398,14 @@ void NotificationPreferencesDatabase::GetDoNotDisturbType(NotificationPreference
             } else if (status == NativeRdb::E_OK) {
                 if (!value.empty()) {
                     if (disturbDate != nullptr) {
-                        disturbDate->SetDoNotDisturbType(
-                            (NotificationConstant::DoNotDisturbType)StringToInt(value));
+                        int32_t dndValue = AnsCommonUtils::StringToInt(value);
+                        if (dndValue < static_cast<int32_t>(NotificationConstant::DoNotDisturbType::NONE) ||
+                            dndValue > static_cast<int32_t>(NotificationConstant::DoNotDisturbType::CLEARLY)) {
+                            ANS_LOGE("Invalid do not disturb type: %{public}d", dndValue);
+                        } else {
+                            disturbDate->SetDoNotDisturbType(
+                                static_cast<NotificationConstant::DoNotDisturbType>(dndValue));
+                        }
                     }
                 }
             } else {
@@ -2084,7 +2433,7 @@ void NotificationPreferencesDatabase::GetDoNotDisturbBeginDate(NotificationPrefe
             } else if (status == NativeRdb::E_OK) {
                 if (!value.empty()) {
                     if (disturbDate != nullptr) {
-                        disturbDate->SetBeginDate(StringToInt64(value));
+                        disturbDate->SetBeginDate(AnsCommonUtils::StringToInt64(value));
                     }
                 }
             } else {
@@ -2112,7 +2461,7 @@ void NotificationPreferencesDatabase::GetDoNotDisturbEndDate(NotificationPrefere
             } else if (status == NativeRdb::E_OK) {
                 if (!value.empty()) {
                     if (disturbDate != nullptr) {
-                        disturbDate->SetEndDate(StringToInt64(value));
+                        disturbDate->SetEndDate(AnsCommonUtils::StringToInt64(value));
                     }
                 }
             } else {
@@ -2137,7 +2486,7 @@ void NotificationPreferencesDatabase::GetEnableAllNotification(NotificationPrefe
                 PutNotificationsEnabled(userId, enable);
             } else if (status == NativeRdb::E_OK) {
                 if (!value.empty()) {
-                    info.SetEnabledAllNotification(userId, static_cast<bool>(StringToInt(value)));
+                    info.SetEnabledAllNotification(userId, static_cast<bool>(AnsCommonUtils::StringToInt(value)));
                 }
             } else {
                 ANS_LOGW("Parse enable all notification failed, use default value.");
@@ -2230,7 +2579,11 @@ bool NotificationPreferencesDatabase::RemoveAnsBundleDbInfo(std::string bundleNa
 
     std::string key = KEY_BUNDLE_LABEL + bundleName + std::to_string(uid);
     int32_t userId = -1;
-    OsAccountManagerHelper::GetInstance().GetOsAccountLocalIdFromUid(uid, userId);
+    if ((OsAccountManagerHelper::GetInstance().GetOsAccountLocalIdFromUid(uid, userId) != ERR_OK) ||
+        (userId < 0)) {
+        ANS_LOGE("Get valid userId failed, function: %{public}s, uid: %{public}d", __FUNCTION__, uid);
+        return false;
+    }
     int32_t result = rdbDataManager_->DeleteData(key, userId);
     if (result != NativeRdb::E_OK) {
         ANS_LOGE("Delete ans bundle db info failed, bundle[%{public}s:%{public}d]", bundleName.c_str(), uid);
@@ -2247,17 +2600,20 @@ bool NotificationPreferencesDatabase::RemoveSilentEnabledDbByBundle(std::string 
         ANS_LOGE("RdbStore is nullptr.");
         return false;
     }
- 
+
     std::string key = GenerateSilentReminderKey(
         {bundleName, uid, NotificationConstant::SWITCH_STATE::SYSTEM_DEFAULT_OFF});
     int32_t userId = -1;
-    OsAccountManagerHelper::GetInstance().GetOsAccountLocalIdFromUid(uid, userId);
+    if (OsAccountManagerHelper::GetInstance().GetOsAccountLocalIdFromUid(uid, userId) != ERR_OK || userId < 0) {
+        ANS_LOGE("Failed to get valid userId from uid, function: %{public}s, uid: %{public}d", __FUNCTION__, uid);
+        return false;
+    }
     int32_t result = rdbDataManager_->DeleteData(key, userId);
     if (result != NativeRdb::E_OK) {
         ANS_LOGE("Delete Silent db info failed, bundle[%{public}s:%{public}d]", bundleName.c_str(), uid);
         return false;
     }
- 
+
     ANS_LOGI("Remove Silent db info, bundle[%{public}s:%{public}d]", bundleName.c_str(), uid);
     return true;
 }
@@ -2292,13 +2648,19 @@ bool NotificationPreferencesDatabase::RemoveEnabledDbByBundleName(std::string bu
         return false;
     }
     int32_t userId = -1;
-    OsAccountManagerHelper::GetInstance().GetOsAccountLocalIdFromUid(bundleUid, userId);
+    if ((OsAccountManagerHelper::GetInstance().GetOsAccountLocalIdFromUid(bundleUid, userId) != ERR_OK) ||
+        (userId < 0)) {
+        ANS_LOGE("Get valid userId failed, function: %{public}s, bundleUid: %{public}d", __FUNCTION__, bundleUid);
+        return false;
+    }
     std::vector<std::string> keys;
     std::string key = std::string(KEY_ENABLE_BUNDLE_DISTRIBUTED_NOTIFICATION).append(
-        KEY_MIDDLE_LINE).append(std::string(bundleName).append(KEY_MIDDLE_LINE));
+        KEY_MIDDLE_LINE).append(std::string(bundleName).append(KEY_MIDDLE_LINE)).append(
+        std::to_string(bundleUid)).append(KEY_MIDDLE_LINE);
     GetDistributedRemoveEnabledDb(key, userId, keys);
     key = std::string(KEY_ENABLE_BUNDLE_DISTRIBUTED_LIVEVIEW).append(
-        KEY_MIDDLE_LINE).append(std::string(bundleName).append(KEY_MIDDLE_LINE));
+        KEY_MIDDLE_LINE).append(std::string(bundleName).append(KEY_MIDDLE_LINE)).append(
+        std::to_string(bundleUid)).append(KEY_MIDDLE_LINE);
     GetDistributedRemoveEnabledDb(key, userId, keys);
     int32_t result = rdbDataManager_->DeleteBatchData(keys, userId);
     if (result != NativeRdb::E_OK) {
@@ -2411,6 +2773,14 @@ int32_t NotificationPreferencesDatabase::GetBatchKvsFromDbContainsKey(
 {
     if (!CheckRdbStore()) {
         ANS_LOGE("null RdbStore");
+        return NativeRdb::E_ERROR;
+    }
+    if (key.empty()) {
+        ANS_LOGE("empty key");
+        return NativeRdb::E_ERROR;
+    }
+    if (userId < 0) {
+        ANS_LOGE("invalid userId: %{public}d, function: %{public}s", userId, __FUNCTION__);
         return NativeRdb::E_ERROR;
     }
 
@@ -2555,7 +2925,7 @@ bool NotificationPreferencesDatabase::PutDistributedBundleOption(
         ANS_LOGE("get exist distributed switch error");
         return false;
     }
-    
+
     bool retResult = true;
     std::unordered_map<std::string, std::string> values;
     for (auto bundleOption : bundles) {
@@ -2569,7 +2939,7 @@ bool NotificationPreferencesDatabase::PutDistributedBundleOption(
 
         auto ite = existSwitchMap.find(key);
         if (ite != existSwitchMap.end()) {
-            bool iteResult = static_cast<bool>(StringToInt(ite->second));
+            bool iteResult = static_cast<bool>(AnsCommonUtils::StringToInt(ite->second));
             if (iteResult == bundleOption->isEnable()) {
                 continue;
             }
@@ -2620,6 +2990,14 @@ std::string NotificationPreferencesDatabase::GenerateBundleLablel(
         .append(std::to_string(userId));
 }
 
+// Generate a log-safe key with the same format as GenerateBundleLablel(deviceType, deviceId,
+// userId), but only the deviceId segment is masked for privacy. For log printing only.
+std::string NotificationPreferencesDatabase::GenerateMaskedBundleLablel(
+    const std::string &deviceType, const std::string &deviceId, const int32_t userId) const
+{
+    return GenerateBundleLablel(deviceType, StringAnonymous(deviceId), userId);
+}
+
 template <typename T>
 int32_t NotificationPreferencesDatabase::PutDataToDB(const std::string &key, const T &value, const int32_t &userId)
 {
@@ -2653,7 +3031,12 @@ bool NotificationPreferencesDatabase::PutPriorityEnabledForBundle(
 {
     ANS_LOGD("%{public}s", __FUNCTION__);
     int32_t userId = SUBSCRIBE_USER_INIT;
-    OsAccountManagerHelper::GetInstance().GetOsAccountLocalIdFromUid(bundleOption->GetUid(), userId);
+    if ((OsAccountManagerHelper::GetInstance().GetOsAccountLocalIdFromUid(
+        bundleOption->GetUid(), userId) != ERR_OK) || (userId == SUBSCRIBE_USER_INIT)) {
+        ANS_LOGE("Get valid userId failed, function: %{public}s, uid: %{public}d",
+            __FUNCTION__, bundleOption->GetUid());
+        return false;
+    }
     std::string key = GenerateBundleKey((bundleOption->GetBundleName().append(std::to_string(bundleOption->GetUid())) +
         KEY_UNDER_LINE + std::to_string(bundleOption->GetUid())), KEY_PRIORITY_NOTIFICATION_SWITCH_FOR_BUNDLE);
     int32_t result = PutDataToDB(key, static_cast<int32_t>(enableStatus), userId);
@@ -2681,7 +3064,13 @@ bool NotificationPreferencesDatabase::GetPriorityEnabled(NotificationConstant::S
             }
             case NativeRdb::E_OK: {
                 result = true;
-                enabled = static_cast<NotificationConstant::SWITCH_STATE>(StringToInt(value));
+                int32_t switchValue = AnsCommonUtils::StringToInt(value);
+                if (switchValue < static_cast<int32_t>(NotificationConstant::SWITCH_STATE::USER_MODIFIED_OFF) ||
+                    switchValue > static_cast<int32_t>(NotificationConstant::SWITCH_STATE::SYSTEM_DEFAULT_ON)) {
+                    ANS_LOGE("Invalid switch state: %{public}d", switchValue);
+                } else {
+                    enabled = static_cast<NotificationConstant::SWITCH_STATE>(switchValue);
+                }
                 break;
             }
             default:
@@ -2698,7 +3087,12 @@ bool NotificationPreferencesDatabase::GetPriorityEnabledForBundle(
     const sptr<NotificationBundleOption> &bundleOption, NotificationConstant::PriorityEnableStatus &enableStatus)
 {
     int32_t userId = SUBSCRIBE_USER_INIT;
-    OsAccountManagerHelper::GetInstance().GetOsAccountLocalIdFromUid(bundleOption->GetUid(), userId);
+    if (OsAccountManagerHelper::GetInstance().GetOsAccountLocalIdFromUid(bundleOption->GetUid(), userId) != ERR_OK ||
+        userId < 0) {
+        ANS_LOGE("Failed to get valid userId from uid, function: %{public}s, uid: %{public}d",
+            __FUNCTION__, bundleOption->GetUid());
+        return false;
+    }
     std::string key = GenerateBundleKey((bundleOption->GetBundleName().append(std::to_string(bundleOption->GetUid())) +
         KEY_UNDER_LINE + std::to_string(bundleOption->GetUid())), KEY_PRIORITY_NOTIFICATION_SWITCH_FOR_BUNDLE);
     bool result = false;
@@ -2710,7 +3104,7 @@ bool NotificationPreferencesDatabase::GetPriorityEnabledForBundle(
                 break;
             }
             case NativeRdb::E_OK: {
-                int32_t enableStatusInt = StringToInt(value);
+                int32_t enableStatusInt = AnsCommonUtils::StringToInt(value);
                 result = true;
                 enableStatus = static_cast<NotificationConstant::PriorityEnableStatus>(enableStatusInt);
                 break;
@@ -2730,7 +3124,12 @@ bool NotificationPreferencesDatabase::SetBundlePriorityConfig(
 {
     ANS_LOGD("%{public}s", __FUNCTION__);
     int32_t userId = SUBSCRIBE_USER_INIT;
-    OsAccountManagerHelper::GetInstance().GetOsAccountLocalIdFromUid(bundleOption->GetUid(), userId);
+    if (OsAccountManagerHelper::GetInstance().GetOsAccountLocalIdFromUid(bundleOption->GetUid(), userId) != ERR_OK ||
+        userId < 0) {
+        ANS_LOGE("Failed to get valid userId from uid, function: %{public}s, uid: %{public}d",
+            __FUNCTION__, bundleOption->GetUid());
+        return false;
+    }
     std::string key = GenerateBundleKey((bundleOption->GetBundleName().append(std::to_string(bundleOption->GetUid())) +
         KEY_UNDER_LINE + std::to_string(bundleOption->GetUid())), KEY_PRIORITY_CONFIG_FOR_BUNDLE);
     int32_t result = SetKvToDb(key, configValue, userId);
@@ -2742,7 +3141,12 @@ bool NotificationPreferencesDatabase::GetBundlePriorityConfig(
     const sptr<NotificationBundleOption> &bundleOption, std::string &configValue)
 {
     int32_t userId = SUBSCRIBE_USER_INIT;
-    OsAccountManagerHelper::GetInstance().GetOsAccountLocalIdFromUid(bundleOption->GetUid(), userId);
+    if (OsAccountManagerHelper::GetInstance().GetOsAccountLocalIdFromUid(bundleOption->GetUid(), userId) != ERR_OK ||
+        userId < 0) {
+        ANS_LOGE("Failed to get valid userId from uid, function: %{public}s, uid: %{public}d",
+            __FUNCTION__, bundleOption->GetUid());
+        return false;
+    }
     std::string key = GenerateBundleKey((bundleOption->GetBundleName().append(std::to_string(bundleOption->GetUid())) +
         KEY_UNDER_LINE + std::to_string(bundleOption->GetUid())), KEY_PRIORITY_CONFIG_FOR_BUNDLE);
     bool result = false;
@@ -2765,6 +3169,76 @@ bool NotificationPreferencesDatabase::GetBundlePriorityConfig(
     });
     ANS_LOGI("GetBundlePriorityConfig key: %{public}s, result: %{public}d", key.c_str(), result);
     return result;
+}
+
+bool NotificationPreferencesDatabase::SetNotificationSwitch(const std::string &switchName,
+    const NotificationConstant::SWITCH_STATE &state, const int32_t userId)
+{
+    ANS_LOGD("%{public}s", __FUNCTION__);
+    // Key format: notificationSwitch_<switchName>_<userId>
+    // Example: notificationSwitch_DEAL_100
+    std::string key = std::string(KEY_NOTIFICATION_SWITCH).append(KEY_UNDER_LINE)
+        .append(switchName).append(KEY_UNDER_LINE).append(std::to_string(userId));
+    int32_t result = PutDataToDB(key, static_cast<int32_t>(state), userId);
+    ANS_LOGI("SetNotificationSwitch key: %{public}s, state: %{public}d, result: %{public}d",
+        key.c_str(), static_cast<int32_t>(state), result);
+    return (result == NativeRdb::E_OK);
+}
+
+bool NotificationPreferencesDatabase::GetNotificationSwitch(const std::string &switchName,
+    const int32_t userId, NotificationConstant::SWITCH_STATE &state)
+{
+    ANS_LOGD("%{public}s", __FUNCTION__);
+    // Key format: notificationSwitch_<switchName>_<userId>
+    // Example: notificationSwitch_DEAL_100
+    std::string key = std::string(KEY_NOTIFICATION_SWITCH).append(KEY_UNDER_LINE)
+        .append(switchName).append(KEY_UNDER_LINE).append(std::to_string(userId));
+    bool result = false;
+    // Default state: SYSTEM_DEFAULT_ON (aggregation is enabled by default)
+    state = NotificationConstant::SWITCH_STATE::SYSTEM_DEFAULT_ON;
+    GetValueFromDisturbeDB(key, userId, [&](const int32_t &status, std::string &value) {
+        switch (status) {
+            case NativeRdb::E_EMPTY_VALUES_BUCKET: {
+                // No data in DB, use default state
+                result = true;
+                break;
+            }
+            case NativeRdb::E_OK: {
+                result = true;
+                int32_t switchValue = AnsCommonUtils::StringToInt(value);
+                if (switchValue < static_cast<int32_t>(NotificationConstant::SWITCH_STATE::USER_MODIFIED_OFF) ||
+                    switchValue > static_cast<int32_t>(NotificationConstant::SWITCH_STATE::SYSTEM_DEFAULT_ON)) {
+                    ANS_LOGE("Invalid switch state: %{public}d", switchValue);
+                } else {
+                    state = static_cast<NotificationConstant::SWITCH_STATE>(switchValue);
+                }
+                break;
+            }
+            default:
+                result = false;
+                break;
+        }
+    });
+    return result;
+}
+
+bool NotificationPreferencesDatabase::GetAllNotificationSwitchInfo(const int32_t userId,
+    std::unordered_map<std::string, std::string>& notificationSwitchInfos)
+{
+    if (!CheckRdbStore()) {
+        ANS_LOGE("null RdbStore");
+        return false;
+    }
+
+    int32_t result = rdbDataManager_->QueryDataBeginWithKey(KEY_NOTIFICATION_SWITCH, notificationSwitchInfos, userId);
+    if (result == NativeRdb::E_EMPTY_VALUES_BUCKET) {
+        ANS_LOGI("Empty clone info.");
+        return true;
+    }
+    if (result != NativeRdb::E_OK) {
+        return false;
+    }
+    return true;
 }
 
 bool NotificationPreferencesDatabase::PutPriorityIntelligentEnabled(const NotificationConstant::SWITCH_STATE enabled)
@@ -2805,7 +3279,13 @@ bool NotificationPreferencesDatabase::GetPriorityIntelligentEnabled(Notification
             }
             case NativeRdb::E_OK: {
                 result = true;
-                enabled = static_cast<NotificationConstant::SWITCH_STATE>(StringToInt(value));
+                int32_t switchValue = AnsCommonUtils::StringToInt(value);
+                if (switchValue < static_cast<int32_t>(NotificationConstant::SWITCH_STATE::USER_MODIFIED_OFF) ||
+                    switchValue > static_cast<int32_t>(NotificationConstant::SWITCH_STATE::SYSTEM_DEFAULT_ON)) {
+                    ANS_LOGE("Invalid switch state: %{public}d", switchValue);
+                } else {
+                    enabled = static_cast<NotificationConstant::SWITCH_STATE>(switchValue);
+                }
                 break;
             }
             default:
@@ -2824,9 +3304,10 @@ bool NotificationPreferencesDatabase::PutPriorityEnabledByBundleV2(
     const sptr<NotificationBundleOption> &bundleOption, const NotificationConstant::SWITCH_STATE priorityStatus)
 {
     int32_t userId = SUBSCRIBE_USER_INIT;
-    OsAccountManagerHelper::GetInstance().GetOsAccountLocalIdFromUid(bundleOption->GetUid(), userId);
-    if (userId == SUBSCRIBE_USER_INIT) {
-        ANS_LOGE("Current user acquisition failed");
+    if (OsAccountManagerHelper::GetInstance().GetOsAccountLocalIdFromUid(bundleOption->GetUid(), userId) != ERR_OK ||
+        userId == SUBSCRIBE_USER_INIT) {
+        ANS_LOGE("Failed to get valid userId from uid, function: %{public}s, uid: %{public}d",
+            __FUNCTION__, bundleOption->GetUid());
         return false;
     }
     std::string key = GenerateBundleKey((bundleOption->GetBundleName().append(std::to_string(bundleOption->GetUid())) +
@@ -2841,7 +3322,12 @@ bool NotificationPreferencesDatabase::GetPriorityEnabledByBundleV2(
     const sptr<NotificationBundleOption> &bundleOption, NotificationConstant::SWITCH_STATE &priorityStatus)
 {
     int32_t userId = SUBSCRIBE_USER_INIT;
-    OsAccountManagerHelper::GetInstance().GetOsAccountLocalIdFromUid(bundleOption->GetUid(), userId);
+    if (OsAccountManagerHelper::GetInstance().GetOsAccountLocalIdFromUid(bundleOption->GetUid(), userId) != ERR_OK ||
+        userId < 0) {
+        ANS_LOGE("Failed to get valid userId from uid, function: %{public}s, uid: %{public}d",
+            __FUNCTION__, bundleOption->GetUid());
+        return false;
+    }
     std::string key = GenerateBundleKey((bundleOption->GetBundleName().append(std::to_string(bundleOption->GetUid())) +
         KEY_UNDER_LINE + std::to_string(bundleOption->GetUid())), KEY_PRIORITY_NOTIFICATION_SWITCH_FOR_BUNDLE_V2);
     bool result = false;
@@ -2854,7 +3340,13 @@ bool NotificationPreferencesDatabase::GetPriorityEnabledByBundleV2(
             }
             case NativeRdb::E_OK: {
                 result = true;
-                priorityStatus = static_cast<NotificationConstant::SWITCH_STATE>(StringToInt(value));
+                int32_t switchValue = AnsCommonUtils::StringToInt(value);
+                if (switchValue < static_cast<int32_t>(NotificationConstant::SWITCH_STATE::USER_MODIFIED_OFF) ||
+                    switchValue > static_cast<int32_t>(NotificationConstant::SWITCH_STATE::SYSTEM_DEFAULT_ON)) {
+                    ANS_LOGE("Invalid switch state: %{public}d", switchValue);
+                } else {
+                    priorityStatus = static_cast<NotificationConstant::SWITCH_STATE>(switchValue);
+                }
                 break;
             }
             default:
@@ -2873,9 +3365,10 @@ bool NotificationPreferencesDatabase::PutPriorityStrategyByBundle(
     const sptr<NotificationBundleOption> &bundleOption, const int64_t strategy)
 {
     int32_t userId = SUBSCRIBE_USER_INIT;
-    OsAccountManagerHelper::GetInstance().GetOsAccountLocalIdFromUid(bundleOption->GetUid(), userId);
-    if (userId == SUBSCRIBE_USER_INIT) {
-        ANS_LOGE("Current user acquisition failed");
+    if (OsAccountManagerHelper::GetInstance().GetOsAccountLocalIdFromUid(bundleOption->GetUid(), userId) != ERR_OK ||
+        userId == SUBSCRIBE_USER_INIT) {
+        ANS_LOGE("Failed to get valid userId from uid, function: %{public}s, uid: %{public}d",
+            __FUNCTION__, bundleOption->GetUid());
         return false;
     }
     std::string key = GenerateBundleKey((bundleOption->GetBundleName().append(std::to_string(bundleOption->GetUid())) +
@@ -2890,7 +3383,12 @@ bool NotificationPreferencesDatabase::GetPriorityStrategyByBundle(
     const sptr<NotificationBundleOption> &bundleOption, int64_t &strategy)
 {
     int32_t userId = SUBSCRIBE_USER_INIT;
-    OsAccountManagerHelper::GetInstance().GetOsAccountLocalIdFromUid(bundleOption->GetUid(), userId);
+    if (OsAccountManagerHelper::GetInstance().GetOsAccountLocalIdFromUid(bundleOption->GetUid(), userId) != ERR_OK ||
+        userId < 0) {
+        ANS_LOGE("Failed to get valid userId from uid, function: %{public}s, uid: %{public}d",
+            __FUNCTION__, bundleOption->GetUid());
+        return false;
+    }
     std::string key = GenerateBundleKey((bundleOption->GetBundleName().append(std::to_string(bundleOption->GetUid())) +
         KEY_UNDER_LINE + std::to_string(bundleOption->GetUid())), KEY_PRIORITY_STRATEGY_FOR_BUNDLE);
     bool result = false;
@@ -2903,7 +3401,7 @@ bool NotificationPreferencesDatabase::GetPriorityStrategyByBundle(
             }
             case NativeRdb::E_OK: {
                 result = true;
-                strategy = StringToInt64(value);
+                strategy = AnsCommonUtils::StringToInt64(value);
                 break;
             }
             default:
@@ -2941,8 +3439,8 @@ bool NotificationPreferencesDatabase::GetDistributedEnabled(
 {
     ANS_LOGD("%{public}s, deviceType: %{public}s", __FUNCTION__, deviceType.c_str());
     int32_t userId = SUBSCRIBE_USER_INIT;
-    OHOS::AccountSA::OsAccountManager::GetForegroundOsAccountLocalId(userId);
-    if (userId == SUBSCRIBE_USER_INIT) {
+    if ((OHOS::AccountSA::OsAccountManager::GetForegroundOsAccountLocalId(userId) != ERR_OK) ||
+        (userId == SUBSCRIBE_USER_INIT)) {
         ANS_LOGE("Current user acquisition failed");
         return false;
     }
@@ -2958,7 +3456,13 @@ bool NotificationPreferencesDatabase::GetDistributedEnabled(
             }
             case NativeRdb::E_OK: {
                 result = true;
-                enabled = static_cast<NotificationConstant::SWITCH_STATE>(StringToInt(value));
+                int32_t switchValue = AnsCommonUtils::StringToInt(value);
+                if (switchValue < static_cast<int32_t>(NotificationConstant::SWITCH_STATE::USER_MODIFIED_OFF) ||
+                    switchValue > static_cast<int32_t>(NotificationConstant::SWITCH_STATE::SYSTEM_DEFAULT_ON)) {
+                    ANS_LOGE("Invalid switch state: %{public}d", switchValue);
+                } else {
+                    enabled = static_cast<NotificationConstant::SWITCH_STATE>(switchValue);
+                }
                 break;
             }
             default:
@@ -2973,8 +3477,8 @@ bool NotificationPreferencesDatabase::GetDistributedAuthStatus(
     const std::string &deviceType, const std::string &deviceId, int32_t targetUserId, bool &isAuth)
 {
     int32_t userId = SUBSCRIBE_USER_INIT;
-    OHOS::AccountSA::OsAccountManager::GetForegroundOsAccountLocalId(userId);
-    if (userId == SUBSCRIBE_USER_INIT) {
+    if ((OHOS::AccountSA::OsAccountManager::GetForegroundOsAccountLocalId(userId) != ERR_OK) ||
+        (userId == SUBSCRIBE_USER_INIT)) {
         ANS_LOGE("Current user acquisition failed");
         return false;
     }
@@ -2991,7 +3495,7 @@ bool NotificationPreferencesDatabase::GetDistributedAuthStatus(
             }
             case NativeRdb::E_OK: {
                 result = true;
-                isAuth = StringToInt(value) != 0;
+                isAuth = AnsCommonUtils::StringToInt(value) != 0;
                 break;
             }
             default:
@@ -3010,7 +3514,12 @@ bool NotificationPreferencesDatabase::SetSilentReminderEnabled(
         return false;
     }
     int32_t userId = -1;
-    OsAccountManagerHelper::GetInstance().GetOsAccountLocalIdFromUid(silentReminderInfo.uid, userId);
+    if (OsAccountManagerHelper::GetInstance().GetOsAccountLocalIdFromUid(silentReminderInfo.uid, userId) != ERR_OK ||
+        userId < 0) {
+        ANS_LOGE("Failed to get valid userId from uid, function: %{public}s, uid: %{public}d",
+            __FUNCTION__, silentReminderInfo.uid);
+        return false;
+    }
 
     std::string key = GenerateSilentReminderKey(silentReminderInfo);
     int32_t result = PutDataToDB(key, static_cast<int32_t>(silentReminderInfo.enableStatus), userId);
@@ -3087,7 +3596,7 @@ bool NotificationPreferencesDatabase::GetLiveViewConfigVersion(int32_t& version)
             }
             case NativeRdb::E_OK: {
                 result = true;
-                version = StringToInt(value);
+                version = AnsCommonUtils::StringToInt(value);
                 break;
             }
             default:
@@ -3135,6 +3644,10 @@ bool NotificationPreferencesDatabase::SetLiveViewRebuildFlag(int32_t userId)
         ANS_LOGE("null RdbStore");
         return false;
     }
+    if (!OsAccountManagerHelper::GetInstance().CheckUserExists(userId)) {
+        ANS_LOGE("User %{public}d not exist", userId);
+        return false;
+    }
     int32_t result = rdbDataManager_->InsertData(LIVE_VIEW_REBUILD_FLAG, KEY_REMOVED_FLAG, userId);
     ANS_LOGI("Set liveViewRebuildflag ret=%{public}d", result);
     return (result == NativeRdb::E_OK);
@@ -3142,6 +3655,10 @@ bool NotificationPreferencesDatabase::SetLiveViewRebuildFlag(int32_t userId)
 
 bool NotificationPreferencesDatabase::RemoveLiveViewRebuildFlag(int32_t userId)
 {
+    if (userId < 0) {
+        ANS_LOGE("invalid userId: %{public}d, function: %{public}s", userId, __FUNCTION__);
+        return false;
+    }
     if (!CheckRdbStore()) {
         ANS_LOGE("null RdbStore");
         return false;
@@ -3158,11 +3675,16 @@ bool NotificationPreferencesDatabase::IsSilentReminderEnabled(
         ANS_LOGE("Bundle name is null.");
         return false;
     }
- 
+
     std::string key = GenerateSilentReminderKey(silentReminderInfo);
     bool result = false;
     int32_t userId = -1;
-    OsAccountManagerHelper::GetInstance().GetOsAccountLocalIdFromUid(silentReminderInfo.uid, userId);
+    if (OsAccountManagerHelper::GetInstance().GetOsAccountLocalIdFromUid(silentReminderInfo.uid, userId) != ERR_OK ||
+        userId < 0) {
+        ANS_LOGE("Failed to get valid userId from uid, function: %{public}s, uid: %{public}d",
+            __FUNCTION__, silentReminderInfo.uid);
+        return false;
+    }
     GetValueFromDisturbeDB(key, userId, [&](const int32_t &status, std::string &value) {
         switch (status) {
             case NativeRdb::E_EMPTY_VALUES_BUCKET: {
@@ -3172,10 +3694,15 @@ bool NotificationPreferencesDatabase::IsSilentReminderEnabled(
             }
             case NativeRdb::E_OK: {
                 result = true;
-                NotificationConstant::SWITCH_STATE enableStatus =
-                    StringToInt(value) ? NotificationConstant::SWITCH_STATE::USER_MODIFIED_ON :
-                    NotificationConstant::SWITCH_STATE::USER_MODIFIED_OFF;
-                silentReminderInfo.enableStatus = enableStatus;
+                int32_t switchValue = AnsCommonUtils::StringToInt(value);
+                if (switchValue < static_cast<int32_t>(NotificationConstant::SWITCH_STATE::USER_MODIFIED_OFF) ||
+                    switchValue > static_cast<int32_t>(NotificationConstant::SWITCH_STATE::USER_MODIFIED_ON)) {
+                    ANS_LOGE("Invalid silent reminder state: %{public}d", switchValue);
+                } else {
+                    silentReminderInfo.enableStatus = switchValue ?
+                        NotificationConstant::SWITCH_STATE::USER_MODIFIED_ON :
+                        NotificationConstant::SWITCH_STATE::USER_MODIFIED_OFF;
+                }
                 break;
             }
             default:
@@ -3199,7 +3726,8 @@ bool NotificationPreferencesDatabase::SetDistributedAuthStatus(
         __FUNCTION__, deviceType.c_str(), StringAnonymous(deviceId).c_str(), targetUserId);
     std::string key = GenerateBundleLablel(deviceType, deviceId, targetUserId);
     int32_t result = PutDataToDB(key, static_cast<int32_t>(isAuth), userId);
-    ANS_LOGD("key: %{public}s, result: %{public}d", key.c_str(), result);
+    ANS_LOGD("key: %{public}s, result: %{public}d",
+        GenerateMaskedBundleLablel(deviceType, deviceId, targetUserId).c_str(), result);
     return (result == NativeRdb::E_OK);
 }
 
@@ -3275,7 +3803,7 @@ bool NotificationPreferencesDatabase::GetDistributedEnabledForBundle(const std::
             }
             case NativeRdb::E_OK: {
                 result = true;
-                enabled = StringToInt(value);
+                enabled = AnsCommonUtils::StringToInt(value);
                 break;
             }
             default:
@@ -3343,7 +3871,7 @@ bool NotificationPreferencesDatabase::IsSmartReminderEnabled(const std::string d
             }
             case NativeRdb::E_OK: {
                 result = true;
-                enabled = static_cast<bool>(StringToInt(value));
+                enabled = static_cast<bool>(AnsCommonUtils::StringToInt(value));
                 break;
             }
             default:
@@ -3372,7 +3900,12 @@ bool NotificationPreferencesDatabase::PutExtensionSubscriptionInfos(
     }
     std::string bundleKey = GenerateBundleLablel(bundleInfo);
     int32_t userId = -1;
-    OsAccountManagerHelper::GetInstance().GetOsAccountLocalIdFromUid(bundleInfo.GetBundleUid(), userId);
+    if (OsAccountManagerHelper::GetInstance().GetOsAccountLocalIdFromUid(bundleInfo.GetBundleUid(), userId) != ERR_OK ||
+        userId < 0) {
+        ANS_LOGE("Failed to get valid userId from uid, function: %{public}s, uid: %{public}d",
+            __FUNCTION__, bundleInfo.GetBundleUid());
+        return false;
+    }
     int32_t result = rdbDataManager_->InsertData(GenerateBundleKey(bundleKey, KEY_EXTENSION_SUBSCRIPTION_INFO),
         bundleInfo.GetExtensionSubscriptionInfosJson(), userId);
     return (result == NativeRdb::E_OK);
@@ -3414,7 +3947,12 @@ bool NotificationPreferencesDatabase::PutExtensionSubscriptionBundles(
     }
     std::string bundleKey = GenerateBundleLablel(bundleInfo);
     int32_t userId = -1;
-    OsAccountManagerHelper::GetInstance().GetOsAccountLocalIdFromUid(bundleInfo.GetBundleUid(), userId);
+    if ((OsAccountManagerHelper::GetInstance().GetOsAccountLocalIdFromUid(
+        bundleInfo.GetBundleUid(), userId) != ERR_OK) || (userId < 0)) {
+        ANS_LOGE("Get valid userId failed, function: %{public}s, bundleUid: %{public}d",
+            __FUNCTION__, bundleInfo.GetBundleUid());
+        return false;
+    }
     int32_t result = rdbDataManager_->InsertData(GenerateBundleKey(bundleKey, KEY_EXTENSION_SUBSCRIPTION_BUNDLES),
         bundleInfo.GetExtensionSubscriptionBundlesJson(), userId);
     return (result == NativeRdb::E_OK);
@@ -3443,9 +3981,9 @@ bool NotificationPreferencesDatabase::PutExtensionSubscriptionClonedInvalidBundl
         itemNode[KEY_EXTENSION_SUBSCRIPTION_CLONEDATA_INVALID_BUNDLE_PROPERTY] = invalidBundlesNode;
         jsonNodes.emplace_back(itemNode);
     }
-    
+
     int32_t result = rdbDataManager_->InsertData(KEY_EXTENSION_SUBSCRIPTION_CLONEDATA,
-        jsonNodes.dump(), userId);
+        jsonNodes.dump(-1, ' ', false, nlohmann::json::error_handler_t::replace), userId);
     return (result == NativeRdb::E_OK);
 }
 
@@ -3515,8 +4053,8 @@ bool NotificationPreferencesDatabase::SetDistributedEnabledBySlot(const Notifica
         return false;
     }
 
-    ANS_LOGI("%{public}s, %{public}d, deviceType:%{public}s, enabled[%{public}d]",
-        __FUNCTION__, slotType, deviceType.c_str(), static_cast<int32_t>(enabled));
+    ANS_LOGI("%{public}d,devType:%{public}s, enable=%{public}d",
+        slotType, deviceType.c_str(), static_cast<int32_t>(enabled));
     std::string key = GenerateBundleLablel(slotType, deviceType, userId);
     int32_t result = PutDataToDB(key, static_cast<int32_t>(enabled), userId);
     return (result == NativeRdb::E_OK);
@@ -3549,7 +4087,13 @@ bool NotificationPreferencesDatabase::IsDistributedEnabledBySlot(const Notificat
             }
             case NativeRdb::E_OK: {
                 result = true;
-                enabled = static_cast<NotificationConstant::SWITCH_STATE>(StringToInt(value));
+                int32_t switchValue = AnsCommonUtils::StringToInt(value);
+                if (switchValue < static_cast<int32_t>(NotificationConstant::SWITCH_STATE::USER_MODIFIED_OFF) ||
+                    switchValue > static_cast<int32_t>(NotificationConstant::SWITCH_STATE::SYSTEM_DEFAULT_ON)) {
+                    ANS_LOGE("Invalid switch state: %{public}d", switchValue);
+                } else {
+                    enabled = static_cast<NotificationConstant::SWITCH_STATE>(switchValue);
+                }
                 break;
             }
             default:
@@ -3640,80 +4184,6 @@ bool NotificationPreferencesDatabase::UpdateBundleSlotToDisturbeDB(int32_t userI
     return (result == NativeRdb::E_OK);
 }
 
-bool NotificationPreferencesDatabase::DelCloneProfileInfo(const int32_t &userId,
-    const sptr<NotificationDoNotDisturbProfile>& info)
-{
-    if (!CheckRdbStore()) {
-        ANS_LOGE("null RdbStore");
-        return false;
-    }
-
-    std::string key = KEY_CLONE_LABEL + CLONE_PROFILE + std::to_string(info->GetProfileId());
-    int32_t result = rdbDataManager_->DeleteData(key, userId);
-    if (result != NativeRdb::E_OK) {
-        ANS_LOGE("delete clone profile Info failed.");
-        return false;
-    }
-    return true;
-}
-
-bool NotificationPreferencesDatabase::DelBatchCloneProfileInfo(const int32_t &userId,
-    const std::vector<sptr<NotificationDoNotDisturbProfile>>& profileInfo)
-{
-    std::string cloneProfile = KEY_CLONE_LABEL + CLONE_PROFILE;
-    if (!CheckRdbStore()) {
-        ANS_LOGE("null RdbStore");
-        return false;
-    }
-
-    std::vector<std::string> keys;
-    for (auto info : profileInfo) {
-        std::string key = cloneProfile + std::to_string(info->GetProfileId());
-        keys.emplace_back(key);
-    }
-
-    int32_t result = rdbDataManager_->DeleteBatchData(keys, userId);
-    if (result != NativeRdb::E_OK) {
-        ANS_LOGE("delete clone bundle Info failed.");
-        return false;
-    }
-    return true;
-}
-
-bool NotificationPreferencesDatabase::UpdateBatchCloneProfileInfo(const int32_t &userId,
-    const std::vector<sptr<NotificationDoNotDisturbProfile>>& profileInfo)
-{
-    std::string cloneProfile = KEY_CLONE_LABEL + CLONE_PROFILE;
-    std::unordered_map<std::string, std::string> values;
-    for (auto& info : profileInfo) {
-        std::string key = cloneProfile + std::to_string(info->GetProfileId());
-        std::string jsonString = info->ToJson();
-        values.emplace(key, jsonString);
-    }
-    return UpdateCloneToDisturbeDB(userId, values);
-}
-
-void NotificationPreferencesDatabase::GetAllCloneProfileInfo(const int32_t &userId,
-    std::vector<sptr<NotificationDoNotDisturbProfile>>& profilesInfo)
-{
-    std::string cloneProfile = KEY_CLONE_LABEL + CLONE_PROFILE;
-    std::unordered_map<std::string, std::string> values;
-    if (GetBatchKvsFromDb(cloneProfile, values, userId) != ERR_OK) {
-        ANS_LOGW("Get clone bundle map info failed %{public}d.", userId);
-        return;
-    }
-
-    for (auto item : values) {
-        sptr<NotificationDoNotDisturbProfile> profile = new (std::nothrow) NotificationDoNotDisturbProfile();
-        if (profile == nullptr) {
-            ANS_LOGW("Get clone profile failed.");
-            continue;
-        }
-        profile->FromJson(item.second);
-        profilesInfo.push_back(profile);
-    }
-}
-
 bool NotificationPreferencesDatabase::DelClonePriorityInfo(
     const int32_t &userId, const NotificationClonePriorityInfo &cloneInfo)
 {
@@ -3743,7 +4213,7 @@ bool NotificationPreferencesDatabase::UpdateClonePriorityInfos(
             std::to_string(static_cast<int32_t>(cloneInfo.GetClonePriorityType()));
         nlohmann::json jsonNode;
         cloneInfo.ToJson(jsonNode);
-        values.emplace(key, jsonNode.dump());
+        values.emplace(key, jsonNode.dump(-1, ' ', false, nlohmann::json::error_handler_t::replace));
     }
     return UpdateCloneToDisturbeDB(userId, values);
 }
@@ -3759,8 +4229,15 @@ void NotificationPreferencesDatabase::GetClonePriorityInfos(
     }
 
     for (auto item : values) {
+        if (!nlohmann::json::accept(item.second)) {
+            ANS_LOGE("invalid JSON in clone priority info, skip");
+            continue;
+        }
         NotificationClonePriorityInfo cloneInfo;
-        cloneInfo.FromJson(item.second);
+        if (!cloneInfo.FromJson(item.second)) {
+            ANS_LOGE("FromJson failed for clone priority info, skip");
+            continue;
+        }
         cloneInfos.push_back(cloneInfo);
     }
 }
@@ -3846,7 +4323,7 @@ bool NotificationPreferencesDatabase::UpdateBatchCloneBundleInfo(const int32_t &
         nlohmann::json jsonNode;
         std::string key = cloneBundle + info.GetBundleName() + std::to_string(info.GetAppIndex());
         info.ToJson(jsonNode);
-        values.emplace(key, jsonNode.dump());
+        values.emplace(key, jsonNode.dump(-1, ' ', false, nlohmann::json::error_handler_t::replace));
     }
     return UpdateCloneToDisturbeDB(userId, values);
 }
@@ -4039,7 +4516,7 @@ bool NotificationPreferencesDatabase::GetCloneTimeStamp(const int32_t userId, in
                 break;
             }
             case NativeRdb::E_OK: {
-                timestamp = StringToInt64(value);
+                timestamp = AnsCommonUtils::StringToInt64(value);
                 result = true;
                 break;
             }
@@ -4069,6 +4546,54 @@ bool NotificationPreferencesDatabase::SetDisableNotificationInfo(const sptr<Noti
     return (result == NativeRdb::E_OK);
 }
 
+bool NotificationPreferencesDatabase::SetSilentAuthNotificationInfo(
+    const sptr<NotificationSilentAuth> &silentAuthInfo)
+{
+    if (silentAuthInfo == nullptr || !CheckRdbStore()) {
+        ANS_LOGE("null silentAuthInfo or rdbStore");
+        return false;
+    }
+    std::string value = silentAuthInfo->ToJson();
+    int32_t userId = silentAuthInfo->GetUserId();
+    if (userId == SUBSCRIBE_USER_INIT) {
+        userId = ZERO_USER_ID;
+    }
+    int32_t result = rdbDataManager_->InsertData(KEY_SILENT_AUTH_NOTIFICATION, value, userId);
+    return (result == NativeRdb::E_OK);
+}
+
+bool NotificationPreferencesDatabase::GetSilentAuthNotificationInfo(
+    NotificationSilentAuth &silentAuthInfo)
+{
+    return GetUserSilentAuthNotificationInfo(ZERO_USER_ID, silentAuthInfo);
+}
+
+bool NotificationPreferencesDatabase::GetUserSilentAuthNotificationInfo(
+    int32_t userId, NotificationSilentAuth &silentAuthInfo)
+{
+    if (!CheckRdbStore()) {
+        ANS_LOGE("null rdbStore");
+        return false;
+    }
+    std::string value;
+    int32_t result = rdbDataManager_->QueryData(KEY_SILENT_AUTH_NOTIFICATION, value, userId);
+    if (result == NativeRdb::E_EMPTY_VALUES_BUCKET) {
+        // No silent auth entry stored means not managed, return an empty list instead of an error.
+        silentAuthInfo.SetBundleList({});
+        return true;
+    }
+    if (result != NativeRdb::E_OK) {
+        ANS_LOGE("getUserSilentAuthInfo rdbQueryFailed");
+        return false;
+    }
+    if (value.empty() || !nlohmann::json::accept(value)) {
+        ANS_LOGE("Invalid json string");
+        return false;
+    }
+    silentAuthInfo.FromJson(value);
+    return true;
+}
+
 bool NotificationPreferencesDatabase::GetDisableNotificationInfo(NotificationDisable &notificationDisable)
 {
     if (!CheckRdbStore()) {
@@ -4078,7 +4603,7 @@ bool NotificationPreferencesDatabase::GetDisableNotificationInfo(NotificationDis
     std::string value;
     int32_t result = rdbDataManager_->QueryData(KEY_DISABLE_NOTIFICATION, value, ZERO_USER_ID);
     if (result != NativeRdb::E_OK) {
-        ANS_LOGE("query disableNotificationInfo failed");
+        ANS_LOGE("getDisableInfo rdbQueryFailed");
         return false;
     }
     notificationDisable.FromJson(value);
@@ -4095,7 +4620,11 @@ bool NotificationPreferencesDatabase::GetUserDisableNotificationInfo(
     std::string value;
     int32_t result = rdbDataManager_->QueryData(KEY_DISABLE_NOTIFICATION, value, userId);
     if (result != NativeRdb::E_OK) {
-        ANS_LOGE("query userDisableNotificationInfo failed");
+        ANS_LOGE("getUserDisableInfo rdbQueryFailed");
+        return false;
+    }
+    if (value.empty() || !nlohmann::json::accept(value)) {
+        ANS_LOGE("Invalid json string");
         return false;
     }
     notificationDisable.FromJson(value);
@@ -4111,10 +4640,29 @@ void NotificationPreferencesDatabase::GetDisableNotificationInfo(NotificationPre
     std::string value;
     int32_t result = rdbDataManager_->QueryData(KEY_DISABLE_NOTIFICATION, value, ZERO_USER_ID);
     if (result != NativeRdb::E_OK) {
-        ANS_LOGE("query disableNotificationInfo failed");
+        ANS_LOGE("getDisableInfo rdbQueryFailed");
         return;
     }
     info.AddDisableNotificationInfo(value);
+}
+
+void NotificationPreferencesDatabase::GetSilentAuthNotificationInfo(NotificationPreferencesInfo &info)
+{
+    if (!CheckRdbStore()) {
+        ANS_LOGE("null rdbStore");
+        return;
+    }
+    std::string value;
+    int32_t result = rdbDataManager_->QueryData(KEY_SILENT_AUTH_NOTIFICATION, value, ZERO_USER_ID);
+    if (result != NativeRdb::E_OK) {
+        ANS_LOGE("getSilentAuthInfo rdbQueryFailed");
+        return;
+    }
+    if (value.empty() || !nlohmann::json::accept(value)) {
+        ANS_LOGE("Invalid json string");
+        return;
+    }
+    info.AddSilentAuthNotificationInfo(value);
 }
 
 bool NotificationPreferencesDatabase::GetRestrictedModeTrustList(NotificationPreferencesInfo &info)
@@ -4149,7 +4697,12 @@ bool NotificationPreferencesDatabase::GetRestrictedModeTrustList(NotificationPre
             ANS_LOGE("Missing or invalid 'trustList' field");
             return false;
         }
-        std::vector<std::string> trustList = item["trustList"].get<std::vector<std::string>>();
+        std::vector<std::string> trustList;
+        for (const auto &trustItem : item["trustList"]) {
+            if (trustItem.is_string()) {
+                trustList.push_back(trustItem.get<std::string>());
+            }
+        }
         restrictedModeTrustList[userId] = trustList;
     }
     info.SetRestrictedModeTrustList(restrictedModeTrustList);
@@ -4174,24 +4727,29 @@ bool NotificationPreferencesDatabase::GetAllDistribuedEnabledBundles(int32_t use
         ANS_LOGE("Get failed, key %{public}s,result %{public}d.", key.c_str(), result);
         return NativeRdb::E_ERROR;
     }
- 
+
     for (auto& Item : values) {
-        if (!static_cast<bool>(StringToInt(Item.second))) {
+        if (!static_cast<bool>(AnsCommonUtils::StringToInt(Item.second))) {
             continue;
         }
         std::vector<std::string> result;
         StringSplit(Item.first, '-', result);
-        if (result.size() != DISTRIBUTED_KEY_NUM && result.back() != deviceType) {
+        if (result.size() != DISTRIBUTED_KEY_NUM) {
+            ANS_LOGW("Invalid distributed key: %{public}s, token num: %{public}zu",
+                Item.first.c_str(), result.size());
             continue;
         }
-        int32_t uid = StringToInt(result[DISTRIBUTED_KEY_UID_INDEX]);
+        if (result.back() != deviceType) {
+            continue;
+        }
+        int32_t uid = AnsCommonUtils::StringToInt(result[DISTRIBUTED_KEY_UID_INDEX]);
         NotificationBundleOption bundleInfo(result[DISTRIBUTED_KEY_BUNDLE_INDEX], uid);
         bundleOption.push_back(bundleInfo);
         result.clear();
     }
     return true;
 }
- 
+
 void NotificationPreferencesDatabase::StringSplit(const std::string content, char delim,
     std::vector<std::string>& result) const
 {
@@ -4213,7 +4771,12 @@ bool NotificationPreferencesDatabase::IsDistributedEnabledEmptyForBundle(
     std::string key = GenerateBundleLablel(bundleInfo, deviceType);
     bool result = true;
     int32_t userId = -1;
-    OsAccountManagerHelper::GetInstance().GetOsAccountLocalIdFromUid(bundleInfo.GetBundleUid(), userId);
+    if (OsAccountManagerHelper::GetInstance().GetOsAccountLocalIdFromUid(bundleInfo.GetBundleUid(), userId) != ERR_OK ||
+        userId < 0) {
+        ANS_LOGE("Failed to get valid userId from uid, function: %{public}s, uid: %{public}d",
+            __FUNCTION__, bundleInfo.GetBundleUid());
+        return false;
+    }
     GetValueFromDisturbeDB(key, userId, [&](const int32_t& status, std::string& value) {
         if (status == NativeRdb::E_EMPTY_VALUES_BUCKET) {
             result = false;
@@ -4296,7 +4859,7 @@ bool NotificationPreferencesDatabase::GetSubscriberExistFlag(const std::string& 
             }
             case NativeRdb::E_OK: {
                 result = true;
-                existFlag = static_cast<bool>(StringToInt(value));
+                existFlag = static_cast<bool>(AnsCommonUtils::StringToInt(value));
                 break;
             }
             default:
@@ -4345,7 +4908,7 @@ uint32_t NotificationPreferencesDatabase::GetHashCodeRuleInner(const int32_t uid
                 break;
             }
             case NativeRdb::E_OK: {
-                result = StringToInt(value);
+                result = AnsCommonUtils::StringToInt(value);
                 break;
             }
             default:
@@ -4358,8 +4921,8 @@ uint32_t NotificationPreferencesDatabase::GetHashCodeRuleInner(const int32_t uid
 uint32_t NotificationPreferencesDatabase::GetHashCodeRule(const int32_t uid)
 {
     int32_t userId = SUBSCRIBE_USER_INIT;
-    OHOS::AccountSA::OsAccountManager::GetForegroundOsAccountLocalId(userId);
-    if (userId == SUBSCRIBE_USER_INIT) {
+    if ((OHOS::AccountSA::OsAccountManager::GetForegroundOsAccountLocalId(userId) != ERR_OK) ||
+        (userId == SUBSCRIBE_USER_INIT)) {
         ANS_LOGE("Current user acquisition failed");
         return 0;
     }
@@ -4400,7 +4963,12 @@ bool NotificationPreferencesDatabase::SetBundleRemoveFlag(const sptr<Notificatio
 
     int32_t userId = SUBSCRIBE_USER_INIT;
 #ifdef NOTIFICATION_MULTI_FOREGROUND_USER
-    OHOS::AccountSA::OsAccountManager::GetOsAccountLocalIdFromUid(bundleOption->GetUid(), userId);
+    if (OHOS::AccountSA::OsAccountManager::GetOsAccountLocalIdFromUid(bundleOption->GetUid(), userId) != ERR_OK ||
+        userId == SUBSCRIBE_USER_INIT) {
+        ANS_LOGE("Failed to get valid userId from uid, function: %{public}s, uid: %{public}d",
+            __FUNCTION__, bundleOption->GetUid());
+        return false;
+    }
 #else
     OHOS::AccountSA::OsAccountManager::GetForegroundOsAccountLocalId(userId);
 #endif
@@ -4428,7 +4996,12 @@ bool NotificationPreferencesDatabase::GetBundleRemoveFlag(const sptr<Notificatio
 
     int32_t userId = SUBSCRIBE_USER_INIT;
 #ifdef NOTIFICATION_MULTI_FOREGROUND_USER
-    OHOS::AccountSA::OsAccountManager::GetOsAccountLocalIdFromUid(bundleOption->GetUid(), userId);
+    if (OHOS::AccountSA::OsAccountManager::GetOsAccountLocalIdFromUid(bundleOption->GetUid(), userId) != ERR_OK ||
+        userId == SUBSCRIBE_USER_INIT) {
+        ANS_LOGE("Failed to get valid userId from uid, function: %{public}s, uid: %{public}d",
+            __FUNCTION__, bundleOption->GetUid());
+        return true;
+    }
 #else
     OHOS::AccountSA::OsAccountManager::GetForegroundOsAccountLocalId(userId);
 #endif
@@ -4479,7 +5052,12 @@ bool NotificationPreferencesDatabase::SetRingtoneInfoByBundle(const Notification
     std::string bundleKey = GenerateBundleKey(GenerateBundleLablel(bundleInfo), KEY_BUNDLE_RINGTONE_NOTIFICATION);
     std::string value = ringtoneInfo->ToJson();
     int32_t userId = -1;
-    OsAccountManagerHelper::GetInstance().GetOsAccountLocalIdFromUid(bundleInfo.GetBundleUid(), userId);
+    if (OsAccountManagerHelper::GetInstance().GetOsAccountLocalIdFromUid(bundleInfo.GetBundleUid(), userId) != ERR_OK ||
+        userId < 0) {
+        ANS_LOGE("Failed to get valid userId from uid, function: %{public}s, uid: %{public}d",
+            __FUNCTION__, bundleInfo.GetBundleUid());
+        return false;
+    }
     int32_t result = rdbDataManager_->InsertData(bundleKey, value, userId);
     return (result == NativeRdb::E_OK);
 }
@@ -4526,7 +5104,12 @@ bool NotificationPreferencesDatabase::GetRingtoneInfoByBundle(const Notification
     std::string bundleKey = GenerateBundleKey(GenerateBundleLablel(bundleInfo), KEY_BUNDLE_RINGTONE_NOTIFICATION);
     std::string value;
     int32_t userId = -1;
-    OsAccountManagerHelper::GetInstance().GetOsAccountLocalIdFromUid(bundleInfo.GetBundleUid(), userId);
+    if (OsAccountManagerHelper::GetInstance().GetOsAccountLocalIdFromUid(bundleInfo.GetBundleUid(), userId) != ERR_OK ||
+        userId < 0) {
+        ANS_LOGE("Failed to get valid userId from uid, function: %{public}s, uid: %{public}d",
+            __FUNCTION__, bundleInfo.GetBundleUid());
+        return false;
+    }
     int32_t result = rdbDataManager_->QueryData(bundleKey, value, userId);
     if (result != NativeRdb::E_OK) {
         ANS_LOGE("query notificationRingtoneInfo failed");
@@ -4552,7 +5135,12 @@ bool NotificationPreferencesDatabase::RemoveRingtoneInfoByBundle(
 
     std::string bundleKey = GenerateBundleKey(GenerateBundleLablel(bundleInfo), KEY_BUNDLE_RINGTONE_NOTIFICATION);
     int32_t userId = -1;
-    OsAccountManagerHelper::GetInstance().GetOsAccountLocalIdFromUid(bundleInfo.GetBundleUid(), userId);
+    if (OsAccountManagerHelper::GetInstance().GetOsAccountLocalIdFromUid(bundleInfo.GetBundleUid(), userId) != ERR_OK ||
+        userId < 0) {
+        ANS_LOGE("Failed to get valid userId from uid, function: %{public}s, uid: %{public}d",
+            __FUNCTION__, bundleInfo.GetBundleUid());
+        return false;
+    }
     int32_t result = rdbDataManager_->DeleteData(bundleKey, userId);
     if (result != NativeRdb::E_OK) {
         ANS_LOGE("delete clone bundle Info failed.");

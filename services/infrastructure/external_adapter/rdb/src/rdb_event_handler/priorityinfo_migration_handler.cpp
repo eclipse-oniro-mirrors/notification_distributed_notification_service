@@ -37,6 +37,7 @@ const std::string PriorityInfoMigrationHandler::PRIORITY_SWITCH_ENABLED_ALL = "2
 const std::string PriorityInfoMigrationHandler::PRIORITY_SWITCH_STRATEGY_INTELLIGENT = "30";
 const std::string PriorityInfoMigrationHandler::PRIORITY_SWITCH_STRATEGY_ALL = "32";
 const int32_t PriorityInfoMigrationHandler::PRIORITY_LEGACY_VERSION = 2;
+const std::string PriorityInfoMigrationHandler::KV_BUSINESS_TABLE_PREFIX = "notification_table";
 
 int32_t PriorityInfoMigrationHandler::OnUpgrade(
     NativeRdb::RdbStore &rdbStore, int32_t oldVersion, int32_t newVersion)
@@ -59,9 +60,57 @@ int32_t PriorityInfoMigrationHandler::OnUpgrade(
     return NativeRdb::E_OK;
 }
 
+int32_t PriorityInfoMigrationHandler::OnUpgradeFailure(NativeRdb::RdbStore &rdbStore)
+{
+    ANS_LOGI("Cleaning up priority info data due to upgrade failure");
+    std::set<std::string> tables = GetTableNames(rdbStore);
+    if (tables.empty()) {
+        ANS_LOGE("Failed to enumerate tables for priority info cleanup");
+        return NativeRdb::E_ERROR;
+    }
+    int32_t ret = rdbStore.BeginTransaction();
+    if (ret != NativeRdb::E_OK) {
+        ANS_LOGE("BeginTransaction failed, ret=%{public}d", ret);
+        return ret;
+    }
+    for (const auto &tableName : tables) {
+        if (!IsKvBusinessTable(tableName)) {
+            continue;
+        }
+        NativeRdb::RdbPredicates predicates(tableName);
+        predicates.BeginsWith(NOTIFICATION_KEY, PRIORITY_SWITCH_KEY)->Or()
+            ->BeginsWith(NOTIFICATION_KEY, PRIORITY_INTELLIGENT_SWITCH_KEY)->Or()
+            ->BeginsWith(NOTIFICATION_KEY, PRIORITY_STRATEGY_FOR_BUNDLE_KEY);
+        int32_t deletedRows = 0;
+        ret = rdbStore.Delete(deletedRows, predicates);
+        if (ret != NativeRdb::E_OK) {
+            ANS_LOGE("Failed to delete priority data from %{public}s: %{public}d", tableName.c_str(), ret);
+            rdbStore.RollBack();
+            return ret;
+        }
+    }
+    ret = rdbStore.Commit();
+    if (ret != NativeRdb::E_OK) {
+        ANS_LOGE("Commit failed, ret=%{public}d", ret);
+        rdbStore.RollBack();
+        return ret;
+    }
+    return NativeRdb::E_OK;
+}
+
+bool PriorityInfoMigrationHandler::IsKvBusinessTable(const std::string &tableName) const
+{
+    return tableName.compare(0, std::string(KV_BUSINESS_TABLE_PREFIX).size(), KV_BUSINESS_TABLE_PREFIX) == 0;
+}
+
 std::string PriorityInfoMigrationHandler::GetHandlerName() const
 {
     return "PriorityInfoMigrationHandler";
+}
+
+std::string PriorityInfoMigrationHandler::GetMigrationMarkKey() const
+{
+    return "upgrade_migration_mark_priority_info";
 }
 
 std::set<std::string> PriorityInfoMigrationHandler::GetTableNames(NativeRdb::RdbStore &rdbStore)

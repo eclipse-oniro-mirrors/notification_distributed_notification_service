@@ -15,6 +15,99 @@ import("//base/notification/distributed_notification_service/notification.gni")
 import("//build/config/components/ets_frontend/ets2abc_config.gni")
 import("//build/ohos.gni")
 
+# ROM-004: ANI shared_library extraction
+# Extracts shared sts_*.cpp (11,322 lines, redundant 15,732 lines) from 4 ANI targets
+# into a single shared library to eliminate duplicate compilation. [PR#4766 借鉴]
+# NOTE: 公共库不加 -fvisibility=hidden，让依赖模块可链接公共库符号
+ohos_shared_library("notification_ani_common") {
+  branch_protector_ret = "pac_ret"
+  sanitize = {
+    cfi = true
+    cfi_cross_dso = true
+    cfi_vcall_icall_only = true
+    debug = false
+  }
+
+  include_dirs = [
+    "./include",
+    "./include/manager",
+    "./include/subscribe",
+    "${core_path}/common/include",
+    "${inner_api_path}",
+  ]
+
+  configs = []
+
+  sources = [
+    "./src/sts_common.cpp",
+    "./src/sts_throw_erro.cpp",
+    "./src/sts_bundle_option.cpp",
+    "./src/sts_callback_promise.cpp",
+    "./src/sts_notification_flag.cpp",
+    "./src/sts_sorting.cpp",
+    "./src/sts_sorting_map.cpp",
+    "./src/sts_template.cpp",
+    "./src/sts_user_input.cpp",
+    "./src/sts_subscribe_info.cpp",
+    "./src/sts_disturb_mode.cpp",
+    "./src/sts_ringtone_info.cpp",
+    "./src/sts_notification_manager.cpp",
+    "./src/sts_notification_content.cpp",
+    "./src/sts_request.cpp",
+    "./src/sts_subscribe.cpp",
+    "./src/sts_subscriber.cpp",
+    "./src/sts_trigger.cpp",
+    "./src/sts_convert_other.cpp",
+    "./src/sts_slot.cpp",
+    "./src/sts_action_button.cpp",
+    "${core_path}/src/image_pixelmap_helper.cpp",
+    "${core_path}/src/pixelmap_cache_manager.cpp",
+    "${core_path}/src/subscriber_image_util.cpp",
+  ]
+
+  cflags = []
+  cflags += notification_size_opt_cflags
+  cflags_cc = notification_size_opt_cflags_cc
+  if (target_cpu == "arm") {
+    cflags += [ "-DBINDER_IPC_32BIT" ]
+  }
+
+  ldflags = notification_size_opt_ldflags
+
+  version_script = "libnotification_ani_common.map"
+
+  deps = [ "${frameworks_module_ans_path}:ans_innerkits" ]
+
+  external_deps = [
+    "ability_base:want",
+    "ability_base:zuri",
+    "ability_runtime:ani_common",
+    "ability_runtime:ani_wantagent_common",
+    "ability_runtime:app_context",
+    "ability_runtime:runtime",
+    "ability_runtime:wantagent_innerkits",
+    "c_utils:utils",
+    "hilog:libhilog",
+    "image_framework:image",
+    "image_framework:image_native",
+    "image_framework:image_source",
+    "image_framework:image_taihe",
+    "image_framework:pixelmap",
+    "ipc:ipc_core",
+    "napi:ace_napi",
+    "node:node_header_notice",
+    "os_account:os_account_innerkits",
+    "resource_management:global_resmgr",
+    "resource_management:librawfile",
+    "runtime_core:ani",
+    "runtime_core:ani_helpers",
+  ]
+
+  innerapi_tags = [ "platformsdk" ]
+  subsystem_name = "${subsystem_name}"
+  part_name = "${component_name}"
+}
+
 ohos_shared_library("notification_manager_ani") {
   shlib_type = "ani"
   branch_protector_ret = "pac_ret"
@@ -46,6 +139,7 @@ ohos_shared_library("notification_manager_ani") {
     "./src/manager/ani_local_live_view.cpp",
     "./src/manager/ani_manager.cpp",
     "./src/manager/ani_notification_enable.cpp",
+    "./src/manager/ani_notification_switch.cpp",
     "./src/manager/ani_on.cpp",
     "./src/manager/ani_open_settings.cpp",
     "./src/manager/ani_priority.cpp",
@@ -57,41 +151,28 @@ ohos_shared_library("notification_manager_ani") {
     "./src/manager/ani_ringtone_info_by_bundle.cpp",
     "./src/manager/ani_silent_reminder_enable.cpp",
     "./src/manager/ani_slot.cpp",
+    "./src/manager/ani_snooze_notification.cpp",
     "./src/manager/ani_statistics.cpp",
     "./src/manager/ani_support_template.cpp",
     "./src/manager/ani_sync_config.cpp",
-    "./src/sts_action_button.cpp",
     "./src/sts_badge_query_callback.cpp",
-    "./src/sts_bundle_option.cpp",
-    "./src/sts_callback_promise.cpp",
-    "./src/sts_common.cpp",
-    "./src/sts_convert_other.cpp",
-    "./src/sts_disturb_mode.cpp",
-    "./src/sts_notification_content.cpp",
-    "./src/sts_notification_flag.cpp",
-    "./src/sts_notification_manager.cpp",
     "./src/sts_notification_statistics.cpp",
     "./src/sts_reminder_info.cpp",
-    "./src/sts_request.cpp",
-    "./src/sts_ringtone_info.cpp",
-    "./src/sts_slot.cpp",
-    "./src/sts_sorting.cpp",
-    "./src/sts_sorting_map.cpp",
-    "./src/sts_subscribe.cpp",
-    "./src/sts_subscribe_info.cpp",
-    "./src/sts_subscriber.cpp",
-    "./src/sts_template.cpp",
-    "./src/sts_throw_erro.cpp",
-    "./src/sts_trigger.cpp",
-    "./src/sts_user_input.cpp",
   ]
 
   cflags = []
+  cflags += notification_size_opt_cflags
+  cflags_cc = notification_size_opt_cflags_cc
   if (target_cpu == "arm") {
     cflags += [ "-DBINDER_IPC_32BIT" ]
   }
 
+  ldflags = notification_size_opt_ldflags
+
+  version_script = "libnotification_manager_ani.map"
+
   deps = [
+    ":notification_ani_common",
     "${frameworks_module_ans_path}:ans_innerkits",
     "${frameworks_path}/cj/ffi:cj_notification_manager_ffi",
   ]
@@ -156,15 +237,26 @@ ohos_shared_library("notification_manager_ani") {
     "c_utils:utils",
     "ffrt:libffrt",
     "hilog:libhilog",
+    "image_framework:image",
     "image_framework:image_native",
+    "image_framework:image_source",
     "image_framework:image_taihe",
+    "image_framework:pixelmap",
     "ipc:ipc_core",
     "napi:ace_napi",
+    "node:node_header_notice",
     "os_account:os_account_innerkits",
     "resource_management:global_resmgr",
+    "resource_management:librawfile",
     "runtime_core:ani",
     "runtime_core:ani_helpers",
+    "window_manager:libwmutil",
   ]
+
+  if (distributed_notification_service_feature_api_metrics) {
+    external_deps += [ "api_metrics:histogrammanager" ]
+    defines += [ "ANS_FEATURE_API_METRICS_HISTOGRAM" ]
+  }
 
   innerapi_tags = [ "platformsdk" ]
   subsystem_name = "${subsystem_name}"
@@ -192,36 +284,22 @@ ohos_shared_library("notification_subscribe_ani") {
   configs = [ "${frameworks_module_ans_path}:ans_innerkits_public_config" ]
 
   sources = [
-    "./src/sts_action_button.cpp",
-    "./src/sts_bundle_option.cpp",
-    "./src/sts_common.cpp",
-    "./src/sts_convert_other.cpp",
-    "./src/sts_disturb_mode.cpp",
-    "./src/sts_notification_content.cpp",
-    "./src/sts_notification_flag.cpp",
-    "./src/sts_notification_manager.cpp",
-    "./src/sts_request.cpp",
-    "./src/sts_ringtone_info.cpp",
-    "./src/sts_slot.cpp",
-    "./src/sts_sorting.cpp",
-    "./src/sts_sorting_map.cpp",
-    "./src/sts_subscribe.cpp",
-    "./src/sts_subscribe_info.cpp",
-    "./src/sts_subscriber.cpp",
-    "./src/sts_template.cpp",
-    "./src/sts_throw_erro.cpp",
-    "./src/sts_trigger.cpp",
-    "./src/sts_user_input.cpp",
     "./src/subscribe/ani_remove.cpp",
     "./src/subscribe/ani_subscribe.cpp",
   ]
 
   cflags = []
+  cflags += notification_size_opt_cflags
   if (target_cpu == "arm") {
     cflags += [ "-DBINDER_IPC_32BIT" ]
   }
 
+  ldflags = notification_size_opt_ldflags
+
+  version_script = "libnotification_subscribe_ani.map"
+
   deps = [
+    ":notification_ani_common",
     "${frameworks_module_ans_path}:ans_innerkits",
     "${frameworks_path}/cj/ffi:cj_notification_manager_ffi",
   ]
@@ -231,19 +309,23 @@ ohos_shared_library("notification_subscribe_ani") {
     "ability_base:want",
     "ability_base:zuri",
     "ability_runtime:ani_common",
-    "ability_runtime:ani_common",
     "ability_runtime:ani_wantagent_common",
+    "ability_runtime:app_context",
     "ability_runtime:runtime",
     "ability_runtime:wantagent_innerkits",
     "c_utils:utils",
     "hilog:libhilog",
     "image_framework:image",
     "image_framework:image_native",
+    "image_framework:image_source",
     "image_framework:image_taihe",
+    "image_framework:pixelmap",
     "ipc:ipc_core",
     "napi:ace_napi",
+    "node:node_header_notice",
     "os_account:os_account_innerkits",
     "resource_management:global_resmgr",
+    "resource_management:librawfile",
     "runtime_core:ani",
     "runtime_core:ani_helpers",
   ]
@@ -277,41 +359,63 @@ ohos_shared_library("notificationextensionsubscription_ani") {
     "./src/extension_subscription/ani_notification_extension_subscription_info.cpp",
     "./src/extension_subscription/ani_notification_subscriber_extension.cpp",
     "./src/extension_subscription/ani_open_subscribe_settings.cpp",
-    "./src/sts_bundle_option.cpp",
-    "./src/sts_callback_promise.cpp",
-    "./src/sts_common.cpp",
-    "./src/sts_notification_manager.cpp",
-    "./src/sts_throw_erro.cpp",
   ]
 
   cflags = []
+  cflags += notification_size_opt_cflags
+  cflags_cc = notification_size_opt_cflags_cc
   if (target_cpu == "arm") {
     cflags += [ "-DBINDER_IPC_32BIT" ]
   }
 
-  deps = [ "${frameworks_module_ans_path}:ans_innerkits" ]
+  defines = []
+  if (distributed_notification_service_feature_notification_extension_subscription) {
+    defines += [ "NOTIFICATION_EXTENSION_SUBSCRIPTION_SUPPORTED" ]
+  }
+
+  ldflags = notification_size_opt_ldflags
+
+  version_script = "libnotificationextensionsubscription_ani.map"
+
+  deps = [
+    ":notification_ani_common",
+    "${frameworks_module_ans_path}:ans_innerkits",
+  ]
 
   external_deps = [
     "ability_base:want",
     "ability_runtime:ability_context_native",
     "ability_runtime:ability_manager",
+    "ability_runtime:abilitykit_native",
     "ability_runtime:ani_base_context",
     "ability_runtime:ani_common",
     "ability_runtime:app_context",
     "ability_runtime:extensionkit_native",
     "ability_runtime:napi_common",
     "ability_runtime:runtime",
+    "ability_runtime:ani_wantagent_common",
+    "ability_runtime:wantagent_innerkits",
+    "image_framework:pixelmap",
     "ace_engine:ace_uicontent",
     "c_utils:utils",
     "hilog:libhilog",
     "ipc:ipc_core",
     "ipc:ipc_napi",
     "napi:ace_napi",
+    "node:node_header_notice",
     "os_account:os_account_innerkits",
     "resource_management:global_resmgr",
     "runtime_core:ani",
     "runtime_core:ani_helpers",
+    "window_manager:libwmutil",
   ]
+
+  defines = []
+
+  if (distributed_notification_service_feature_api_metrics) {
+    external_deps += [ "api_metrics:histogrammanager" ]
+    defines += [ "ANS_FEATURE_API_METRICS_HISTOGRAM" ]
+  }
 
   innerapi_tags = [ "platformsdk" ]
   subsystem_name = "${subsystem_name}"
@@ -342,18 +446,21 @@ ohos_shared_library("notification_subscriber_extension_ani") {
     "./src/extension/sts_notification_info.cpp",
     "./src/extension/sts_notification_subscriber_extension.cpp",
     "./src/extension/sts_notification_subscriber_extension_context.cpp",
-    "./src/sts_common.cpp",
-    "./src/sts_notification_manager.cpp",
   ]
 
   cflags = []
+  cflags += notification_size_opt_cflags
   if (target_cpu == "arm") {
     cflags += [ "-DBINDER_IPC_32BIT" ]
   }
 
+  ldflags = notification_size_opt_ldflags
+
+  version_script = "libnotification_subscriber_extension_ani.map"
+
   deps = [
+    ":notification_ani_common",
     "${frameworks_module_ans_path}:ans_innerkits",
-    "${frameworks_module_extension_path}:notification_subscriber_extension_common",
     "${frameworks_module_extension_path}:notification_subscriber_ipc",
   ]
 
@@ -367,10 +474,13 @@ ohos_shared_library("notification_subscriber_extension_ani") {
     "ability_runtime:napi_common",
     "ability_runtime:runtime",
     "c_utils:utils",
+    "eventhandler:libeventhandler",
     "hilog:libhilog",
     "ipc:ipc_core",
     "ipc:ipc_napi",
+    "libuv:uv",
     "napi:ace_napi",
+    "node:node_header_notice",
     "os_account:os_account_innerkits",
     "resource_management:global_resmgr",
     "runtime_core:ani",

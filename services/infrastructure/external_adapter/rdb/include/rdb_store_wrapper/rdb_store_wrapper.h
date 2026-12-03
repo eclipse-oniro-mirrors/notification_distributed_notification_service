@@ -33,6 +33,7 @@ namespace NativeRdb {
 class RdbStore;
 class AbsSharedResultSet;
 class AbsRdbPredicates;
+class RdbStoreConfig;
 } // namespace NativeRdb
 namespace Notification::Infra {
 
@@ -63,13 +64,28 @@ public:
     NtfRdbStoreWrapper(const NotificationRdbConfig& config, const NtfRdbHook &hooks,
         const std::set<RdbEventHandlerType> &eventHandlerTypes);
 
-    ~NtfRdbStoreWrapper() = default;
+    ~NtfRdbStoreWrapper();
 
     /** @brief Create/open the RDB store and cache existing table names. */
     int32_t Init();
 
     /** @brief Close and delete the underlying database file. */
     int32_t Destroy();
+
+    /**
+     * @brief Release the resident store handle when it has been idle long enough.
+     *
+     * The database file is kept intact; the store is reopened transparently by the
+     * next operation. Safe to call from a timer: it never waits for an in-flight
+     * operation (returns E_ERROR when the store is busy).
+     *
+     * @param idleMs Minimum idle time in milliseconds; <= 0 means release immediately.
+     * @return Returns E_OK when the store is (already) closed, others when it stays open.
+     */
+    int32_t ReleaseIfIdle(int64_t idleMs);
+
+    /** @brief Whether the underlying store handle is currently open. */
+    bool IsStoreOpen() const;
 
     /**
      * @brief Insert statistics data in DB.
@@ -149,14 +165,45 @@ public:
     /** @brief Query all key-value records. */
     int32_t QueryAllData(std::unordered_map<std::string, std::string> &values, const int32_t &userId = -1);
 
+    /** @brief Query records whose keys are in the given key list (batched IN query). */
+    int32_t QueryDataInKeys(const std::vector<std::string> &keys,
+        std::unordered_map<std::string, std::string> &values, const int32_t &userId = -1);
+
+    /** @brief Query bundle enabled-notification keys filtered by VALUE IN ('1','3'). */
+    int32_t QueryEnabledBundles(std::unordered_map<std::string, std::string> &values, const int32_t &userId = -1);
+
     /** @brief Drop a per-user table and update the internal created-table cache. */
     int32_t DropUserTable(const int32_t userId);
 private:
     /** @brief Create the NativeRdb store instance if not already created. */
     int32_t InitRdbStore();
 
+    /**
+     * @brief Reopen the store on demand and refresh the last-used timestamp.
+     * Caller must hold rdbStorePtrMutex_.
+     */
+    bool EnsureRdbStoreLocked();
+
+    /** @brief Refresh the last-used timestamp. Caller must hold rdbStorePtrMutex_. */
+    void TouchStoreLocked();
+
+    /** @brief Arm the one-shot idle release timer when enabled and not armed yet. */
+    void ScheduleIdleRelease();
+
+    /** @brief Cancel a pending idle release timer. */
+    void CancelIdleRelease();
+
+    /** @brief Timer body: release the store when idle, otherwise keep watching. */
+    void HandleIdleRelease(int64_t idleMs);
+
+    /** @brief Monotonic time in milliseconds. */
+    static int64_t NowMs();
+
     /** @brief Populate createdTables_ from sqlite_master. */
     int32_t InitCreatedTables();
+
+    /** @brief Drop legacy per-user statistics tables whose userId is in (0, 100). */
+    void CleanLegacyStatisticsTables(std::set<std::string> &tableNames);
 
     /** @brief Build the list of tables that should be operated for the given user id. */
     std::vector<std::string> GenerateOperatedTables(const int32_t &userId);
@@ -192,6 +239,14 @@ private:
 
     /** @brief Query all key-value pairs from a specific table. */
     int32_t QueryAllData(const std::string tableName, std::unordered_map<std::string, std::string> &datas);
+
+    /** @brief Query records whose keys are in the given batched key list from a specific table. */
+    int32_t QueryDataInKeysFromTable(const std::vector<std::vector<std::string>> &batchKeys,
+        const std::string &tableName, std::unordered_map<std::string, std::string> &values);
+
+    /** @brief Query enabled-notification keys from a specific table. */
+    int32_t QueryEnabledBundlesFromTable(const std::string &tableName,
+        std::unordered_map<std::string, std::string> &values);
 
     /** @brief Split a key list into fixed-size batches for IN(...) predicates. */
     std::vector<std::vector<std::string>> SplitKeysIntoBatches(
@@ -265,6 +320,15 @@ private:
 
     /** Guard flag indicating that a recovery flow is in progress. */
     std::atomic<bool> isRecovering_{false};
+
+    /** Last time the store was used, in monotonic milliseconds (0 means closed). Guarded by rdbStorePtrMutex_. */
+    int64_t lastUsedTimeMs_ {0};
+
+    /** Protects idleReleaseHandle_. */
+    ffrt::mutex idleReleaseMutex_;
+
+    /** Pending one-shot idle release task, null when not armed. */
+    ffrt::task_handle idleReleaseHandle_ {nullptr};
 };
 } // namespace Notification::Infra
 } // namespace OHOS

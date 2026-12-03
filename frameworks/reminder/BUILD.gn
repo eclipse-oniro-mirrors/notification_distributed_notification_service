@@ -66,6 +66,7 @@ ohos_shared_library("reminder_innerkits") {
   output_values = get_target_outputs(":reminder_service_interface")
   reminder_state_output_values = get_target_outputs(":reminder_state_callback_interface")
   sources = [
+    "${core_path}/common/src/notification_want_params_helper.cpp",
     "${frameworks_module_reminder_path}/src/reminder_helper.cpp",
     "${frameworks_module_reminder_path}/src/reminder_request.cpp",
     "${frameworks_module_reminder_path}/src/reminder_request_adaptation.cpp",
@@ -74,7 +75,6 @@ ohos_shared_library("reminder_innerkits") {
     "${frameworks_module_reminder_path}/src/reminder_request_client.cpp",
     "${frameworks_module_reminder_path}/src/reminder_request_factory.cpp",
     "${frameworks_module_reminder_path}/src/reminder_request_timer.cpp",
-    "${frameworks_module_reminder_path}/src/reminder_service_load_callback.cpp",
     "${frameworks_module_reminder_path}/src/reminder_state.cpp",
     "${frameworks_module_reminder_path}/src/reminder_state_callback_proxy_ext.cpp",
   ]
@@ -102,9 +102,6 @@ ohos_shared_library("reminder_innerkits") {
     "ipc:ipc_core",
     "samgr:samgr_proxy",
     "time_service:time_client",
-  ]
-
-  public_external_deps = [
     "ability_runtime:wantagent_innerkits",
     "ffrt:libffrt",
     "image_framework:image_native",

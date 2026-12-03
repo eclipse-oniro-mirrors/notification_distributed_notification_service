@@ -17,10 +17,12 @@
 
 #define private public
 #include "ans_inner_errors.h"
+#include "ans_service_errors.h"
 #include "ans_log_wrapper.h"
 #include "distributed_data_define.h"
 #include "distributed_bundle_service.h"
 #include "mock_bundle_manager_helper.h"
+#include "notification_subscriber_manager.h"
 
 namespace OHOS {
 namespace Notification {
@@ -46,6 +48,11 @@ void DistributedBundleServiceTest::SetUpTestCase()
 void DistributedBundleServiceTest::TearDownTestCase()
 {
     GTEST_LOG_(INFO) << "TearDown test case";
+    // HandleLocalSwitchEvent creates the NotificationSubscriberManager singleton.
+    // Destroy it here while FFRT is still alive (its destructor drains the FFRT
+    // queue), so process-exit static destruction never runs NSM code against a
+    // torn-down FFRT runtime (issue #735).
+    DelayedSingleton<NotificationSubscriberManager>::DestroyInstance();
 }
 
 
@@ -100,7 +107,7 @@ HWTEST_F(DistributedBundleServiceTest, DistributedBundleList_00001, Function | S
     MockBundleManager::MockBundleInterfaceResult(-1);
     auto result = DistributedBundleService::GetInstance().SetDeviceDistributedBundleList(
         DistributedBundleChangeType::MASTER_BUNDLE_ADD, bundles);
-    ASSERT_EQ(result, static_cast<int32_t>(ERR_ANS_TASK_ERR));
+    ASSERT_EQ(result, static_cast<int32_t>(ERR_ANS_INNER_TASK_ERR));
     MockBundleManager::MockBundleInterfaceResult(0);
     result = DistributedBundleService::GetInstance().SetDeviceDistributedBundleList(
         DistributedBundleChangeType::MASTER_BUNDLE_ADD, bundles);
@@ -146,7 +153,7 @@ HWTEST_F(DistributedBundleServiceTest, DistributedBundleList_00002, Function | S
     MockBundleManager::MockBundleInterfaceResult(-1);
     result = DistributedBundleService::GetInstance().SetDeviceDistributedBundleList(
         DistributedBundleChangeType::MASTER_NOTIFICATION_ENABLE, { changeBundle });
-    ASSERT_EQ(result, static_cast<int32_t>(ERR_ANS_TASK_ERR));
+    ASSERT_EQ(result, static_cast<int32_t>(ERR_ANS_INNER_TASK_ERR));
     MockBundleManager::MockBundleInterfaceResult(0);
     result = DistributedBundleService::GetInstance().SetDeviceDistributedBundleList(
         DistributedBundleChangeType::MASTER_LIVEVIEW_ENABLE, { changeBundle });
@@ -256,7 +263,7 @@ HWTEST_F(DistributedBundleServiceTest, DistributedBundleList_00004, Function | S
     changeBundle0.SetBundleLabel("demo0");
     result = DistributedBundleService::GetInstance().SetDeviceDistributedBundleList(
         DistributedBundleChangeType::COLLABORATION_LIVEVIEW_ENABLE, { changeBundle0 });
-    ASSERT_EQ(result, static_cast<int32_t>(ERR_ANS_INVALID_PARAM));
+    ASSERT_EQ(result, static_cast<int32_t>(ERR_ANS_INNER_INVALID_PARAM));
     
     NotificationDistributedBundle changeBundle1 = NotificationDistributedBundle("com.test.demo1", 20002001);
     changeBundle0.SetBundleLabel("demo1");

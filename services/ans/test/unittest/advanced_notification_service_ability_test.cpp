@@ -15,17 +15,63 @@
 
 #include <functional>
 #include <gtest/gtest.h>
+#include "ans_ut_constant.h"
+#include "mock_common_event_manager.h"
+#include "mock_ipc_skeleton.h"
+
+namespace OHOS {
+namespace Notification {
+extern void MockVerifyCallerPermission(bool isVerify);
+}
+}
+
 #define private public
 #define protected public
 #include "advanced_notification_service_ability.h"
 #include "notification_preferences.h"
 #include "distributed_device_manager.h"
+#include "notification_constant.h"
+#include "notification_content.h"
+#include "nlohmann/json.hpp"
+#include "os_account_manager.h"
 
 using namespace testing::ext;
 
 namespace OHOS {
+namespace AccountSA {
+// The real QueryActiveOsAccountIds depends on the device os_account service, which
+// is not healthy on the x86 emulator. Mock it locally so the default user recovery
+// deterministically enumerates one active user.
+ErrCode OsAccountManager::QueryActiveOsAccountIds(std::vector<int32_t> &ids)
+{
+    ids = {100};
+    return ERR_OK;
+}
+}  // namespace AccountSA
+}  // namespace OHOS
+
+namespace OHOS {
 namespace Notification {
 const int ANS_CLONE_ERROR = -1;
+
+namespace {
+constexpr int32_t RECOVER_TEST_USER_ID = 100;
+
+// An expired live view row still counts as a processed recovery entry: the record is
+// cleaned from DB and the batch is reported as success.
+std::string BuildExpiredLiveViewRow()
+{
+    nlohmann::json row = {
+        { "slotType", static_cast<int32_t>(NotificationConstant::SlotType::LIVE_VIEW) },
+        { "notificationContentType", static_cast<int32_t>(NotificationContent::Type::LIVE_VIEW) },
+        { "updateDeadLine", 1 },
+        { "finishDeadLine", 1 },
+        { "triggerDeadLine", 1 },
+    };
+    return row.dump();
+}
+}  // namespace
+
 class AdvancedNotificationServiceAbilityTest : public testing::Test {
 public:
     static void SetUpTestCase() {};
@@ -44,7 +90,8 @@ HWTEST_F(
 {
     int32_t systemAbilityId = 1;
     bool runOnCreate = true;
-    AdvancedNotificationServiceAbility(systemAbilityId, runOnCreate);
+    AdvancedNotificationServiceAbility test(systemAbilityId, runOnCreate);
+    EXPECT_FALSE(test.isDatashaReready_);
 }
 
 /**
@@ -59,6 +106,7 @@ HWTEST_F(
     bool runOnCreate = true;
     AdvancedNotificationServiceAbility test(systemAbilityId, runOnCreate);
     test.OnStart();
+    EXPECT_FALSE(test.isDatashaReready_);
 }
 
 /**
@@ -74,6 +122,7 @@ HWTEST_F(
     AdvancedNotificationServiceAbility test(systemAbilityId, runOnCreate);
     test.OnStop();
     test.OnStart();
+    EXPECT_FALSE(test.isDatashaReready_);
 }
 
 /**
@@ -316,5 +365,118 @@ HWTEST_F(
     ASSERT_NE(DistributedDeviceManager::GetInstance().stateCallback_, nullptr);
 }
 #endif
+
+/**
+ * @tc.number    : AdvancedNotificationServiceAbilityTest_02100
+ * @tc.name      : ANS_AdvancedNotificationServiceAbility_02100
+ * @tc.desc      : SubscribeCommonEvent returns true without re-subscribing when subscriber_ already exists
+ *                 (CES re-online idempotent guard, BR-9 / design ADR-2)
+ */
+HWTEST_F(
+    AdvancedNotificationServiceAbilityTest, AdvancedNotificationServiceAbilityTest_02100, Function | SmallTest | Level1)
+{
+    int32_t systemAbilityId = 1;
+    bool runOnCreate = true;
+    AdvancedNotificationServiceAbility test(systemAbilityId, runOnCreate);
+    EventFwk::MatchingSkills matchingSkills;
+    matchingSkills.AddEvent("usual.event.DATA_SHARE_READY");
+    EventFwk::CommonEventSubscribeInfo subscribeInfo(matchingSkills);
+    test.subscriber_ = std::make_shared<SystemEventSubscriber>(
+        subscribeInfo, [](const EventFwk::CommonEventData &) {});
+    auto subscriberBefore = test.subscriber_;
+    ASSERT_NE(subscriberBefore, nullptr);
+    // subscribe API mocked as failed: guard must short-circuit before calling it
+    MockSubscribeCommonEventResult(false);
+    EXPECT_TRUE(test.SubscribeCommonEvent());
+    EXPECT_EQ(test.subscriber_, subscriberBefore);
+    MockSubscribeCommonEventResult(true);
+}
+
+/**
+ * @tc.number    : AdvancedNotificationServiceAbilityTest_02200
+ * @tc.name      : ANS_AdvancedNotificationServiceAbility_02200
+ * @tc.desc      : SubscribeCommonEvent resets subscriber_ to nullptr on subscribe failure and retries on next call
+ *                 (design ADR-2 failure-retry path, fixes ignored return value)
+ */
+HWTEST_F(
+    AdvancedNotificationServiceAbilityTest, AdvancedNotificationServiceAbilityTest_02200, Function | SmallTest | Level1)
+{
+    int32_t systemAbilityId = 1;
+    bool runOnCreate = true;
+    AdvancedNotificationServiceAbility test(systemAbilityId, runOnCreate);
+    MockSubscribeCommonEventResult(false);
+    EXPECT_FALSE(test.SubscribeCommonEvent());
+    EXPECT_EQ(test.subscriber_, nullptr);
+    MockSubscribeCommonEventResult(true);
+    EXPECT_TRUE(test.SubscribeCommonEvent());
+    EXPECT_NE(test.subscriber_, nullptr);
+}
+
+/**
+ * @tc.number    : AdvancedNotificationServiceAbilityTest_02300
+ * @tc.name      : ANS_AdvancedNotificationServiceAbility_02300
+ * @tc.desc      : OnExtension restore callback without a valid backup fd returns clone error instead of
+ *                 crashing (backup/restore pair guard, AC-5.1)
+ */
+HWTEST_F(
+    AdvancedNotificationServiceAbilityTest, AdvancedNotificationServiceAbilityTest_02300, Function | SmallTest | Level1)
+{
+    int32_t systemAbilityId = 1;
+    bool runOnCreate = true;
+    std::string extension = "restore";
+    MessageParcel data;
+    MessageParcel reply;
+    AdvancedNotificationServiceAbility test(systemAbilityId, runOnCreate);
+    ErrCode ret = test.OnExtension(extension, data, reply);
+    EXPECT_EQ(ret, ANS_CLONE_ERROR);
+}
+
+/**
+ * @tc.number    : AdvancedNotificationServiceAbilityTest_02400
+ * @tc.name      : ANS_AdvancedNotificationServiceAbility_02400
+ * @tc.desc      : OnAddSystemAbility(BMS) takes the early-return guard when datashare is not ready
+ *                 (STATE-1 guard ordering; BMS online path completes without side effects)
+ */
+HWTEST_F(
+    AdvancedNotificationServiceAbilityTest, AdvancedNotificationServiceAbilityTest_02400, Function | SmallTest | Level1)
+{
+    int32_t systemAbilityId = 1;
+    bool runOnCreate = true;
+    std::string deviceId = "deviceId";
+    AdvancedNotificationServiceAbility test(systemAbilityId, runOnCreate);
+    EXPECT_FALSE(test.isDatashaReready_);
+    test.OnAddSystemAbility(BUNDLE_MGR_SERVICE_SYS_ABILITY_ID, deviceId);
+    EXPECT_FALSE(test.isDatashaReready_);
+}
+
+/**
+ * @tc.number    : AdvancedNotificationServiceAbilityTest_02500
+ * @tc.name      : ANS_AdvancedNotificationServiceAbility_02500
+ * @tc.desc      : OnStart recovers persisted live view records without waiting for USER_SWITCHED, so a
+ *                 manually killed process restores third-party live views on restart (issue#4502)
+ */
+HWTEST_F(
+    AdvancedNotificationServiceAbilityTest, AdvancedNotificationServiceAbilityTest_02500, Function | SmallTest | Level1)
+{
+    auto service = AdvancedNotificationService::GetInstance();
+    ASSERT_NE(service, nullptr);
+    service->notificationSvrQueue_.SyncSubmit(std::function<void()>([] {}));
+    service->recoveredLiveViewUserIds_.clear();
+    service->recoverReplayUserIds_.clear();
+
+    const std::string plainKey = "ans_live_view_restart_recover_key";
+    ASSERT_EQ(NotificationPreferences::GetInstance()->SetKvToDb(
+        plainKey, BuildExpiredLiveViewRow(), RECOVER_TEST_USER_ID), ERR_OK);
+    (void)NotificationPreferences::GetInstance()->DeleteKvFromDb("ans_recover_fail_count", RECOVER_TEST_USER_ID);
+
+    AdvancedNotificationServiceAbility test(ADVANCED_NOTIFICATION_SERVICE_ABILITY_ID, true);
+    test.service_ = service;
+    test.RecoverLiveViewOnStart();
+    service->notificationSvrQueue_.SyncSubmit(std::function<void()>([] {}));
+
+    EXPECT_EQ(service->recoveredLiveViewUserIds_.count(RECOVER_TEST_USER_ID), 1U);
+    std::string value;
+    EXPECT_NE(NotificationPreferences::GetInstance()->GetKvFromDb(plainKey, value, RECOVER_TEST_USER_ID), ERR_OK);
+}
 }  // namespace Notification
 }  // namespace OHOS

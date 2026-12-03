@@ -26,6 +26,7 @@
 #include "notification.h"
 #include "ans_notification.h"
 #include "notification_button_option.h"
+#include "notification_classification.h"
 
 namespace OHOS {
 namespace Notification {
@@ -86,6 +87,17 @@ public:
 
         NotificationConstant::SWITCH_STATE state;
         ans.GetNotificationSwitch(bundle, state);
+
+        std::string switchName = fdp->ConsumeRandomLengthString();
+        int32_t switchUserId = fdp->ConsumeIntegral<int32_t>();
+        NotificationConstant::SWITCH_STATE switchState;
+        ans.GetNotificationSwitch(switchName, switchUserId, switchState);
+        ans.SetNotificationSwitch(switchName, true, switchUserId);
+
+        sptr<NotificationRequest> aiExtRequest = new (std::nothrow) NotificationRequest();
+        sptr<NotificationClassification> aiExtClassification =
+            new (std::nothrow) NotificationClassification(str, str);
+        ans.TriggerUpdateAiExtNotification(aiExtRequest, aiExtClassification);
 
         FuzzTestSubscriber subscriber;
         auto info = NotificationSubscribeInfo();
@@ -274,9 +286,6 @@ public:
         subscriptionInfo->SetType(type);
         subscriptionInfo->GetType();
 
-        subscriptionInfo->SetHfp(enabled);
-        subscriptionInfo->IsHfp();
-
         subscriptionInfo->Dump();
 
         std::string addr = fdp->ConsumeRandomLengthString();
@@ -371,7 +380,5 @@ extern "C" int LLVMFuzzerTestOneInput(const uint8_t* data, size_t size)
     };
     MockRandomToken(&fdp, requestPermission);
     OHOS::Notification::DoSomethingInterestingWithMyAPI(&fdp);
-    constexpr int sleepMs = 1000;
-    std::this_thread::sleep_for(std::chrono::milliseconds(sleepMs));
     return 0;
 }

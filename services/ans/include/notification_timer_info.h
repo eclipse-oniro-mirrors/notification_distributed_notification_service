@@ -16,14 +16,15 @@
 #ifndef BASE_NOTIFICATION_DISTRIBUTED_NOTIFICATION_TIMER_INFO_H
 #define BASE_NOTIFICATION_DISTRIBUTED_NOTIFICATION_TIMER_INFO_H
 
-#include "advanced_notification_service.h"
-#include "itimer_info.h"
 #include <functional>
+#include "advanced_notification_service.h"
+#include "ffrt.h"
+#include "itimer_info.h"
 namespace OHOS {
 namespace Notification {
 class NotificationTimerInfo : public MiscServices::ITimerInfo {
 public:
-    NotificationTimerInfo() {};
+    explicit NotificationTimerInfo(wptr<AdvancedNotificationService> service = nullptr) : service_(service) {};
     virtual ~NotificationTimerInfo() {};
     /**
      * When timing is up, this function will execute as call back.
@@ -53,8 +54,11 @@ public:
     void SetCallbackInfo(const std::function<void()> &callBack);
 
     std::function<void()> GetCallBack();
+
 private:
     std::function<void()> callBack_ = nullptr;
+    ffrt::mutex callBackMutex_;
+    wptr<AdvancedNotificationService> service_ = nullptr;
 };
 } // namespace OHOS
 } // namespace Notification

@@ -15,7 +15,11 @@
 
 #include "common.h"
 #include "ans_inner_errors.h"
+#include "ans_service_errors.h"
 #include "ans_log_wrapper.h"
+#ifdef ANS_FEATURE_API_METRICS_HISTOGRAM
+#include "histogram_plugin_macros.h"
+#endif
 #include "js_native_api.h"
 #include "js_native_api_types.h"
 #include "napi_common.h"
@@ -54,16 +58,20 @@ napi_value Common::NapiGetUndefined(napi_env env)
 
 napi_value Common::CreateErrorValue(napi_env env, int32_t errCode, bool newType)
 {
-    ANS_LOGD("called, errorCode[%{public}d]", errCode);
+    ANS_LOGD("called, errorCode[%{public}u]", errCode);
     napi_value error = Common::NapiGetNull(env);
     if (errCode == ERR_OK && newType) {
         return error;
     }
 
-    napi_value code = nullptr;
-    napi_create_int32(env, errCode, &code);
+    std::string errMsg = OHOS::Notification::GetInnerErrMessage(errCode);
+    int32_t externalCode = OHOS::Notification::InnerErrorToExternal(errCode);
+    ANS_LOGI("CreateErrorValue: innerCode=%{public}u, externalCode=%{public}d, msg=%{public}s",
+        errCode, externalCode, errMsg.c_str());
 
-    std::string errMsg = OHOS::Notification::GetAnsErrMessage(errCode);
+    napi_value code = nullptr;
+    napi_create_int32(env, externalCode, &code);
+
     napi_value message = nullptr;
     napi_create_string_utf8(env, errMsg.c_str(), NAPI_AUTO_LENGTH, &message);
 
@@ -74,18 +82,22 @@ napi_value Common::CreateErrorValue(napi_env env, int32_t errCode, bool newType)
 
 napi_value Common::CreateErrorValue(napi_env env, int32_t errCode, std::string &msg)
 {
-    ANS_LOGD("called, errorCode[%{public}d]", errCode);
+    ANS_LOGD("called, errorCode[%{public}u]", errCode);
     napi_value error = Common::NapiGetNull(env);
     if (errCode == ERR_OK) {
         return error;
     }
 
-    napi_value code = nullptr;
-    napi_create_int32(env, errCode, &code);
+    std::string errMsg = OHOS::Notification::GetInnerErrMessage(errCode);
+    int32_t externalCode = OHOS::Notification::InnerErrorToExternal(errCode);
+    ANS_LOGI("CreateErrorValue: innerCode=%{public}u, externalCode=%{public}d, msg=%{public}s extra=%{public}s",
+        errCode, externalCode, errMsg.c_str(), msg.c_str());
 
-    std::string errMsg = OHOS::Notification::GetAnsErrMessage(errCode);
+    napi_value code = nullptr;
+    napi_create_int32(env, externalCode, &code);
+
     napi_value message = nullptr;
-    napi_create_string_utf8(env, errMsg.append(" ").append(msg).c_str(), NAPI_AUTO_LENGTH, &message);
+    napi_create_string_utf8(env, (errMsg + " " + msg).c_str(), NAPI_AUTO_LENGTH, &message);
 
     napi_create_error(env, nullptr, message, &error);
     napi_set_named_property(env, error, "code", code);
@@ -104,6 +116,93 @@ void Common::NapiThrow(napi_env env, int32_t errCode, std::string &msg)
     ANS_LOGD("called");
 
     napi_throw(env, CreateErrorValue(env, errCode, msg));
+}
+
+napi_value Common::CreateErrorValueLegacy(napi_env env, int32_t errCode, bool newType)
+{
+    ANS_LOGD("called, errorCode[%{public}d]", errCode);
+    napi_value error = Common::NapiGetNull(env);
+    if (errCode == ERR_OK && newType) {
+        return error;
+    }
+
+    napi_value code = nullptr;
+    napi_create_int32(env, errCode, &code);
+
+    std::string errMsg = OHOS::Notification::GetExternalErrMessage(errCode);
+    napi_value message = nullptr;
+    napi_create_string_utf8(env, errMsg.c_str(), NAPI_AUTO_LENGTH, &message);
+
+    napi_create_error(env, nullptr, message, &error);
+    napi_set_named_property(env, error, "code", code);
+    return error;
+}
+
+napi_value Common::CreateErrorValueLegacy(napi_env env, int32_t errCode, std::string &msg)
+{
+    ANS_LOGD("called, errorCode[%{public}d]", errCode);
+    napi_value error = Common::NapiGetNull(env);
+    if (errCode == ERR_OK) {
+        return error;
+    }
+
+    napi_value code = nullptr;
+    napi_create_int32(env, errCode, &code);
+
+    std::string errMsg = OHOS::Notification::GetExternalErrMessage(errCode);
+    napi_value message = nullptr;
+    napi_create_string_utf8(env, errMsg.append(" ").append(msg).c_str(), NAPI_AUTO_LENGTH, &message);
+
+    napi_create_error(env, nullptr, message, &error);
+    napi_set_named_property(env, error, "code", code);
+    return error;
+}
+
+void Common::NapiThrowLegacy(napi_env env, int32_t errCode)
+{
+    ANS_LOGD("called");
+
+    napi_throw(env, CreateErrorValueLegacy(env, errCode, true));
+}
+
+void Common::NapiThrowLegacy(napi_env env, int32_t errCode, std::string &msg)
+{
+    ANS_LOGD("called");
+
+    napi_throw(env, CreateErrorValueLegacy(env, errCode, msg));
+}
+
+namespace {
+// Parameter error message recorded by the request convert layer (JS -> C++).
+// Only the new module entries consume it via NapiThrowWithParamError, so the deprecated
+// module keeps its original silent behavior on invalid parameters. The conversion runs
+// synchronously on the JS thread, so thread_local storage is safe.
+thread_local std::string g_paramErrorMsg;
+}
+
+void Common::SetParamErrorMsg(const std::string &msg)
+{
+    g_paramErrorMsg = msg;
+}
+
+std::string Common::GetParamErrorMsg()
+{
+    return g_paramErrorMsg;
+}
+
+void Common::ClearParamErrorMsg()
+{
+    g_paramErrorMsg.clear();
+}
+
+void Common::NapiThrowWithParamError(napi_env env, int32_t errCode)
+{
+    std::string msg = GetParamErrorMsg();
+    if (msg.empty()) {
+        NapiThrow(env, errCode);
+        return;
+    }
+    NapiThrow(env, errCode, msg);
 }
 
 napi_value Common::GetCallbackErrorValue(napi_env env, int32_t errCode)
@@ -137,9 +236,25 @@ void Common::ReturnCallbackPromise(const napi_env &env, const CallbackPromiseInf
 {
     ANS_LOGD("start, errorCode=%{public}d", info.errorCode);
     if (info.isCallback) {
-        SetCallback(env, info.callback, info.errorCode, result, false);
+        napi_value undefined = nullptr;
+        napi_get_undefined(env, &undefined);
+        napi_value callback = nullptr;
+        napi_get_reference_value(env, info.callback, &callback);
+        if (callback == nullptr) {
+            ANS_LOGE("callback is nullptr.");
+            return;
+        }
+        napi_value results[ARGS_TWO] = {nullptr};
+        results[PARAM0] = CreateErrorValueLegacy(env, info.errorCode, false);
+        results[PARAM1] = result;
+        napi_value resultout = nullptr;
+        napi_call_function(env, undefined, callback, ARGS_TWO, &results[PARAM0], &resultout);
     } else {
-        SetPromise(env, info.deferred, info.errorCode, result, false);
+        if (info.errorCode == ERR_OK) {
+            napi_resolve_deferred(env, info.deferred, result);
+        } else {
+            napi_reject_deferred(env, info.deferred, CreateErrorValueLegacy(env, info.errorCode, false));
+        }
     }
     ANS_LOGD("end");
 }
@@ -229,12 +344,22 @@ void Common::SetPromise(const napi_env &env,
 napi_value Common::JSParaError(const napi_env &env, const napi_ref &callback)
 {
     if (callback) {
+        napi_delete_reference(env, callback);
         return Common::NapiGetNull(env);
     }
     napi_value promise = nullptr;
     napi_deferred deferred = nullptr;
     napi_create_promise(env, &deferred, &promise);
     SetPromise(env, deferred, ERROR, Common::NapiGetNull(env), false);
+    return promise;
+}
+
+napi_value Common::NapiRejectError(const napi_env &env, const int32_t errCode)
+{
+    napi_value promise = nullptr;
+    napi_deferred deferred = nullptr;
+    napi_create_promise(env, &deferred, &promise);
+    SetPromise(env, deferred, errCode, Common::NapiGetNull(env), false);
     return promise;
 }
 
@@ -248,7 +373,7 @@ napi_value Common::ParseParaOnlyCallback(const napi_env &env, const napi_callbac
     NAPI_CALL(env, napi_get_cb_info(env, info, &argc, argv, &thisVar, NULL));
     if (argc < ONLY_CALLBACK_MIN_PARA) {
         ANS_LOGE("Wrong number of arguments");
-        Common::NapiThrow(env, ERROR_PARAM_INVALID, MANDATORY_PARAMETER_ARE_LEFT_UNSPECIFIED);
+        Common::NapiThrow(env, ERR_ANS_INNER_INVALID_PARAM, MANDATORY_PARAMETER_ARE_LEFT_UNSPECIFIED);
         return nullptr;
     }
 
@@ -268,8 +393,8 @@ napi_value Common::ParseParaOnlyCallback(const napi_env &env, const napi_callbac
 
 void Common::CreateReturnValue(const napi_env &env, const CallbackPromiseInfo &info, const napi_value &result)
 {
-    ANS_LOGD("start, errorCode=%{public}d", info.errorCode);
-    int32_t errorCode = info.errorCode == ERR_OK ? ERR_OK : ErrorToExternal(info.errorCode);
+    ANS_LOGD("start, errorCode=%{public}u", info.errorCode);
+    int32_t errorCode = info.errorCode;
     if (info.isCallback) {
         SetCallback(env, info.callback, errorCode, result, true);
     } else {
@@ -290,7 +415,7 @@ napi_value Common::NapiReturnCapErrCb(napi_env env, napi_callback_info info)
         NAPI_CALL(env, napi_typeof(env, argv[i], &valuetype));
         if (valuetype == napi_function) {
             napi_create_reference(env, argv[i], 1, &callback);
-            SetCallback(env, callback, ERROR_SYSTEM_CAP_ERROR, nullptr, false);
+            SetCallback(env, callback, ERR_ANS_INNER_DEVICE_NOT_SUPPORT, nullptr, false);
             napi_delete_reference(env, callback);
             return NapiGetNull(env);
         }
@@ -304,7 +429,7 @@ napi_value Common::NapiReturnCapErr(napi_env env, napi_callback_info info)
     napi_value promise = nullptr;
     napi_deferred deferred = nullptr;
     napi_create_promise(env, &deferred, &promise);
-    SetPromise(env, deferred, ERROR_SYSTEM_CAP_ERROR, Common::NapiGetNull(env), false);
+    SetPromise(env, deferred, ERR_ANS_INNER_DEVICE_NOT_SUPPORT, Common::NapiGetNull(env), false);
     return promise;
 }
 
@@ -327,7 +452,7 @@ napi_value Common::NapiReturnFalseCbInner(napi_env env, napi_callback_info info,
     napi_value result = nullptr;
     napi_get_boolean(env, false, &result);
     NAPI_CALL(env, napi_get_cb_info(env, info, &argc, argv, &thisVar, NULL));
-    if (argc >= ONLY_CALLBACK_MIN_PARA) {
+    if (argc > ONLY_CALLBACK_MIN_PARA) {
         napi_valuetype valuetype = napi_undefined;
         NAPI_CALL(env, napi_typeof(env, argv[PARAM0], &valuetype));
         if (valuetype == napi_function) {
@@ -342,6 +467,13 @@ napi_value Common::NapiReturnFalseCbInner(napi_env env, napi_callback_info info,
     napi_create_promise(env, &deferred, &promise);
     SetPromise(env, deferred, 0, result, false);
     return promise;
+}
+
+void Common::HistogramBoolReport(const std::string &name, const bool isSuccess)
+{
+#ifdef ANS_FEATURE_API_METRICS_HISTOGRAM
+    HISTOGRAM_BOOLEAN(name.c_str(), isSuccess);
+#endif
 }
 }  // namespace NotificationNapi
 }  // namespace OHOS

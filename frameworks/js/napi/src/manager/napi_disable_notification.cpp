@@ -16,17 +16,20 @@
 #include "napi_disable_notification.h"
 
 #include "ans_inner_errors.h"
+#include "ans_service_errors.h"
+#include "ans_notification.h"
 #include "disable_notification.h"
 
 namespace OHOS {
 namespace NotificationNapi {
+using OHOS::Notification::AnsNotification;
 napi_value NapiDisableNotificationFeature(napi_env env, napi_callback_info info)
 {
 #ifdef DISABLE_NOTIFICATION_FEATURE_ENABLE
     ANS_LOGD("called");
     NotificationDisable paras;
     if (!ParseDisableNotificationParameters(env, info, paras)) {
-        Common::NapiThrow(env, ERROR_PARAM_INVALID);
+        Common::NapiThrow(env, ERR_ANS_INNER_INVALID_PARAM);
         return Common::NapiGetUndefined(env);
     }
 
@@ -34,7 +37,7 @@ napi_value NapiDisableNotificationFeature(napi_env env, napi_callback_info info)
         .env = env, .asyncWork = nullptr, .disableNotification = paras
     };
     if (!asynccallbackinfo) {
-        Common::NapiThrow(env, ERROR_INTERNAL_ERROR);
+        Common::NapiThrow(env, ERR_ANS_INNER_TASK_ERR);
         return Common::JSParaError(env, nullptr);
     }
     napi_value promise = nullptr;
@@ -43,14 +46,15 @@ napi_value NapiDisableNotificationFeature(napi_env env, napi_callback_info info)
     napi_value resourceName = nullptr;
     napi_create_string_latin1(env, "disableNotificationFeature", NAPI_AUTO_LENGTH, &resourceName);
     // Asynchronous function call
-    napi_create_async_work(env,
+    napi_status status = napi_create_async_work(env,
         nullptr, resourceName, [](napi_env env, void *data) {
             ANS_LOGD("Napi disable notification Feature work excute.");
             AsyncCallbackInfoDisableNotification *asynccallbackinfo =
                 static_cast<AsyncCallbackInfoDisableNotification *>(data);
             if (asynccallbackinfo) {
                 asynccallbackinfo->info.errorCode =
-                    NotificationHelper::DisableNotificationFeature(asynccallbackinfo->disableNotification);
+                    AnsNotification::GetInstance()->DisableNotificationFeature(
+                        asynccallbackinfo->disableNotification);
             }
         },
         [](napi_env env, napi_status status, void *data) {
@@ -66,10 +70,33 @@ napi_value NapiDisableNotificationFeature(napi_env env, napi_callback_info info)
         },
         (void *)asynccallbackinfo,
         &asynccallbackinfo->asyncWork);
-    napi_queue_async_work_with_qos(env, asynccallbackinfo->asyncWork, napi_qos_user_initiated);
+    if (status != napi_ok) {
+        ANS_LOGE("Create disableNotificationFeature async work failed.");
+        asynccallbackinfo->info.errorCode = ERR_ANS_INNER_TASK_ERR;
+        Common::CreateReturnValue(env, asynccallbackinfo->info, Common::NapiGetNull(env));
+        if (asynccallbackinfo->info.callback != nullptr) {
+            napi_delete_reference(env, asynccallbackinfo->info.callback);
+        }
+        delete asynccallbackinfo;
+        asynccallbackinfo = nullptr;
+        return promise;
+    }
+    status = napi_queue_async_work_with_qos(env, asynccallbackinfo->asyncWork, napi_qos_user_initiated);
+    if (status != napi_ok) {
+        ANS_LOGE("Queue disableNotificationFeature async work failed.");
+        asynccallbackinfo->info.errorCode = ERR_ANS_INNER_TASK_ERR;
+        Common::CreateReturnValue(env, asynccallbackinfo->info, Common::NapiGetNull(env));
+        if (asynccallbackinfo->info.callback != nullptr) {
+            napi_delete_reference(env, asynccallbackinfo->info.callback);
+        }
+        napi_delete_async_work(env, asynccallbackinfo->asyncWork);
+        delete asynccallbackinfo;
+        asynccallbackinfo = nullptr;
+        return promise;
+    }
     return promise;
 #else
-    Common::NapiThrow(env, ERROR_SYSTEM_CAP_ERROR);
+    Common::NapiThrow(env, ERR_ANS_INNER_DEVICE_NOT_SUPPORT);
     return Common::NapiGetUndefined(env);
 #endif
 }

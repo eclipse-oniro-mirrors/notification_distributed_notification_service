@@ -14,7 +14,9 @@
  */
 
 #include "notification_preferences.h"
+#include "singleton.h"
 
+#include <chrono>
 #include <fstream>
 #include <memory>
 #include <mutex>
@@ -23,7 +25,8 @@
 #include "ability_manager_client.h"
 #include "access_token_helper.h"
 #include "ans_const_define.h"
-#include "ans_inner_errors.h"
+#include "ans_common_utils.h"
+#include "ans_service_errors.h"
 #include "ans_log_wrapper.h"
 #include "ans_trace_wrapper.h"
 #include "ans_permission_def.h"
@@ -32,7 +35,9 @@
 #include "nlohmann/json.hpp"
 #include "os_account_manager_helper.h"
 #include "notification_analytics_util.h"
+#include "notification_clone_notification_switch_info.h"
 #include "notification_config_parse.h"
+#include "itimer_info.h"
 #include "system_sound_helper.h"
 #include "os_account_manager.h"
 #ifdef ALL_SCENARIO_COLLABORATION
@@ -48,9 +53,28 @@ constexpr static const char* KEY_PRIORITY_CONFIG_FOR_BUNDLE = "priorityConfigFor
 constexpr static const char* KEY_PRIORITY_NOTIFICATION_SWITCH_FOR_BUNDLE_V2 = "priorityNotificationSwitchForBundleV2";
 constexpr static const char* KEY_PRIORITY_NOTIFICATION_STRATEGY_FOR_BUNDLE = "priorityStrategyForBundle";
 const static std::string KEY_UNDER_LINE = "_";
+constexpr size_t MAX_TEMPLATE_FILE_SIZE = 1024 * 1024;
+
+bool IsSilentAuthBundleMatched(const NotificationSilentAuth &silentAuthInfo, const std::string &bundleName)
+{
+    // Control purely by list contents, no separate enable flag.
+    const std::vector<std::string> &bundleList = silentAuthInfo.GetBundleList();
+    return std::find(bundleList.begin(), bundleList.end(), bundleName) != bundleList.end();
 }
-ffrt::mutex NotificationPreferences::instanceMutex_;
-std::shared_ptr<NotificationPreferences> NotificationPreferences::instance_;
+}
+
+int32_t NotificationPreferences::ResolveStatisticsTableUserId(const NotificationBundleOption &bundle)
+{
+    int32_t userId = INVALID_USER_ID;
+    if (OsAccountManagerHelper::GetInstance().GetOsAccountLocalIdFromUid(bundle.GetUid(), userId) != ERR_OK ||
+        userId < 0) {
+        ANS_LOGE("Failed to get valid userId from uid, function: %{public}s, uid: %{public}d",
+            __FUNCTION__, bundle.GetUid());
+        return INVALID_USER_ID;
+    }
+    bool isAncoApp = BundleManagerHelper::GetInstance()->IsAncoApp(bundle.GetBundleName(), bundle.GetUid());
+    return isAncoApp ? ZERO_USERID : userId;
+}
 
 NotificationPreferences::NotificationPreferences()
 {
@@ -63,16 +87,65 @@ NotificationPreferences::NotificationPreferences()
     InitSettingFromDisturbDB();
 }
 
+NotificationPreferences::~NotificationPreferences()
+{
+    StopCacheCleanupTimer();
+    preferncesDB_ = nullptr;
+}
+
 std::shared_ptr<NotificationPreferences> NotificationPreferences::GetInstance()
 {
-    if (instance_ == nullptr) {
-        std::lock_guard<ffrt::mutex> lock(instanceMutex_);
-        if (instance_ == nullptr) {
-            auto instance = std::make_shared<NotificationPreferences>();
-            instance_ = instance;
-        }
+    static std::shared_ptr<NotificationPreferences> instance = std::make_shared<NotificationPreferences>();
+    return instance;
+}
+
+void NotificationPreferences::StartCacheCleanupTimer()
+{
+    std::lock_guard<ffrt::mutex> lock(cleanupHandleMutex_);
+    if (cleanupHandle_ != nullptr) {
+        return;
     }
-    return instance_;
+    cleanupHandle_ = ffrt::submit_h([this]() {
+        this->ExecuteCacheCleanup();
+    }, {}, {}, ffrt::task_attr().delay(CACHE_CLEANUP_INTERVAL_US).name("AnsCacheCleanup"));
+    if (cleanupHandle_ == nullptr) {
+        ANS_LOGE("Failed to submit cache cleanup task");
+        return;
+    }
+    ANS_LOGD("Cache cleanup timer started, interval=%{public}lld us",
+        static_cast<long long>(CACHE_CLEANUP_INTERVAL_US));
+}
+
+void NotificationPreferences::ExecuteCacheCleanup()
+{
+    size_t evicted = 0;
+    bool cacheEmpty = false;
+    {
+        std::lock_guard<ffrt::mutex> lock(preferenceMutex_);
+        evicted = preferencesInfo_.EvictExpiredBundleCache();
+        cacheEmpty = preferencesInfo_.IsBundleCacheEmpty();
+    }
+    if (evicted > 0) {
+        ANS_LOGI("Cache cleanup evicted %{public}zu expired entries", evicted);
+    }
+    {
+        std::lock_guard<ffrt::mutex> handleLock(cleanupHandleMutex_);
+        cleanupHandle_ = nullptr;
+    }
+    if (!cacheEmpty) {
+        StartCacheCleanupTimer();
+    } else {
+        ANS_LOGD("Cache is empty, stopping cleanup timer");
+    }
+}
+
+void NotificationPreferences::StopCacheCleanupTimer()
+{
+    std::lock_guard<ffrt::mutex> lock(cleanupHandleMutex_);
+    if (cleanupHandle_ != nullptr) {
+        ffrt::skip(cleanupHandle_);
+        cleanupHandle_ = nullptr;
+    }
 }
 
 ErrCode NotificationPreferences::AddNotificationSlots(
@@ -85,7 +158,7 @@ ErrCode NotificationPreferences::AddNotificationSlots(
     if (bundleOption == nullptr || bundleOption->GetBundleName().empty() || slots.empty()) {
         message.Message("Invalid param.");
         NotificationAnalyticsUtil::ReportModifyEvent(message);
-        return ERR_ANS_INVALID_PARAM;
+        return ERR_ANS_INNER_INVALID_PARAM;
     }
     std::lock_guard<ffrt::mutex> lock(preferenceMutex_);
     NotificationPreferencesInfo preferencesInfo = preferencesInfo_;
@@ -109,11 +182,12 @@ ErrCode NotificationPreferences::AddNotificationSlots(
         (!preferncesDB_->PutSlotsToDisturbeDB(bundleOption->GetBundleName(), bundleOption->GetUid(), slots))) {
         message.Message("put slot for to db failed.");
         NotificationAnalyticsUtil::ReportModifyEvent(message);
-        return ERR_ANS_PREFERENCES_NOTIFICATION_DB_OPERATION_FAILED;
+        return ERR_ANS_INNER_PREFERENCES_NOTIFICATION_DB_OPERATION_FAILED;
     }
 
     if (result == ERR_OK) {
         preferencesInfo_ = preferencesInfo;
+        StartCacheCleanupTimer();
     }
     return result;
 }
@@ -131,7 +205,7 @@ ErrCode NotificationPreferences::TimerCleanExperData()
     }
     userIds.push_back(ZERO_USERID);
     if (!preferncesDB_->TimerCleanExperData(userIds)) {
-        result = ERR_ANS_PREFERENCES_NOTIFICATION_DB_OPERATION_FAILED;
+        result = ERR_ANS_INNER_PREFERENCES_NOTIFICATION_DB_OPERATION_FAILED;
     }
 
     UpdateStatisticsAll();
@@ -145,7 +219,7 @@ ErrCode NotificationPreferences::CleanExperData(const int32_t userId)
     ErrCode result = ERR_OK;
 
     if (!preferncesDB_->CleanExperDbData(userId)) {
-        result = ERR_ANS_PREFERENCES_NOTIFICATION_DB_OPERATION_FAILED;
+        result = ERR_ANS_INNER_PREFERENCES_NOTIFICATION_DB_OPERATION_FAILED;
     }
 
     ANS_LOGD("NotificationPreferences::CleanExperData.result: %{public}d", result);
@@ -158,13 +232,14 @@ ErrCode NotificationPreferences::DeleteStatisticsByBundle(const int32_t userId,
     std::lock_guard<ffrt::mutex> lock(preferenceMutex_);
     ErrCode result = ERR_OK;
 
-    if (!preferncesDB_->DeleteStatisticsByBundle(userId, bundleName, packageId)) {
-        result = ERR_ANS_PREFERENCES_NOTIFICATION_DB_OPERATION_FAILED;
+    bool retUserId = preferncesDB_->DeleteStatisticsByBundle(userId, bundleName, packageId);
+    bool retZero = preferncesDB_->DeleteStatisticsByBundle(ZERO_USERID, bundleName, packageId);
+    if (!retUserId && !retZero) {
+        ANS_LOGI("DeleteStatisticsByBundle fail, uid: %{public}d", packageId);
+        result = ERR_ANS_INNER_PREFERENCES_NOTIFICATION_DB_OPERATION_FAILED;
         return result;
     }
-
     preferencesInfo_.RemoveNotificationStatisticsByBundle(packageId);
-    ANS_LOGI("NotificationPreferences::DeleteStatisticsByBundle.result: %{public}d", result);
     return result;
 }
 
@@ -172,7 +247,7 @@ ErrCode NotificationPreferences::QueryStatisticsByBundle(const sptr<Notification
     int32_t &recentCount, int64_t &lastTime)
 {
     if (!bundle) {
-        return ERR_ANS_INVALID_PARAM;
+        return ERR_ANS_INNER_INVALID_PARAM;
     }
     ErrCode result = ERR_OK;
     std::lock_guard<ffrt::mutex> lock(preferenceMutex_);
@@ -183,9 +258,10 @@ ErrCode NotificationPreferences::QueryStatisticsByBundle(const sptr<Notification
         return result;
     }
 
-    if (!preferncesDB_->QueryStatisticsByBundle(bundle->GetUid(), recentCount, lastTime)) {
+    int32_t tableUserId = ResolveStatisticsTableUserId(*bundle);
+    if (!preferncesDB_->QueryStatisticsByBundle(bundle->GetUid(), tableUserId, recentCount, lastTime)) {
         ANS_LOGE("NotificationPreferences::QueryStatisticsByBundle failed.");
-        result = ERR_ANS_PREFERENCES_NOTIFICATION_DB_OPERATION_FAILED;
+        result = ERR_ANS_INNER_PREFERENCES_NOTIFICATION_DB_OPERATION_FAILED;
         return result;
     }
     statistics.SetBundleOption(*bundle);
@@ -203,7 +279,7 @@ ErrCode NotificationPreferences::UpdateCustomTimeData(int64_t offsetMs)
     ErrCode result = ERR_OK;
 
     if (!preferncesDB_->UpdateCustomTimeDbData(offsetMs)) {
-        result = ERR_ANS_PREFERENCES_NOTIFICATION_DB_OPERATION_FAILED;
+        result = ERR_ANS_INNER_PREFERENCES_NOTIFICATION_DB_OPERATION_FAILED;
         return result;
     }
     preferencesInfo_.UpdateNotificationStatisticsTime(offsetMs);
@@ -217,7 +293,7 @@ ErrCode NotificationPreferences::DropStatisticsTable(const int32_t userId)
     ErrCode result = ERR_OK;
 
     if (!preferncesDB_->DropStatisticsTable(userId)) {
-        result = ERR_ANS_PREFERENCES_NOTIFICATION_DB_OPERATION_FAILED;
+        result = ERR_ANS_INNER_PREFERENCES_NOTIFICATION_DB_OPERATION_FAILED;
     }
 
     UpdateStatisticsAll();
@@ -231,7 +307,9 @@ void NotificationPreferences::UpdateStatisticsAll()
     for (auto &statistics : statisticsVec) {
         int32_t recentCount = 0;
         int64_t lastTime = 0;
-        if (!preferncesDB_->QueryStatisticsByBundle(statistics.GetBundleOption().GetUid(), recentCount, lastTime)) {
+        int32_t tableUserId = ResolveStatisticsTableUserId(statistics.GetBundleOption());
+        if (!preferncesDB_->QueryStatisticsByBundle(statistics.GetBundleOption().GetUid(),
+            tableUserId, recentCount, lastTime)) {
             ANS_LOGE("NotificationPreferences::QueryStatisticsByBundle failed.");
             return;
         }
@@ -251,7 +329,7 @@ ErrCode NotificationPreferences::PutNotificationStatistics(const int32_t userId,
     ANS_LOGD("NotificationPreferences::PutNotificationStatistics");
 
     if (bundleOption == nullptr || bundleOption->GetBundleName().empty()) {
-        return ERR_ANS_INVALID_PARAM;
+        return ERR_ANS_INNER_INVALID_PARAM;
     }
 
     std::lock_guard<ffrt::mutex> lock(preferenceMutex_);
@@ -259,7 +337,7 @@ ErrCode NotificationPreferences::PutNotificationStatistics(const int32_t userId,
 
     int64_t curTime = NotificationAnalyticsUtil::GetCurrentTime();
     if (!preferncesDB_->PutNotificationStatistics(userId, curTime, bundleOption)) {
-        result = ERR_ANS_PREFERENCES_NOTIFICATION_DB_OPERATION_FAILED;
+        result = ERR_ANS_INNER_PREFERENCES_NOTIFICATION_DB_OPERATION_FAILED;
         return result;
     }
     NotificationStatistics statistics;
@@ -276,7 +354,7 @@ ErrCode NotificationPreferences::PutNotificationStatistics(const int32_t userId,
 ErrCode NotificationPreferences::AddNotificationBundleProperty(const sptr<NotificationBundleOption> &bundleOption)
 {
     if (bundleOption == nullptr || bundleOption->GetBundleName().empty()) {
-        return ERR_ANS_INVALID_PARAM;
+        return ERR_ANS_INNER_INVALID_PARAM;
     }
     std::lock_guard<ffrt::mutex> lock(preferenceMutex_);
     NotificationPreferencesInfo preferencesInfo = preferencesInfo_;
@@ -285,8 +363,9 @@ ErrCode NotificationPreferences::AddNotificationBundleProperty(const sptr<Notifi
     ErrCode result = ERR_OK;
     if (preferncesDB_->PutBundlePropertyToDisturbeDB(bundleInfo)) {
         preferencesInfo_ = preferencesInfo;
+        StartCacheCleanupTimer();
     } else {
-        result = ERR_ANS_PREFERENCES_NOTIFICATION_DB_OPERATION_FAILED;
+        result = ERR_ANS_INNER_PREFERENCES_NOTIFICATION_DB_OPERATION_FAILED;
     }
     ANS_LOGD("AddNotificationBundleProperty.result: %{public}d", result);
     return result;
@@ -298,7 +377,7 @@ ErrCode NotificationPreferences::RemoveNotificationSlot(
     NOTIFICATION_HITRACE(HITRACE_TAG_NOTIFICATION);
     ANS_LOGD("%{public}s", __FUNCTION__);
     if (bundleOption == nullptr || bundleOption->GetBundleName().empty()) {
-        return ERR_ANS_INVALID_PARAM;
+        return ERR_ANS_INNER_INVALID_PARAM;
     }
     HaMetaMessage message = HaMetaMessage(EventSceneId::SCENE_5, EventBranchId::BRANCH_5);
     message.Message(bundleOption->GetBundleName() + "_" +std::to_string(bundleOption->GetUid()) +
@@ -314,11 +393,12 @@ ErrCode NotificationPreferences::RemoveNotificationSlot(
         NotificationAnalyticsUtil::ReportModifyEvent(message);
         ANS_LOGE("%{public}s_%{public}d, remove slot failed.",
             bundleOption->GetBundleName().c_str(), bundleOption->GetUid());
-        return ERR_ANS_PREFERENCES_NOTIFICATION_DB_OPERATION_FAILED;
+        return ERR_ANS_INNER_PREFERENCES_NOTIFICATION_DB_OPERATION_FAILED;
     }
 
     if (result == ERR_OK) {
         preferencesInfo_ = preferencesInfo;
+        StartCacheCleanupTimer();
     }
     ANS_LOGI("%{public}s_%{public}d, Remove slot successful.",
         bundleOption->GetBundleName().c_str(), bundleOption->GetUid());
@@ -329,7 +409,7 @@ ErrCode NotificationPreferences::RemoveNotificationAllSlots(const sptr<Notificat
 {
     ANS_LOGD("%{public}s", __FUNCTION__);
     if (bundleOption == nullptr || bundleOption->GetBundleName().empty()) {
-        return ERR_ANS_INVALID_PARAM;
+        return ERR_ANS_INNER_INVALID_PARAM;
     }
     HaMetaMessage message = HaMetaMessage(EventSceneId::SCENE_5, EventBranchId::BRANCH_3);
     message.Message(bundleOption->GetBundleName() + "_" +std::to_string(bundleOption->GetUid()));
@@ -341,13 +421,13 @@ ErrCode NotificationPreferences::RemoveNotificationAllSlots(const sptr<Notificat
         bundleInfo.RemoveAllSlots();
         preferencesInfo.SetBundleInfo(bundleInfo);
         if (!preferncesDB_->RemoveAllSlotsFromDisturbeDB(GenerateBundleKey(bundleOption), bundleOption->GetUid())) {
-            result = ERR_ANS_PREFERENCES_NOTIFICATION_DB_OPERATION_FAILED;
+            result = ERR_ANS_INNER_PREFERENCES_NOTIFICATION_DB_OPERATION_FAILED;
             message.ErrorCode(result).Append(" Db operation failed.");
             ANS_LOGE("%{public}s_%{public}d, Db operation failed.",
                 bundleOption->GetBundleName().c_str(), bundleOption->GetUid());
         }
     } else {
-        result = ERR_ANS_PREFERENCES_NOTIFICATION_BUNDLE_NOT_EXIST;
+        result = ERR_ANS_INNER_PREFERENCES_NOTIFICATION_BUNDLE_NOT_EXIST;
         message.ErrorCode(result).Append(" Notification bundle not exist.");
         ANS_LOGE("%{public}s_%{public}d, Notification bundle not exist.",
             bundleOption->GetBundleName().c_str(), bundleOption->GetUid());
@@ -355,6 +435,7 @@ ErrCode NotificationPreferences::RemoveNotificationAllSlots(const sptr<Notificat
 
     if (result == ERR_OK) {
         preferencesInfo_ = preferencesInfo;
+        StartCacheCleanupTimer();
         message.ErrorCode(result).Append(" Remove all slot successful.");
         ANS_LOGD("%{public}s_%{public}d, Remove all successful.",
             bundleOption->GetBundleName().c_str(), bundleOption->GetUid());
@@ -367,9 +448,13 @@ ErrCode NotificationPreferences::RemoveNotificationForBundle(const sptr<Notifica
 {
     ANS_LOGD("%{public}s", __FUNCTION__);
     if (bundleOption == nullptr || bundleOption->GetBundleName().empty()) {
-        return ERR_ANS_INVALID_PARAM;
+        return ERR_ANS_INNER_INVALID_PARAM;
     }
     std::lock_guard<ffrt::mutex> lock(preferenceMutex_);
+    if (preferncesDB_ == nullptr) {
+        ANS_LOGE("preferncesDB_ is null.");
+        return ERR_ANS_INNER_PREFERENCES_NOTIFICATION_DB_OPERATION_FAILED;
+    }
     NotificationPreferencesInfo preferencesInfo = preferencesInfo_;
 
     ErrCode result = ERR_OK;
@@ -378,21 +463,25 @@ ErrCode NotificationPreferences::RemoveNotificationForBundle(const sptr<Notifica
         sptr<NotificationRingtoneInfo> savedRingtoneInfo = new (std::nothrow) NotificationRingtoneInfo();
         if (savedRingtoneInfo != nullptr) {
             if (preferncesDB_->GetRingtoneInfoByBundle(bundleInfo, savedRingtoneInfo)) {
-                AdvancedNotificationService::GetInstance()->ReportRingtoneChanged(bundleOption,
-                    bundleInfo.GetRingtoneInfo(), NotificationConstant::RingtoneReportType::RINGTONE_REMOVE);
+                auto ansInstance = AdvancedNotificationService::GetInstance();
+                if (ansInstance != nullptr) {
+                    ansInstance->ReportRingtoneChanged(bundleOption,
+                        bundleInfo.GetRingtoneInfo(), NotificationConstant::RingtoneReportType::RINGTONE_REMOVE);
+                }
                 SystemSoundHelper::GetInstance()->RemoveCustomizedTone(savedRingtoneInfo);
             }
         }
         preferencesInfo.RemoveBundleInfo(bundleOption);
         if (!preferncesDB_->RemoveBundleFromDisturbeDB(GenerateBundleKey(bundleOption), bundleOption->GetUid())) {
-            result = ERR_ANS_PREFERENCES_NOTIFICATION_DB_OPERATION_FAILED;
+            result = ERR_ANS_INNER_PREFERENCES_NOTIFICATION_DB_OPERATION_FAILED;
         }
     } else {
-        result = ERR_ANS_PREFERENCES_NOTIFICATION_BUNDLE_NOT_EXIST;
+        result = ERR_ANS_INNER_PREFERENCES_NOTIFICATION_BUNDLE_NOT_EXIST;
     }
 
     if (result == ERR_OK) {
         preferencesInfo_ = preferencesInfo;
+        StartCacheCleanupTimer();
     }
 
     return result;
@@ -403,7 +492,7 @@ ErrCode NotificationPreferences::UpdateNotificationSlots(
 {
     ANS_LOGD("%{public}s", __FUNCTION__);
     if (bundleOption == nullptr || bundleOption->GetBundleName().empty() || slots.empty()) {
-        return ERR_ANS_INVALID_PARAM;
+        return ERR_ANS_INNER_INVALID_PARAM;
     }
     HaMetaMessage message = HaMetaMessage(EventSceneId::SCENE_5, EventBranchId::BRANCH_2)
         .BundleName(bundleOption->GetBundleName());
@@ -423,11 +512,12 @@ ErrCode NotificationPreferences::UpdateNotificationSlots(
         (!preferncesDB_->PutSlotsToDisturbeDB(bundleOption->GetBundleName(), bundleOption->GetUid(), slots))) {
         message.Message("Update put slot for to db failed.");
         NotificationAnalyticsUtil::ReportModifyEvent(message);
-        return ERR_ANS_PREFERENCES_NOTIFICATION_DB_OPERATION_FAILED;
+        return ERR_ANS_INNER_PREFERENCES_NOTIFICATION_DB_OPERATION_FAILED;
     }
 
     if (result == ERR_OK) {
         preferencesInfo_ = preferencesInfo;
+        StartCacheCleanupTimer();
     }
 
     return result;
@@ -439,7 +529,7 @@ ErrCode __attribute__((weak)) NotificationPreferences::GetNotificationSlot(
 {
     ANS_LOGD("%{public}s", __FUNCTION__);
     if (bundleOption == nullptr || bundleOption->GetBundleName().empty()) {
-        return ERR_ANS_INVALID_PARAM;
+        return ERR_ANS_INNER_INVALID_PARAM;
     }
 
     ErrCode result = ERR_OK;
@@ -447,11 +537,11 @@ ErrCode __attribute__((weak)) NotificationPreferences::GetNotificationSlot(
     std::lock_guard<ffrt::mutex> lock(preferenceMutex_);
     if (GetBundleInfo(preferencesInfo_, bundleOption, bundleInfo)) {
         if (!bundleInfo.GetSlot(type, slot)) {
-            result = ERR_ANS_PREFERENCES_NOTIFICATION_SLOT_TYPE_NOT_EXIST;
+            result = ERR_ANS_INNER_PREFERENCES_NOTIFICATION_SLOT_TYPE_NOT_EXIST;
         }
     } else {
         ANS_LOGW("bundle not exist");
-        result = ERR_ANS_PREFERENCES_NOTIFICATION_SLOT_TYPE_NOT_EXIST;
+        result = ERR_ANS_INNER_PREFERENCES_NOTIFICATION_SLOT_TYPE_NOT_EXIST;
     }
     ANS_LOGD("%{public}s status  = %{public}d ", __FUNCTION__, result);
     return result;
@@ -461,7 +551,7 @@ ErrCode NotificationPreferences::GetNotificationAllSlots(
     const sptr<NotificationBundleOption> &bundleOption, std::vector<sptr<NotificationSlot>> &slots)
 {
     if (bundleOption == nullptr || bundleOption->GetBundleName().empty()) {
-        return ERR_ANS_INVALID_PARAM;
+        return ERR_ANS_INNER_INVALID_PARAM;
     }
 
     ErrCode result = ERR_OK;
@@ -471,7 +561,7 @@ ErrCode NotificationPreferences::GetNotificationAllSlots(
         bundleInfo.GetAllSlots(slots);
     } else {
         ANS_LOGW("Notification bundle does not exsit.");
-        result = ERR_ANS_PREFERENCES_NOTIFICATION_BUNDLE_NOT_EXIST;
+        result = ERR_ANS_INNER_PREFERENCES_NOTIFICATION_BUNDLE_NOT_EXIST;
     }
 
     return result;
@@ -481,7 +571,7 @@ ErrCode NotificationPreferences::GetNotificationSlotsNumForBundle(
     const sptr<NotificationBundleOption> &bundleOption, uint64_t &num)
 {
     if (bundleOption == nullptr || bundleOption->GetBundleName().empty()) {
-        return ERR_ANS_INVALID_PARAM;
+        return ERR_ANS_INNER_INVALID_PARAM;
     }
 
     ErrCode result = ERR_OK;
@@ -490,34 +580,51 @@ ErrCode NotificationPreferences::GetNotificationSlotsNumForBundle(
     if (GetBundleInfo(preferencesInfo_, bundleOption, bundleInfo)) {
         num = static_cast<uint64_t>(bundleInfo.GetAllSlotsSize());
     } else {
-        result = ERR_ANS_PREFERENCES_NOTIFICATION_BUNDLE_NOT_EXIST;
+        result = ERR_ANS_INNER_PREFERENCES_NOTIFICATION_BUNDLE_NOT_EXIST;
     }
     return result;
 }
 
 ErrCode NotificationPreferences::GetNotificationSlotFlagsForBundle(
-    const sptr<NotificationBundleOption> &bundleOption, uint32_t &slotFlags)
+    const sptr<NotificationBundleOption> &bundleOption, uint32_t &slotFlags, int32_t notificationType)
 {
+    int32_t normalType = static_cast<int32_t>(NotificationConstant::SlotFlagsNotificationType::NOTIFICATION);
+    int32_t priorityType = static_cast<int32_t>(NotificationConstant::SlotFlagsNotificationType::PRIORITY_NOTIFICATION);
     if (bundleOption == nullptr || bundleOption->GetBundleName().empty()) {
-        return ERR_ANS_INVALID_PARAM;
+        return ERR_ANS_INNER_INVALID_PARAM;
+    }
+    if (notificationType != normalType && notificationType != priorityType) {
+        ANS_LOGE("Invalid notificationType.");
+        return ERR_ANS_INNER_INVALID_PARAM;
     }
 
-    return GetBundleProperty(bundleOption, BundleType::BUNDLE_SLOTFLGS_TYPE, slotFlags);
+    BundleType type = (notificationType == priorityType)
+        ? BundleType::BUNDLE_PRIORITY_SLOTFLGS_TYPE : BundleType::BUNDLE_SLOTFLGS_TYPE;
+    return GetBundleProperty(bundleOption, type, slotFlags);
 }
 
 
 ErrCode NotificationPreferences::SetNotificationSlotFlagsForBundle(
-    const sptr<NotificationBundleOption> &bundleOption, uint32_t slotFlags)
+    const sptr<NotificationBundleOption> &bundleOption, uint32_t slotFlags, int32_t notificationType)
 {
+    int32_t normalType = static_cast<int32_t>(NotificationConstant::SlotFlagsNotificationType::NOTIFICATION);
+    int32_t priorityType = static_cast<int32_t>(NotificationConstant::SlotFlagsNotificationType::PRIORITY_NOTIFICATION);
     if (bundleOption == nullptr || bundleOption->GetBundleName().empty()) {
-        return ERR_ANS_INVALID_PARAM;
+        return ERR_ANS_INNER_INVALID_PARAM;
+    }
+    if (notificationType != normalType && notificationType != priorityType) {
+        ANS_LOGE("Invalid notificationType.");
+        return ERR_ANS_INNER_INVALID_PARAM;
     }
 
+    BundleType type = (notificationType == priorityType)
+        ? BundleType::BUNDLE_PRIORITY_SLOTFLGS_TYPE : BundleType::BUNDLE_SLOTFLGS_TYPE;
     std::lock_guard<ffrt::mutex> lock(preferenceMutex_);
     NotificationPreferencesInfo preferencesInfo = preferencesInfo_;
-    ErrCode result = SetBundleProperty(preferencesInfo, bundleOption, BundleType::BUNDLE_SLOTFLGS_TYPE, slotFlags);
+    ErrCode result = SetBundleProperty(preferencesInfo, bundleOption, type, slotFlags);
     if (result == ERR_OK) {
         preferencesInfo_ = preferencesInfo;
+        StartCacheCleanupTimer();
     }
     return result;
 }
@@ -525,7 +632,7 @@ ErrCode NotificationPreferences::SetNotificationSlotFlagsForBundle(
 ErrCode NotificationPreferences::IsShowBadge(const sptr<NotificationBundleOption> &bundleOption, bool &enable)
 {
     if (bundleOption == nullptr || bundleOption->GetBundleName().empty()) {
-        return ERR_ANS_INVALID_PARAM;
+        return ERR_ANS_INNER_INVALID_PARAM;
     }
     return GetBundleProperty(bundleOption, BundleType::BUNDLE_SHOW_BADGE_TYPE, enable);
 }
@@ -533,13 +640,14 @@ ErrCode NotificationPreferences::IsShowBadge(const sptr<NotificationBundleOption
 ErrCode NotificationPreferences::SetShowBadge(const sptr<NotificationBundleOption> &bundleOption, const bool enable)
 {
     if (bundleOption == nullptr || bundleOption->GetBundleName().empty()) {
-        return ERR_ANS_INVALID_PARAM;
+        return ERR_ANS_INNER_INVALID_PARAM;
     }
     std::lock_guard<ffrt::mutex> lock(preferenceMutex_);
     NotificationPreferencesInfo preferencesInfo = preferencesInfo_;
     ErrCode result = SetBundleProperty(preferencesInfo, bundleOption, BundleType::BUNDLE_SHOW_BADGE_TYPE, enable);
     if (result == ERR_OK) {
         preferencesInfo_ = preferencesInfo;
+        StartCacheCleanupTimer();
     }
     return result;
 }
@@ -547,7 +655,7 @@ ErrCode NotificationPreferences::SetShowBadge(const sptr<NotificationBundleOptio
 ErrCode NotificationPreferences::GetImportance(const sptr<NotificationBundleOption> &bundleOption, int32_t &importance)
 {
     if (bundleOption == nullptr || bundleOption->GetBundleName().empty()) {
-        return ERR_ANS_INVALID_PARAM;
+        return ERR_ANS_INNER_INVALID_PARAM;
     }
 
     return GetBundleProperty(bundleOption, BundleType::BUNDLE_IMPORTANCE_TYPE, importance);
@@ -558,13 +666,14 @@ ErrCode NotificationPreferences::SetImportance(
     const sptr<NotificationBundleOption> &bundleOption, const int32_t &importance)
 {
     if (bundleOption == nullptr || bundleOption->GetBundleName().empty()) {
-        return ERR_ANS_INVALID_PARAM;
+        return ERR_ANS_INNER_INVALID_PARAM;
     }
     std::lock_guard<ffrt::mutex> lock(preferenceMutex_);
     NotificationPreferencesInfo preferencesInfo = preferencesInfo_;
     ErrCode result = SetBundleProperty(preferencesInfo, bundleOption, BundleType::BUNDLE_IMPORTANCE_TYPE, importance);
     if (result == ERR_OK) {
         preferencesInfo_ = preferencesInfo;
+        StartCacheCleanupTimer();
     }
     return result;
 }
@@ -573,7 +682,7 @@ ErrCode NotificationPreferences::GetTotalBadgeNums(
     const sptr<NotificationBundleOption> &bundleOption, int32_t &totalBadgeNum)
 {
     if (bundleOption == nullptr || bundleOption->GetBundleName().empty()) {
-        return ERR_ANS_INVALID_PARAM;
+        return ERR_ANS_INNER_INVALID_PARAM;
     }
     return GetBundleProperty(bundleOption, BundleType::BUNDLE_BADGE_TOTAL_NUM_TYPE, totalBadgeNum);
 }
@@ -582,13 +691,14 @@ ErrCode NotificationPreferences::SetTotalBadgeNums(
     const sptr<NotificationBundleOption> &bundleOption, const int32_t num)
 {
     if (bundleOption == nullptr || bundleOption->GetBundleName().empty()) {
-        return ERR_ANS_INVALID_PARAM;
+        return ERR_ANS_INNER_INVALID_PARAM;
     }
     std::lock_guard<ffrt::mutex> lock(preferenceMutex_);
     NotificationPreferencesInfo preferencesInfo = preferencesInfo_;
     ErrCode result = SetBundleProperty(preferencesInfo, bundleOption, BundleType::BUNDLE_BADGE_TOTAL_NUM_TYPE, num);
     if (result == ERR_OK) {
         preferencesInfo_ = preferencesInfo;
+        StartCacheCleanupTimer();
     }
     return result;
 }
@@ -597,7 +707,7 @@ ErrCode NotificationPreferences::GetNotificationsEnabledForBundle(
     const sptr<NotificationBundleOption> &bundleOption, NotificationConstant::SWITCH_STATE &state)
 {
     if (bundleOption == nullptr || bundleOption->GetBundleName().empty()) {
-        return ERR_ANS_INVALID_PARAM;
+        return ERR_ANS_INNER_INVALID_PARAM;
     }
     int32_t val = static_cast<int32_t>(NotificationConstant::SWITCH_STATE::SYSTEM_DEFAULT_OFF);
     ErrCode result = GetBundleProperty(bundleOption, BundleType::BUNDLE_ENABLE_NOTIFICATION_TYPE, val);
@@ -608,12 +718,28 @@ ErrCode NotificationPreferences::GetNotificationsEnabledForBundle(
     return ERR_OK;
 }
 
+ErrCode NotificationPreferences::GetBatchBundleEnableStates(
+    const std::vector<sptr<NotificationBundleOption>> &bundleOptions,
+    std::map<sptr<NotificationBundleOption>, NotificationConstant::SWITCH_STATE> &bundleStates)
+{
+    if (preferncesDB_ == nullptr) {
+        ANS_LOGE("preferences db instance is null.");
+        return ERR_ANS_INNER_PREFERENCES_NOTIFICATION_DB_OPERATION_FAILED;
+    }
+    std::lock_guard<ffrt::mutex> lock(preferenceMutex_);
+    if (!preferncesDB_->GetBundleEnableStatesFromDisturbeDB(bundleOptions, bundleStates)) {
+        ANS_LOGE("Batch query bundle enable states from DB failed.");
+        return ERR_ANS_INNER_PREFERENCES_NOTIFICATION_DB_OPERATION_FAILED;
+    }
+    return ERR_OK;
+}
+
 ErrCode NotificationPreferences::SetNotificationsEnabledForBundle(
     const sptr<NotificationBundleOption> &bundleOption, const NotificationConstant::SWITCH_STATE state)
 {
     NOTIFICATION_HITRACE(HITRACE_TAG_NOTIFICATION);
     if (bundleOption == nullptr || bundleOption->GetBundleName().empty()) {
-        return ERR_ANS_INVALID_PARAM;
+        return ERR_ANS_INNER_INVALID_PARAM;
     }
 
     std::lock_guard<ffrt::mutex> lock(preferenceMutex_);
@@ -622,6 +748,7 @@ ErrCode NotificationPreferences::SetNotificationsEnabledForBundle(
         BundleType::BUNDLE_ENABLE_NOTIFICATION_TYPE, static_cast<int32_t>(state));
     if (result == ERR_OK) {
         preferencesInfo_ = preferencesInfo;
+        StartCacheCleanupTimer();
 #ifdef DISTRIBUTED_FEATURE_MASTER
         if (state != NotificationConstant::SWITCH_STATE::SYSTEM_DEFAULT_OFF) {
             bool enable = (state == NotificationConstant::SWITCH_STATE::USER_MODIFIED_ON ||
@@ -640,13 +767,13 @@ ErrCode NotificationPreferences::SetNotificationsEnabledForBundle(
 ErrCode NotificationPreferences::GetNotificationsEnabled(const int32_t &userId, bool &enabled)
 {
     if (userId <= SUBSCRIBE_USER_INIT) {
-        return ERR_ANS_INVALID_PARAM;
+        return ERR_ANS_INNER_INVALID_PARAM;
     }
 
     ErrCode result = ERR_OK;
     std::lock_guard<ffrt::mutex> lock(preferenceMutex_);
     if (!preferencesInfo_.GetEnabledAllNotification(userId, enabled)) {
-        result = ERR_ANS_INVALID_PARAM;
+        result = ERR_ANS_INNER_INVALID_PARAM;
     }
     return result;
 }
@@ -654,18 +781,19 @@ ErrCode NotificationPreferences::GetNotificationsEnabled(const int32_t &userId, 
 ErrCode NotificationPreferences::SetNotificationsEnabled(const int32_t &userId, const bool &enabled)
 {
     if (userId <= SUBSCRIBE_USER_INIT) {
-        return ERR_ANS_INVALID_PARAM;
+        return ERR_ANS_INNER_INVALID_PARAM;
     }
     std::lock_guard<ffrt::mutex> lock(preferenceMutex_);
     NotificationPreferencesInfo preferencesInfo = preferencesInfo_;
     preferencesInfo.SetEnabledAllNotification(userId, enabled);
     ErrCode result = ERR_OK;
     if (!preferncesDB_->PutNotificationsEnabled(userId, enabled)) {
-        result = ERR_ANS_PREFERENCES_NOTIFICATION_DB_OPERATION_FAILED;
+        result = ERR_ANS_INNER_PREFERENCES_NOTIFICATION_DB_OPERATION_FAILED;
     }
 
     if (result == ERR_OK) {
         preferencesInfo_ = preferencesInfo;
+        StartCacheCleanupTimer();
     }
     return result;
 }
@@ -673,7 +801,7 @@ ErrCode NotificationPreferences::SetNotificationsEnabled(const int32_t &userId, 
 ErrCode NotificationPreferences::GetHasPoppedDialog(const sptr<NotificationBundleOption> &bundleOption, bool &hasPopped)
 {
     if (bundleOption == nullptr || bundleOption->GetBundleName().empty()) {
-        return ERR_ANS_INVALID_PARAM;
+        return ERR_ANS_INNER_INVALID_PARAM;
     }
     return GetBundleProperty(bundleOption, BundleType::BUNDLE_POPPED_DIALOG_TYPE, hasPopped);
 }
@@ -681,7 +809,7 @@ ErrCode NotificationPreferences::GetHasPoppedDialog(const sptr<NotificationBundl
 ErrCode NotificationPreferences::SetHasPoppedDialog(const sptr<NotificationBundleOption> &bundleOption, bool hasPopped)
 {
     if (bundleOption == nullptr) {
-        return ERR_ANS_INVALID_PARAM;
+        return ERR_ANS_INNER_INVALID_PARAM;
     }
     std::lock_guard<ffrt::mutex> lock(preferenceMutex_);
     NotificationPreferencesInfo preferencesInfo = preferencesInfo_;
@@ -689,6 +817,7 @@ ErrCode NotificationPreferences::SetHasPoppedDialog(const sptr<NotificationBundl
     result = SetBundleProperty(preferencesInfo, bundleOption, BundleType::BUNDLE_POPPED_DIALOG_TYPE, hasPopped);
     if (result == ERR_OK) {
         preferencesInfo_ = preferencesInfo;
+        StartCacheCleanupTimer();
     }
     return result;
 }
@@ -697,14 +826,14 @@ ErrCode NotificationPreferences::GetDoNotDisturbDate(const int32_t &userId,
     sptr<NotificationDoNotDisturbDate> &date)
 {
     if (userId <= SUBSCRIBE_USER_INIT) {
-        return ERR_ANS_INVALID_PARAM;
+        return ERR_ANS_INNER_INVALID_PARAM;
     }
 
     ErrCode result = ERR_OK;
     std::lock_guard<ffrt::mutex> lock(preferenceMutex_);
     NotificationPreferencesInfo preferencesInfo = preferencesInfo_;
     if (!preferencesInfo.GetDoNotDisturbDate(userId, date)) {
-        result = ERR_ANS_INVALID_PARAM;
+        result = ERR_ANS_INNER_INVALID_PARAM;
     }
     return result;
 }
@@ -714,7 +843,7 @@ ErrCode NotificationPreferences::SetDoNotDisturbDate(const int32_t &userId,
 {
     ANS_LOGE("called");
     if (userId <= SUBSCRIBE_USER_INIT) {
-        return ERR_ANS_INVALID_PARAM;
+        return ERR_ANS_INNER_INVALID_PARAM;
     }
     std::lock_guard<ffrt::mutex> lock(preferenceMutex_);
     NotificationPreferencesInfo preferencesInfo = preferencesInfo_;
@@ -722,11 +851,12 @@ ErrCode NotificationPreferences::SetDoNotDisturbDate(const int32_t &userId,
 
     ErrCode result = ERR_OK;
     if (!preferncesDB_->PutDoNotDisturbDate(userId, date)) {
-        result = ERR_ANS_PREFERENCES_NOTIFICATION_DB_OPERATION_FAILED;
+        result = ERR_ANS_INNER_PREFERENCES_NOTIFICATION_DB_OPERATION_FAILED;
     }
 
     if (result == ERR_OK) {
         preferencesInfo_ = preferencesInfo;
+        StartCacheCleanupTimer();
     }
     return result;
 }
@@ -738,7 +868,7 @@ ErrCode NotificationPreferences::AddDoNotDisturbProfiles(
     for (auto profile : profiles) {
         if (profile == nullptr) {
             ANS_LOGE("The profile is nullptr.");
-            return ERR_ANS_INVALID_PARAM;
+            return ERR_ANS_INNER_INVALID_PARAM;
         }
         auto trustList = profile->GetProfileTrustList();
         for (auto& bundleInfo : trustList) {
@@ -754,12 +884,13 @@ ErrCode NotificationPreferences::AddDoNotDisturbProfiles(
     preferencesInfo.AddDoNotDisturbProfiles(userId, profiles);
     if (preferncesDB_ == nullptr) {
         ANS_LOGE("The prefernces db is nullptr.");
-        return ERR_ANS_SERVICE_NOT_READY;
+        return ERR_ANS_INNER_SERVICE_NOT_READY;
     }
     if (!preferncesDB_->AddDoNotDisturbProfiles(userId, profiles)) {
-        return ERR_ANS_PREFERENCES_NOTIFICATION_DB_OPERATION_FAILED;
+        return ERR_ANS_INNER_PREFERENCES_NOTIFICATION_DB_OPERATION_FAILED;
     }
     preferencesInfo_ = preferencesInfo;
+    StartCacheCleanupTimer();
     return ERR_OK;
 }
 
@@ -800,7 +931,7 @@ ErrCode NotificationPreferences::RemoveDoNotDisturbProfiles(
     for (auto profile : profiles) {
         if (profile == nullptr) {
             ANS_LOGE("The profile is nullptr.");
-            return ERR_ANS_INVALID_PARAM;
+            return ERR_ANS_INNER_INVALID_PARAM;
         }
     }
     std::lock_guard<ffrt::mutex> lock(preferenceMutex_);
@@ -808,70 +939,41 @@ ErrCode NotificationPreferences::RemoveDoNotDisturbProfiles(
     preferencesInfo.RemoveDoNotDisturbProfiles(userId, profiles);
     if (preferncesDB_ == nullptr) {
         ANS_LOGE("The prefernces db is nullptr.");
-        return ERR_ANS_SERVICE_NOT_READY;
+        return ERR_ANS_INNER_SERVICE_NOT_READY;
     }
     if (!preferncesDB_->RemoveDoNotDisturbProfiles(userId, profiles)) {
-        return ERR_ANS_PREFERENCES_NOTIFICATION_DB_OPERATION_FAILED;
+        return ERR_ANS_INNER_PREFERENCES_NOTIFICATION_DB_OPERATION_FAILED;
     }
     preferencesInfo_ = preferencesInfo;
+    StartCacheCleanupTimer();
     return ERR_OK;
 }
 
-void NotificationPreferences::UpdateProfilesUtil(std::vector<NotificationBundleOption>& trustList,
-    const std::vector<NotificationBundleOption> bundleList)
+bool NotificationPreferences::BuildCloneSlotInfo(const NotificationCloneBundleInfo& cloneBundleInfo,
+    NotificationPreferencesInfo::BundleInfo& bundleInfo,
+    std::vector<sptr<NotificationSlot>>& slots)
 {
-    for (auto& item : bundleList) {
-        bool exit = false;
-        for (auto& bundle: trustList) {
-            if (item.GetUid() == bundle.GetUid()) {
-                exit = true;
-                break;
-            }
+    for (auto& cloneSlot : cloneBundleInfo.GetSlotInfo()) {
+        sptr<NotificationSlot> slotInfo = new (std::nothrow) NotificationSlot(cloneSlot.slotType_);
+        if (slotInfo == nullptr) {
+            return false;
         }
-        if (!exit) {
-            trustList.push_back(item);
-        }
+        uint32_t slotFlags = bundleInfo.GetSlotFlags();
+        auto configSlotReminderMode = DelayedSingleton<NotificationConfigParse>::GetInstance()->
+            GetConfigSlotReminderModeByType(slotInfo->GetType());
+        slotInfo->SetReminderModeByType(configSlotReminderMode & slotFlags,
+            static_cast<int32_t>(NotificationConstant::SlotFlagsNotificationType::NOTIFICATION));
+#ifdef ANS_FEATURE_PRIORITY_NOTIFICATION
+        slotInfo->SetReminderModeByType(configSlotReminderMode & bundleInfo.GetPrioritySlotFlags(),
+            static_cast<int32_t>(NotificationConstant::SlotFlagsNotificationType::PRIORITY_NOTIFICATION));
+#endif
+        slotInfo->SetEnable(cloneSlot.enable_);
+        slotInfo->SetForceControl(cloneSlot.isForceControl_);
+        slotInfo->SetAuthorizedStatus(cloneSlot.GetAuthStaus());
+        slots.push_back(slotInfo);
+        bundleInfo.SetSlot(slotInfo);
     }
-}
-
-ErrCode NotificationPreferences::UpdateDoNotDisturbProfiles(int32_t userId, int64_t profileId,
-    const std::string& name, const std::vector<NotificationBundleOption>& bundleList)
-{
-    ANS_LOGD("called, update Profile %{public}d %{public}s %{public}zu",
-        userId, std::to_string(profileId).c_str(), bundleList.size());
-    if (bundleList.empty()) {
-        return ERR_ANS_INVALID_PARAM;
-    }
-
-    sptr<NotificationDoNotDisturbProfile> profile = new (std::nothrow) NotificationDoNotDisturbProfile();
-    if (profile == nullptr) {
-        ANS_LOGE("profile is nullptr");
-        return ERR_ANS_INVALID_PARAM;
-    }
-    std::lock_guard<ffrt::mutex> lock(preferenceMutex_);
-    NotificationPreferencesInfo preferencesInfo = preferencesInfo_;
-    if (preferencesInfo.GetDoNotDisturbProfiles(profileId, userId, profile)) {
-        auto trustList = profile->GetProfileTrustList();
-        UpdateProfilesUtil(trustList, bundleList);
-        profile->SetProfileTrustList(trustList);
-    } else {
-        profile->SetProfileId(profileId);
-        profile->SetProfileName(name);
-        profile->SetProfileTrustList(bundleList);
-    }
-    ANS_LOGI("Update profile %{public}d %{public}s %{public}zu",
-        userId, std::to_string(profile->GetProfileId()).c_str(),
-        profile->GetProfileTrustList().size());
-    preferencesInfo.AddDoNotDisturbProfiles(userId, {profile});
-    if (preferncesDB_ == nullptr) {
-        ANS_LOGE("The prefernces db is nullptr.");
-        return ERR_ANS_SERVICE_NOT_READY;
-    }
-    if (!preferncesDB_->AddDoNotDisturbProfiles(userId, {profile})) {
-        return ERR_ANS_PREFERENCES_NOTIFICATION_DB_OPERATION_FAILED;
-    }
-    preferencesInfo_ = preferencesInfo;
-    return ERR_OK;
+    return true;
 }
 
 void NotificationPreferences::UpdateCloneBundleInfo(int32_t userId,
@@ -897,43 +999,44 @@ void NotificationPreferences::UpdateCloneBundleInfo(int32_t userId,
     bundleInfo.SetEnableNotification(cloneBundleInfo.GetEnableNotification());
     /* update property to db */
     if (!preferncesDB_->UpdateBundlePropertyToDisturbeDB(userId, bundleInfo)) {
-        ANS_LOGW("Clone bundle info failed %{public}s.", cloneBundleInfo.Dump().c_str());
+        ANS_LOGW("Clone bundle info failed %{public}s %{public}d %{public}d.", cloneBundleInfo.GetBundleName().c_str(),
+            cloneBundleInfo.GetUid(), cloneBundleInfo.GetAppIndex());
         return;
     }
 
     if (SaveBundleProperty(bundleInfo, bundleOption,
         BundleType::BUNDLE_SLOTFLGS_TYPE, cloneBundleInfo.GetSlotFlags()) != ERR_OK) {
-        ANS_LOGW("Clone bundle slot info %{public}s.", cloneBundleInfo.Dump().c_str());
+        ANS_LOGW("Clone bundle slot info %{public}s %{public}d %{public}d.", cloneBundleInfo.GetBundleName().c_str(),
+            cloneBundleInfo.GetUid(), cloneBundleInfo.GetAppIndex());
         return;
     }
+#ifdef ANS_FEATURE_PRIORITY_NOTIFICATION
+    if (SaveBundleProperty(bundleInfo, bundleOption,
+        BundleType::BUNDLE_PRIORITY_SLOTFLGS_TYPE, cloneBundleInfo.GetPrioritySlotFlags()) != ERR_OK) {
+        ANS_LOGW("Clone bundle priority slot info %{public}s %{public}d %{public}d.",
+            cloneBundleInfo.GetBundleName().c_str(), cloneBundleInfo.GetUid(), cloneBundleInfo.GetAppIndex());
+        return;
+    }
+#endif
     preferencesInfo.SetBundleInfo(bundleInfo);
 
     /* update slot info */
     std::vector<sptr<NotificationSlot>> slots;
-    for (auto& cloneSlot : cloneBundleInfo.GetSlotInfo()) {
-        sptr<NotificationSlot> slotInfo = new (std::nothrow) NotificationSlot(cloneSlot.slotType_);
-        if (slotInfo == nullptr) {
-            return;
-        }
-        uint32_t slotFlags = bundleInfo.GetSlotFlags();
-        auto configSlotReminderMode = DelayedSingleton<NotificationConfigParse>::GetInstance()->
-            GetConfigSlotReminderModeByType(slotInfo->GetType());
-        slotInfo->SetReminderMode(configSlotReminderMode & slotFlags);
-        slotInfo->SetEnable(cloneSlot.enable_);
-        slotInfo->SetForceControl(cloneSlot.isForceControl_);
-        slotInfo->SetAuthorizedStatus(cloneSlot.GetAuthStaus());
-        slots.push_back(slotInfo);
-        bundleInfo.SetSlot(slotInfo);
+    if (!BuildCloneSlotInfo(cloneBundleInfo, bundleInfo, slots)) {
+        return;
     }
 
     if (!preferncesDB_->UpdateBundleSlotToDisturbeDB(userId, cloneBundleInfo.GetBundleName(),
         cloneBundleInfo.GetUid(), slots)) {
-        ANS_LOGW("Clone bundle slot failed %{public}s.", cloneBundleInfo.Dump().c_str());
+        ANS_LOGW("Clone bundle slot failed %{public}s %{public}d %{public}d.", cloneBundleInfo.GetBundleName().c_str(),
+            cloneBundleInfo.GetUid(), cloneBundleInfo.GetAppIndex());
         preferencesInfo_ = preferencesInfo;
+        StartCacheCleanupTimer();
         return;
     }
     preferencesInfo.SetBundleInfo(bundleInfo);
     preferencesInfo_ = preferencesInfo;
+    StartCacheCleanupTimer();
 }
 
 void NotificationPreferences::GetLocalDistributedBundles(const std::string& deviceType, int32_t userId,
@@ -960,8 +1063,8 @@ void NotificationPreferences::GetAllCloneBundlesInfo(int32_t dbUserId, int32_t u
     }
     preferncesDB_->ParseBundleFromDistureDB(preferencesInfo, bundlesMap, dbUserId);
     preferencesInfo.GetAllCloneBundlesInfo(dbUserId, userId, bundlesMap, cloneBundles);
-    preferncesDB_->GetDistributedEnabledForClone(userId, cloneBundles);
     preferencesInfo_ = preferencesInfo;
+    StartCacheCleanupTimer();
 }
 
 void NotificationPreferences::GetAllAncoBundlesInfo(int32_t dbUserId, int32_t userId,
@@ -1109,12 +1212,12 @@ ErrCode NotificationPreferences::GetLiveViewConfigVersion(int32_t& version)
     std::lock_guard<ffrt::mutex> lock(preferenceMutex_);
     if (preferncesDB_ == nullptr) {
         ANS_LOGE("the prefernces db is nullptr");
-        return ERR_ANS_PREFERENCES_NOTIFICATION_DB_OPERATION_FAILED;
+        return ERR_ANS_INNER_PREFERENCES_NOTIFICATION_DB_OPERATION_FAILED;
     }
     if (preferncesDB_->GetLiveViewConfigVersion(version)) {
         return ERR_OK;
     }
-    return ERR_ANS_PREFERENCES_NOTIFICATION_DB_OPERATION_FAILED;
+    return ERR_ANS_INNER_PREFERENCES_NOTIFICATION_DB_OPERATION_FAILED;
 }
 
 bool NotificationPreferences::SetLiveViewConfigVersion(const int32_t& version)
@@ -1132,12 +1235,12 @@ ErrCode NotificationPreferences::GetLiveViewRebuildFlag(std::string& flag, int32
     std::lock_guard<ffrt::mutex> lock(preferenceMutex_);
     if (preferncesDB_ == nullptr) {
         ANS_LOGE("the prefernces db is nullptr");
-        return ERR_ANS_PREFERENCES_NOTIFICATION_DB_OPERATION_FAILED;
+        return ERR_ANS_INNER_PREFERENCES_NOTIFICATION_DB_OPERATION_FAILED;
     }
     if (preferncesDB_->GetLiveViewRebuildFlag(flag, userId)) {
         return ERR_OK;
     }
-    return ERR_ANS_PREFERENCES_NOTIFICATION_DB_OPERATION_FAILED;
+    return ERR_ANS_INNER_PREFERENCES_NOTIFICATION_DB_OPERATION_FAILED;
 }
 
 bool NotificationPreferences::SetLiveViewRebuildFlag(int32_t userId)
@@ -1160,20 +1263,13 @@ bool NotificationPreferences::RemoveLiveViewRebuildFlag(int32_t userId)
     return preferncesDB_->RemoveLiveViewRebuildFlag(userId);
 }
 
-void NotificationPreferences::GetDoNotDisturbProfileListByUserId(int32_t userId,
-    std::vector<sptr<NotificationDoNotDisturbProfile>> &profiles)
-{
-    std::lock_guard<ffrt::mutex> lock(preferenceMutex_);
-    preferencesInfo_.GetAllDoNotDisturbProfiles(userId, profiles);
-}
-
 ErrCode NotificationPreferences::GetAllNotificationEnabledBundlesInner(
     std::vector<NotificationBundleOption> &bundleOption, const int32_t userId)
 {
     ANS_LOGD("called");
     std::lock_guard<ffrt::mutex> lock(preferenceMutex_);
     if (preferncesDB_ == nullptr) {
-        return ERR_ANS_SERVICE_NOT_READY;
+        return ERR_ANS_INNER_SERVICE_NOT_READY;
     }
     bool Isuccess = false;
     if (userId == SUBSCRIBE_USER_INIT) {
@@ -1182,7 +1278,7 @@ ErrCode NotificationPreferences::GetAllNotificationEnabledBundlesInner(
         Isuccess = preferncesDB_->GetAllNotificationEnabledBundles(bundleOption, userId);
     }
     if (!Isuccess) {
-        return ERR_ANS_PREFERENCES_NOTIFICATION_DB_OPERATION_FAILED;
+        return ERR_ANS_INNER_PREFERENCES_NOTIFICATION_DB_OPERATION_FAILED;
     }
     return ERR_OK;
 }
@@ -1198,17 +1294,44 @@ ErrCode NotificationPreferences::GetAllNotificationEnabledBundles(
     ANS_LOGD("called");
     if (!OsAccountManagerHelper::GetInstance().CheckUserExists(userId)) {
         ANS_LOGE("Check user exists failed.");
-        return ERR_ANS_GET_ACTIVE_USER_FAILED;
+        return ERR_ANS_INNER_GET_ACTIVE_USER_FAILED;
     }
     return GetAllNotificationEnabledBundlesInner(bundleOption, userId);
+}
+
+bool __attribute__((weak)) NotificationPreferences::GetEnabledForBundleSlots(
+    const std::vector<sptr<NotificationBundleOption>> &bundleOptions,
+    int32_t slotType,
+    std::map<sptr<NotificationBundleOption>, bool> &slotEnabled,
+    int32_t userId)
+{
+    ANS_LOGD("called");
+    std::lock_guard<ffrt::mutex> lock(preferenceMutex_);
+    if (preferncesDB_ == nullptr) {
+        return false;
+    }
+    return preferncesDB_->GetEnabledForBundleSlots(bundleOptions, slotType, slotEnabled, userId);
+}
+
+bool __attribute__((weak)) NotificationPreferences::GetShowBadgeEnabledForBundles(
+    const std::vector<sptr<NotificationBundleOption>> &bundleOptions,
+    std::map<sptr<NotificationBundleOption>, bool> &bundleEnable, int32_t userId)
+{
+    ANS_LOGD("called");
+    std::lock_guard<ffrt::mutex> lock(preferenceMutex_);
+    if (preferncesDB_ == nullptr) {
+        return false;
+    }
+    return preferncesDB_->GetShowBadgeEnabledForBundles(bundleOptions, bundleEnable, userId);
 }
 
 ErrCode NotificationPreferences::ClearNotificationInRestoreFactorySettings()
 {
     ErrCode result = ERR_OK;
     std::lock_guard<ffrt::mutex> lock(preferenceMutex_);
+    StopCacheCleanupTimer();
     if (!preferncesDB_->RemoveAllDataFromDisturbeDB()) {
-        result = ERR_ANS_PREFERENCES_NOTIFICATION_DB_OPERATION_FAILED;
+        result = ERR_ANS_INNER_PREFERENCES_NOTIFICATION_DB_OPERATION_FAILED;
     }
 
     if (result == ERR_OK) {
@@ -1222,7 +1345,7 @@ ErrCode NotificationPreferences::GetDoNotDisturbProfile(
 {
     std::lock_guard<ffrt::mutex> lock(preferenceMutex_);
     if (!preferencesInfo_.GetDoNotDisturbProfiles(profileId, userId, profile)) {
-        return ERR_ANS_NO_PROFILE_TEMPLATE;
+        return ERR_ANS_INNER_NO_PROFILE_TEMPLATE;
     }
     return ERR_OK;
 }
@@ -1266,6 +1389,7 @@ void NotificationPreferences::RemoveDoNotDisturbProfileTrustList(
         return;
     }
     preferencesInfo_ = preferencesInfo;
+    StartCacheCleanupTimer();
 }
 
 ErrCode NotificationPreferences::CheckSlotForCreateSlot(const sptr<NotificationBundleOption> &bundleOption,
@@ -1273,7 +1397,7 @@ ErrCode NotificationPreferences::CheckSlotForCreateSlot(const sptr<NotificationB
 {
     if (slot == nullptr) {
         ANS_LOGE("Notification slot is nullptr.");
-        return ERR_ANS_PREFERENCES_NOTIFICATION_SLOT_NOT_EXIST;
+        return ERR_ANS_INNER_PREFERENCES_NOTIFICATION_SLOT_NOT_EXIST;
     }
 
     NotificationPreferencesInfo::BundleInfo bundleInfo;
@@ -1302,11 +1426,11 @@ ErrCode NotificationPreferences::CheckSlotForRemoveSlot(const sptr<NotificationB
             preferencesInfo.SetBundleInfo(bundleInfo);
         } else {
             ANS_LOGE("Notification slot type does not exsited.");
-            result = ERR_ANS_PREFERENCES_NOTIFICATION_SLOT_TYPE_NOT_EXIST;
+            result = ERR_ANS_INNER_PREFERENCES_NOTIFICATION_SLOT_TYPE_NOT_EXIST;
         }
     } else {
         ANS_LOGW("Notification bundle does not exsit.");
-        result = ERR_ANS_PREFERENCES_NOTIFICATION_BUNDLE_NOT_EXIST;
+        result = ERR_ANS_INNER_PREFERENCES_NOTIFICATION_BUNDLE_NOT_EXIST;
     }
     return result;
 }
@@ -1316,7 +1440,7 @@ ErrCode NotificationPreferences::CheckSlotForUpdateSlot(const sptr<NotificationB
 {
     if (slot == nullptr) {
         ANS_LOGE("Notification slot is nullptr.");
-        return ERR_ANS_INVALID_PARAM;
+        return ERR_ANS_INNER_INVALID_PARAM;
     }
 
     ErrCode result = ERR_OK;
@@ -1329,11 +1453,11 @@ ErrCode NotificationPreferences::CheckSlotForUpdateSlot(const sptr<NotificationB
             preferencesInfo.SetBundleInfo(bundleInfo);
         } else {
             ANS_LOGE("Notification slot type does not exist.");
-            result = ERR_ANS_PREFERENCES_NOTIFICATION_SLOT_TYPE_NOT_EXIST;
+            result = ERR_ANS_INNER_PREFERENCES_NOTIFICATION_SLOT_TYPE_NOT_EXIST;
         }
     } else {
         ANS_LOGW("Notification bundle does not exsit.");
-        result = ERR_ANS_PREFERENCES_NOTIFICATION_BUNDLE_NOT_EXIST;
+        result = ERR_ANS_INNER_PREFERENCES_NOTIFICATION_BUNDLE_NOT_EXIST;
     }
 
     return result;
@@ -1362,6 +1486,22 @@ ErrCode NotificationPreferences::SetBundleProperty(NotificationPreferencesInfo &
 }
 
 template <typename T>
+bool NotificationPreferences::SaveEnableNotificationState(
+    NotificationPreferencesInfo::BundleInfo &bundleInfo, const T &value)
+{
+    NotificationConstant::SWITCH_STATE state = static_cast<NotificationConstant::SWITCH_STATE>(value);
+    bundleInfo.SetEnableNotification(state);
+    bool storeDBResult = preferncesDB_->PutNotificationsEnabledForBundle(bundleInfo, state);
+    if (storeDBResult) {
+        if (state == NotificationConstant::SWITCH_STATE::SYSTEM_DEFAULT_ON ||
+            state == NotificationConstant::SWITCH_STATE::USER_MODIFIED_ON) {
+            SetDistributedEnabledForBundle(bundleInfo);
+        }
+    }
+    return storeDBResult;
+}
+
+template <typename T>
 ErrCode NotificationPreferences::SaveBundleProperty(NotificationPreferencesInfo::BundleInfo &bundleInfo,
     const sptr<NotificationBundleOption> &bundleOption, const BundleType &type, const T &value)
 {
@@ -1381,15 +1521,7 @@ ErrCode NotificationPreferences::SaveBundleProperty(NotificationPreferencesInfo:
             storeDBResult = preferncesDB_->PutShowBadge(bundleInfo, value);
             break;
         case BundleType::BUNDLE_ENABLE_NOTIFICATION_TYPE:
-            state = static_cast<NotificationConstant::SWITCH_STATE>(value);
-            bundleInfo.SetEnableNotification(state);
-            storeDBResult = preferncesDB_->PutNotificationsEnabledForBundle(bundleInfo, state);
-            if (storeDBResult) {
-                if (state == NotificationConstant::SWITCH_STATE::SYSTEM_DEFAULT_ON ||
-                    state == NotificationConstant::SWITCH_STATE::USER_MODIFIED_ON) {
-                    SetDistributedEnabledForBundle(bundleInfo);
-                }
-            }
+            storeDBResult = SaveEnableNotificationState(bundleInfo, value);
             break;
         case BundleType::BUNDLE_POPPED_DIALOG_TYPE:
             ANS_LOGI("Into BUNDLE_POPPED_DIALOG_TYPE:SetHasPoppedDialog.");
@@ -1401,6 +1533,11 @@ ErrCode NotificationPreferences::SaveBundleProperty(NotificationPreferencesInfo:
             bundleInfo.SetSlotFlags(value);
             storeDBResult = preferncesDB_->PutSlotFlags(bundleInfo, value);
             break;
+        case BundleType::BUNDLE_PRIORITY_SLOTFLGS_TYPE:
+            ANS_LOGI("Into BUNDLE_PRIORITY_SLOTFLGS_TYPE:SetPrioritySlotFlags.");
+            bundleInfo.SetPrioritySlotFlags(value);
+            storeDBResult = preferncesDB_->PutPrioritySlotFlags(bundleInfo, value);
+            break;
         case BundleType::BUNDLE_EXTENSION_SUBSCRIPTION_ENABLED_TYPE:
             state = static_cast<NotificationConstant::SWITCH_STATE>(value);
             bundleInfo.SetExtensionSubscriptionEnabled(state);
@@ -1409,7 +1546,7 @@ ErrCode NotificationPreferences::SaveBundleProperty(NotificationPreferencesInfo:
         default:
             break;
     }
-    return storeDBResult ? ERR_OK : ERR_ANS_PREFERENCES_NOTIFICATION_DB_OPERATION_FAILED;
+    return storeDBResult ? ERR_OK : ERR_ANS_INNER_PREFERENCES_NOTIFICATION_DB_OPERATION_FAILED;
 }
 
 template <typename T>
@@ -1441,16 +1578,20 @@ ErrCode NotificationPreferences::GetBundleProperty(
                 value = bundleInfo.GetSlotFlags();
                 ANS_LOGD("Into BUNDLE_SLOTFLGS_TYPE:GetSlotFlags.");
                 break;
+            case BundleType::BUNDLE_PRIORITY_SLOTFLGS_TYPE:
+                value = bundleInfo.GetPrioritySlotFlags();
+                ANS_LOGD("Into BUNDLE_PRIORITY_SLOTFLGS_TYPE:GetPrioritySlotFlags.");
+                break;
             case BundleType::BUNDLE_EXTENSION_SUBSCRIPTION_ENABLED_TYPE:
                 value = static_cast<int32_t>(bundleInfo.GetExtensionSubscriptionEnabled());
                 break;
             default:
-                result = ERR_ANS_INVALID_PARAM;
+                result = ERR_ANS_INNER_INVALID_PARAM;
                 break;
         }
     } else {
         ANS_LOGW("Notification bundle does not exsit.");
-        result = ERR_ANS_PREFERENCES_NOTIFICATION_BUNDLE_NOT_EXIST;
+        result = ERR_ANS_INNER_PREFERENCES_NOTIFICATION_BUNDLE_NOT_EXIST;
     }
     return result;
 }
@@ -1464,26 +1605,33 @@ ErrCode NotificationPreferences::GetTemplateSupported(const std::string& templat
 {
     if (templateName.length() == 0) {
         ANS_LOGE("template name is null.");
-        return ERR_ANS_INVALID_PARAM;
+        return ERR_ANS_INNER_INVALID_PARAM;
+    }
+    if (templateName.size() > static_cast<size_t>(STR_MAX_SIZE)) {
+        ANS_LOGE("template name too long: %{public}zu", templateName.size());
+        return ERR_ANS_INNER_INVALID_PARAM;
     }
 
     std::ifstream inFile;
-    inFile.open(DEFAULT_TEMPLATE_PATH.c_str(), std::ios::in);
+    inFile.open(DEFAULT_TEMPLATE_PATH.c_str(), std::ios::in | std::ios::ate);
     if (!inFile.is_open()) {
         ANS_LOGE("read template config error.");
-        return ERR_ANS_PREFERENCES_NOTIFICATION_READ_TEMPLATE_CONFIG_FAILED;
+        return ERR_ANS_INNER_PREFERENCES_NOTIFICATION_READ_TEMPLATE_CONFIG_FAILED;
     }
-
-    nlohmann::json jsonObj;
-    inFile >> jsonObj;
-    if (jsonObj.is_null() || !jsonObj.is_object()) {
-        ANS_LOGE("Invalid JSON object");
-        return ERR_ANS_PREFERENCES_NOTIFICATION_READ_TEMPLATE_CONFIG_FAILED;
-    }
-    if (jsonObj.is_discarded()) {
-        ANS_LOGE("template json discarded error.");
+    std::streampos fileSize = inFile.tellg();
+    if (fileSize < 0 || static_cast<size_t>(fileSize) > MAX_TEMPLATE_FILE_SIZE) {
+        ANS_LOGE("template file size invalid: %{public}lld", static_cast<long long>(fileSize));
         inFile.close();
-        return ERR_ANS_PREFERENCES_NOTIFICATION_READ_TEMPLATE_CONFIG_FAILED;
+        return ERR_ANS_INNER_PREFERENCES_NOTIFICATION_READ_TEMPLATE_CONFIG_FAILED;
+    }
+    inFile.seekg(0, std::ios::beg);
+
+    std::string fileContent((std::istreambuf_iterator<char>(inFile)), std::istreambuf_iterator<char>());
+    inFile.close();
+    nlohmann::json jsonObj = nlohmann::json::parse(fileContent, nullptr, false);
+    if (jsonObj.is_null() || !jsonObj.is_object() || jsonObj.is_discarded()) {
+        ANS_LOGE("Invalid template JSON object");
+        return ERR_ANS_INNER_PREFERENCES_NOTIFICATION_READ_TEMPLATE_CONFIG_FAILED;
     }
 
     if (jsonObj.contains(templateName)) {
@@ -1491,7 +1639,6 @@ ErrCode NotificationPreferences::GetTemplateSupported(const std::string& templat
     }
 
     jsonObj.clear();
-    inFile.close();
     return ERR_OK;
 }
 
@@ -1500,7 +1647,7 @@ ErrCode NotificationPreferences::SetDistributedEnabledByBundle(const sptr<Notifi
 {
     ANS_LOGD("%{public}s", __FUNCTION__);
     if (bundleOption == nullptr || bundleOption->GetBundleName().empty()) {
-        return ERR_ANS_INVALID_PARAM;
+        return ERR_ANS_INNER_INVALID_PARAM;
     }
 
     std::lock_guard<ffrt::mutex> lock(preferenceMutex_);
@@ -1513,7 +1660,7 @@ ErrCode NotificationPreferences::SetDistributedEnabledByBundle(const sptr<Notifi
     bundleInfo.SetEnableNotification(defaultState);
     bool storeDBResult = preferncesDB_->PutDistributedEnabledForBundle(
         deviceType, isNotification, bundleInfo, enabled);
-    return storeDBResult ? ERR_OK : ERR_ANS_PREFERENCES_NOTIFICATION_DB_OPERATION_FAILED;
+    return storeDBResult ? ERR_OK : ERR_ANS_INNER_PREFERENCES_NOTIFICATION_DB_OPERATION_FAILED;
 }
 
 ErrCode NotificationPreferences::SetDistributedBundleOption(
@@ -1532,7 +1679,7 @@ ErrCode NotificationPreferences::SetDistributedBundleOption(
     std::lock_guard<ffrt::mutex> lock(preferenceMutex_);
     bool storeDBResult = true;
     storeDBResult = preferncesDB_->PutDistributedBundleOption(bundles, deviceType, userId);
-    return storeDBResult ? ERR_OK : ERR_ANS_PREFERENCES_NOTIFICATION_DB_OPERATION_FAILED;
+    return storeDBResult ? ERR_OK : ERR_ANS_INNER_PREFERENCES_NOTIFICATION_DB_OPERATION_FAILED;
 }
 
 ErrCode NotificationPreferences::IsDistributedEnabledByBundle(const sptr<NotificationBundleOption> &bundleOption,
@@ -1540,7 +1687,7 @@ ErrCode NotificationPreferences::IsDistributedEnabledByBundle(const sptr<Notific
 {
     ANS_LOGD("%{public}s", __FUNCTION__);
     if (bundleOption == nullptr || bundleOption->GetBundleName().empty()) {
-        return ERR_ANS_INVALID_PARAM;
+        return ERR_ANS_INNER_INVALID_PARAM;
     }
 
     std::lock_guard<ffrt::mutex> lock(preferenceMutex_);
@@ -1553,7 +1700,7 @@ ErrCode NotificationPreferences::IsDistributedEnabledByBundle(const sptr<Notific
     bundleInfo.SetEnableNotification(defaultState);
     bool storeDBResult = true;
     storeDBResult = preferncesDB_->GetDistributedEnabledForBundle(deviceType, isNotification, bundleInfo, enabled);
-    return storeDBResult ? ERR_OK : ERR_ANS_PREFERENCES_NOTIFICATION_DB_OPERATION_FAILED;
+    return storeDBResult ? ERR_OK : ERR_ANS_INNER_PREFERENCES_NOTIFICATION_DB_OPERATION_FAILED;
 }
 
 ErrCode NotificationPreferences::SetSilentReminderEnabled(const sptr<NotificationBundleOption> &bundleOption,
@@ -1561,7 +1708,7 @@ ErrCode NotificationPreferences::SetSilentReminderEnabled(const sptr<Notificatio
 {
     ANS_LOGD("%{public}s", __FUNCTION__);
     if (bundleOption == nullptr || bundleOption->GetBundleName().empty()) {
-        return ERR_ANS_INVALID_PARAM;
+        return ERR_ANS_INNER_INVALID_PARAM;
     }
 
     std::lock_guard<ffrt::mutex> lock(preferenceMutex_);
@@ -1574,14 +1721,14 @@ ErrCode NotificationPreferences::SetSilentReminderEnabled(const sptr<Notificatio
     if (storeDBResult) {
         preferencesInfo_.SetSilentReminderInfo(silentReminderInfo);
     }
-    return storeDBResult ? ERR_OK : ERR_ANS_PREFERENCES_NOTIFICATION_DB_OPERATION_FAILED;
+    return storeDBResult ? ERR_OK : ERR_ANS_INNER_PREFERENCES_NOTIFICATION_DB_OPERATION_FAILED;
 }
 
 ErrCode NotificationPreferences::IsSilentReminderEnabled(const sptr<NotificationBundleOption> &bundleOption,
     NotificationConstant::SWITCH_STATE &enableStatus)
 {
     if (bundleOption == nullptr || bundleOption->GetBundleName().empty()) {
-        return ERR_ANS_INVALID_PARAM;
+        return ERR_ANS_INNER_INVALID_PARAM;
     }
 
     std::lock_guard<ffrt::mutex> lock(preferenceMutex_);
@@ -1598,7 +1745,7 @@ ErrCode NotificationPreferences::IsSilentReminderEnabled(const sptr<Notification
         enableStatus = silentReminderInfo.enableStatus;
         preferencesInfo_.SetSilentReminderInfo(silentReminderInfo);
     }
-    return storeDBResult ? ERR_OK : ERR_ANS_PREFERENCES_NOTIFICATION_DB_OPERATION_FAILED;
+    return storeDBResult ? ERR_OK : ERR_ANS_INNER_PREFERENCES_NOTIFICATION_DB_OPERATION_FAILED;
 }
 
 void NotificationPreferences::RemoveSilentEnabledDbByBundle(const sptr<NotificationBundleOption> &bundleOption)
@@ -1616,7 +1763,7 @@ ErrCode NotificationPreferences::SetPriorityEnabled(const NotificationConstant::
     ANS_LOGD("%{public}s", __FUNCTION__);
     std::lock_guard<ffrt::mutex> lock(preferenceMutex_);
     bool storeDBResult = preferncesDB_->PutPriorityEnabled(enableStatus);
-    return storeDBResult ? ERR_OK : ERR_ANS_PREFERENCES_NOTIFICATION_DB_OPERATION_FAILED;
+    return storeDBResult ? ERR_OK : ERR_ANS_INNER_PREFERENCES_NOTIFICATION_DB_OPERATION_FAILED;
 }
 
 ErrCode NotificationPreferences::SetPriorityEnabledByBundle(
@@ -1624,12 +1771,12 @@ ErrCode NotificationPreferences::SetPriorityEnabledByBundle(
 {
     ANS_LOGD("%{public}s", __FUNCTION__);
     if (bundleOption == nullptr || bundleOption->GetBundleName().empty()) {
-        return ERR_ANS_INVALID_PARAM;
+        return ERR_ANS_INNER_INVALID_PARAM;
     }
     std::lock_guard<ffrt::mutex> lock(preferenceMutex_);
     bool storeDBResult =
         preferncesDB_->PutPriorityEnabledForBundle(bundleOption, enableStatus);
-    return storeDBResult ? ERR_OK : ERR_ANS_PREFERENCES_NOTIFICATION_DB_OPERATION_FAILED;
+    return storeDBResult ? ERR_OK : ERR_ANS_INNER_PREFERENCES_NOTIFICATION_DB_OPERATION_FAILED;
 }
 
 ErrCode NotificationPreferences::IsPriorityEnabled(NotificationConstant::SWITCH_STATE &enabled)
@@ -1637,7 +1784,7 @@ ErrCode NotificationPreferences::IsPriorityEnabled(NotificationConstant::SWITCH_
     ANS_LOGD("%{public}s", __FUNCTION__);
     std::lock_guard<ffrt::mutex> lock(preferenceMutex_);
     bool storeDBResult = preferncesDB_->GetPriorityEnabled(enabled);
-    return storeDBResult ? ERR_OK : ERR_ANS_PREFERENCES_NOTIFICATION_DB_OPERATION_FAILED;
+    return storeDBResult ? ERR_OK : ERR_ANS_INNER_PREFERENCES_NOTIFICATION_DB_OPERATION_FAILED;
 }
 
 ErrCode NotificationPreferences::IsPriorityEnabledByBundle(
@@ -1645,11 +1792,11 @@ ErrCode NotificationPreferences::IsPriorityEnabledByBundle(
 {
     ANS_LOGD("%{public}s", __FUNCTION__);
     if (bundleOption == nullptr) {
-        return ERR_ANS_INVALID_PARAM;
+        return ERR_ANS_INNER_INVALID_PARAM;
     }
     std::lock_guard<ffrt::mutex> lock(preferenceMutex_);
     bool storeDBResult = preferncesDB_->GetPriorityEnabledForBundle(bundleOption, enableStatus);
-    return storeDBResult ? ERR_OK : ERR_ANS_PREFERENCES_NOTIFICATION_DB_OPERATION_FAILED;
+    return storeDBResult ? ERR_OK : ERR_ANS_INNER_PREFERENCES_NOTIFICATION_DB_OPERATION_FAILED;
 }
 
 ErrCode NotificationPreferences::SetBundlePriorityConfig(
@@ -1657,11 +1804,11 @@ ErrCode NotificationPreferences::SetBundlePriorityConfig(
 {
     ANS_LOGD("%{public}s", __FUNCTION__);
     if (bundleOption == nullptr || bundleOption->GetBundleName().empty()) {
-        return ERR_ANS_INVALID_PARAM;
+        return ERR_ANS_INNER_INVALID_PARAM;
     }
     std::lock_guard<ffrt::mutex> lock(preferenceMutex_);
     bool storeDBResult = preferncesDB_->SetBundlePriorityConfig(bundleOption, configValue);
-    return storeDBResult ? ERR_OK : ERR_ANS_PREFERENCES_NOTIFICATION_DB_OPERATION_FAILED;
+    return storeDBResult ? ERR_OK : ERR_ANS_INNER_PREFERENCES_NOTIFICATION_DB_OPERATION_FAILED;
 }
 
 ErrCode NotificationPreferences::GetBundlePriorityConfig(
@@ -1669,25 +1816,25 @@ ErrCode NotificationPreferences::GetBundlePriorityConfig(
 {
     ANS_LOGD("%{public}s", __FUNCTION__);
     if (bundleOption == nullptr) {
-        return ERR_ANS_INVALID_PARAM;
+        return ERR_ANS_INNER_INVALID_PARAM;
     }
     std::lock_guard<ffrt::mutex> lock(preferenceMutex_);
     bool storeDBResult = preferncesDB_->GetBundlePriorityConfig(bundleOption, configValue);
-    return storeDBResult ? ERR_OK : ERR_ANS_PREFERENCES_NOTIFICATION_DB_OPERATION_FAILED;
+    return storeDBResult ? ERR_OK : ERR_ANS_INNER_PREFERENCES_NOTIFICATION_DB_OPERATION_FAILED;
 }
 
 ErrCode NotificationPreferences::PutPriorityIntelligentEnabled(const NotificationConstant::SWITCH_STATE enabled)
 {
     std::lock_guard<ffrt::mutex> lock(preferenceMutex_);
     bool storeDBResult = preferncesDB_->PutPriorityIntelligentEnabled(enabled);
-    return storeDBResult ? ERR_OK : ERR_ANS_PREFERENCES_NOTIFICATION_DB_OPERATION_FAILED;
+    return storeDBResult ? ERR_OK : ERR_ANS_INNER_PREFERENCES_NOTIFICATION_DB_OPERATION_FAILED;
 }
 
 ErrCode NotificationPreferences::GetPriorityIntelligentEnabled(NotificationConstant::SWITCH_STATE &enabled)
 {
     std::lock_guard<ffrt::mutex> lock(preferenceMutex_);
     bool storeDBResult = preferncesDB_->GetPriorityIntelligentEnabled(enabled);
-    return storeDBResult ? ERR_OK : ERR_ANS_PREFERENCES_NOTIFICATION_DB_OPERATION_FAILED;
+    return storeDBResult ? ERR_OK : ERR_ANS_INNER_PREFERENCES_NOTIFICATION_DB_OPERATION_FAILED;
 }
 
 ErrCode NotificationPreferences::PutPriorityEnabledByBundleV2(
@@ -1695,11 +1842,11 @@ ErrCode NotificationPreferences::PutPriorityEnabledByBundleV2(
 {
     if (bundleOption == nullptr || bundleOption->GetBundleName().empty()) {
         ANS_LOGW("PutPriorityEnabledByBundleV2 fail invalid bundleOption");
-        return ERR_ANS_INVALID_PARAM;
+        return ERR_ANS_INNER_INVALID_PARAM;
     }
     std::lock_guard<ffrt::mutex> lock(preferenceMutex_);
     bool storeDBResult = preferncesDB_->PutPriorityEnabledByBundleV2(bundleOption, priorityStatus);
-    return storeDBResult ? ERR_OK : ERR_ANS_PREFERENCES_NOTIFICATION_DB_OPERATION_FAILED;
+    return storeDBResult ? ERR_OK : ERR_ANS_INNER_PREFERENCES_NOTIFICATION_DB_OPERATION_FAILED;
 }
 
 ErrCode NotificationPreferences::GetPriorityEnabledByBundleV2(
@@ -1707,11 +1854,11 @@ ErrCode NotificationPreferences::GetPriorityEnabledByBundleV2(
 {
     if (bundleOption == nullptr) {
         ANS_LOGW("GetPriorityEnabledByBundleV2 fail invalid bundleOption");
-        return ERR_ANS_INVALID_PARAM;
+        return ERR_ANS_INNER_INVALID_PARAM;
     }
     std::lock_guard<ffrt::mutex> lock(preferenceMutex_);
     bool storeDBResult = preferncesDB_->GetPriorityEnabledByBundleV2(bundleOption, priorityStatus);
-    return storeDBResult ? ERR_OK : ERR_ANS_PREFERENCES_NOTIFICATION_DB_OPERATION_FAILED;
+    return storeDBResult ? ERR_OK : ERR_ANS_INNER_PREFERENCES_NOTIFICATION_DB_OPERATION_FAILED;
 }
 
 ErrCode NotificationPreferences::PutPriorityStrategyByBundle(
@@ -1719,11 +1866,11 @@ ErrCode NotificationPreferences::PutPriorityStrategyByBundle(
 {
     if (bundleOption == nullptr || bundleOption->GetBundleName().empty()) {
         ANS_LOGW("PutPriorityStrategyByBundle fail invalid bundleOption");
-        return ERR_ANS_INVALID_PARAM;
+        return ERR_ANS_INNER_INVALID_PARAM;
     }
     std::lock_guard<ffrt::mutex> lock(preferenceMutex_);
     bool storeDBResult = preferncesDB_->PutPriorityStrategyByBundle(bundleOption, strategy);
-    return storeDBResult ? ERR_OK : ERR_ANS_PREFERENCES_NOTIFICATION_DB_OPERATION_FAILED;
+    return storeDBResult ? ERR_OK : ERR_ANS_INNER_PREFERENCES_NOTIFICATION_DB_OPERATION_FAILED;
 }
 
 ErrCode NotificationPreferences::GetPriorityStrategyByBundle(
@@ -1731,11 +1878,73 @@ ErrCode NotificationPreferences::GetPriorityStrategyByBundle(
 {
     if (bundleOption == nullptr) {
         ANS_LOGW("GetPriorityStrategyByBundle fail invalid bundleOption");
-        return ERR_ANS_INVALID_PARAM;
+        return ERR_ANS_INNER_INVALID_PARAM;
     }
     std::lock_guard<ffrt::mutex> lock(preferenceMutex_);
     bool storeDBResult = preferncesDB_->GetPriorityStrategyByBundle(bundleOption, strategy);
-    return storeDBResult ? ERR_OK : ERR_ANS_PREFERENCES_NOTIFICATION_DB_OPERATION_FAILED;
+    return storeDBResult ? ERR_OK : ERR_ANS_INNER_PREFERENCES_NOTIFICATION_DB_OPERATION_FAILED;
+}
+
+ErrCode NotificationPreferences::SetNotificationSwitch(const std::string &switchName,
+    const NotificationConstant::SWITCH_STATE &state, const int32_t userId)
+{
+    ANS_LOGD("%{public}s", __FUNCTION__);
+    std::lock_guard<ffrt::mutex> lock(preferenceMutex_);
+    bool storeDBResult = preferncesDB_->SetNotificationSwitch(switchName, state, userId);
+    ANS_LOGI("SetNotificationSwitch switchName: %{public}s, userId: %{public}d, state: %{public}d, result: %{public}d",
+        switchName.c_str(), userId, static_cast<int32_t>(state), storeDBResult);
+    return storeDBResult ? ERR_OK : ERR_ANS_INNER_PREFERENCES_NOTIFICATION_DB_OPERATION_FAILED;
+}
+
+ErrCode NotificationPreferences::GetNotificationSwitch(const std::string &switchName,
+    const int32_t userId, NotificationConstant::SWITCH_STATE &state)
+{
+    ANS_LOGD("%{public}s", __FUNCTION__);
+    std::lock_guard<ffrt::mutex> lock(preferenceMutex_);
+    // Default state: SYSTEM_DEFAULT_ON (aggregation is enabled by default)
+    state = NotificationConstant::SWITCH_STATE::SYSTEM_DEFAULT_ON;
+    bool storeDBResult = preferncesDB_->GetNotificationSwitch(switchName, userId, state);
+    return storeDBResult ? ERR_OK : ERR_ANS_INNER_PREFERENCES_NOTIFICATION_DB_OPERATION_FAILED;
+}
+
+void NotificationPreferences::GetAllNotificationSwitchInfo(const int32_t userId,
+    std::vector<NotificationCloneNotificationSwitchInfo> &notificationSwitchInfos)
+{
+    ANS_LOGD("GetAllNotificationSwitchInfo called for userId: %{public}d", userId);
+    std::lock_guard<ffrt::mutex> lock(preferenceMutex_);
+    if (preferncesDB_ == nullptr) {
+        ANS_LOGE("preferncesDB_ is nullptr");
+        return;
+    }
+
+    std::unordered_map<std::string, std::string> dbNotificationSwitchInfos;
+    if (!preferncesDB_->GetAllNotificationSwitchInfo(userId, dbNotificationSwitchInfos)) {
+        ANS_LOGW("GetAllNotificationSwitchInfo failed %{public}d.", userId);
+        return;
+    }
+
+    ANS_LOGI("Get all notification switch info %{public}zu", dbNotificationSwitchInfos.size());
+    std::set<std::string> notificationSwitchSet;
+    for (const auto &iter : dbNotificationSwitchInfos) {
+        auto begin = iter.first.find(KEY_UNDER_LINE);
+        auto end = iter.first.rfind(KEY_UNDER_LINE);
+        std::string switchName = iter.first.substr(begin + 1, end - begin - 1);
+        NotificationCloneNotificationSwitchInfo notificationSwitchInfo;
+        notificationSwitchInfo.SetSwitchName(switchName);
+        notificationSwitchSet.insert(switchName);
+        notificationSwitchInfo.SetSwitchState(
+            static_cast<NotificationConstant::SWITCH_STATE>(AnsCommonUtils::StringToInt(iter.second)));
+        notificationSwitchInfos.push_back(notificationSwitchInfo);
+    }
+    // Clone default behavior to new device
+    for (const auto &validType : NotificationConstant::NotificationSwitch::VALID_NOTIFICATION_SWITCH_SET) {
+        if (notificationSwitchSet.find(validType) == notificationSwitchSet.end()) {
+            NotificationCloneNotificationSwitchInfo notificationSwitchInfo;
+            notificationSwitchInfo.SetSwitchName(validType);
+            notificationSwitchInfo.SetSwitchState(NotificationConstant::SWITCH_STATE::SYSTEM_DEFAULT_ON);
+            notificationSwitchInfos.push_back(notificationSwitchInfo);
+        }
+    }
 }
 
 ErrCode NotificationPreferences::SetDistributedEnabled(
@@ -1745,7 +1954,7 @@ ErrCode NotificationPreferences::SetDistributedEnabled(
     std::lock_guard<ffrt::mutex> lock(preferenceMutex_);
     bool storeDBResult = true;
     storeDBResult = preferncesDB_->PutDistributedEnabled(deviceType, enableStatus);
-    return storeDBResult ? ERR_OK : ERR_ANS_PREFERENCES_NOTIFICATION_DB_OPERATION_FAILED;
+    return storeDBResult ? ERR_OK : ERR_ANS_INNER_PREFERENCES_NOTIFICATION_DB_OPERATION_FAILED;
 }
 
 ErrCode NotificationPreferences::IsDistributedEnabled(
@@ -1756,7 +1965,7 @@ ErrCode NotificationPreferences::IsDistributedEnabled(
     bool storeDBResult = true;
     enableStatus = NotificationConstant::SWITCH_STATE::SYSTEM_DEFAULT_OFF;
     storeDBResult = preferncesDB_->GetDistributedEnabled(deviceType, enableStatus);
-    return storeDBResult ? ERR_OK : ERR_ANS_PREFERENCES_NOTIFICATION_DB_OPERATION_FAILED;
+    return storeDBResult ? ERR_OK : ERR_ANS_INNER_PREFERENCES_NOTIFICATION_DB_OPERATION_FAILED;
 }
 
 ErrCode NotificationPreferences::GetDistributedAuthStatus(
@@ -1766,7 +1975,7 @@ ErrCode NotificationPreferences::GetDistributedAuthStatus(
     std::lock_guard<ffrt::mutex> lock(preferenceMutex_);
     bool storeDBResult = true;
     storeDBResult = preferncesDB_->GetDistributedAuthStatus(deviceType, deviceId, targetUserId, isAuth);
-    return storeDBResult ? ERR_OK : ERR_ANS_PREFERENCES_NOTIFICATION_DB_OPERATION_FAILED;
+    return storeDBResult ? ERR_OK : ERR_ANS_INNER_PREFERENCES_NOTIFICATION_DB_OPERATION_FAILED;
 }
 
 ErrCode NotificationPreferences::SetDistributedAuthStatus(
@@ -1776,33 +1985,41 @@ ErrCode NotificationPreferences::SetDistributedAuthStatus(
     std::lock_guard<ffrt::mutex> lock(preferenceMutex_);
     bool storeDBResult = true;
     storeDBResult = preferncesDB_->SetDistributedAuthStatus(deviceType, deviceId, targetUserId, isAuth);
-    return storeDBResult ? ERR_OK : ERR_ANS_PREFERENCES_NOTIFICATION_DB_OPERATION_FAILED;
+    return storeDBResult ? ERR_OK : ERR_ANS_INNER_PREFERENCES_NOTIFICATION_DB_OPERATION_FAILED;
 }
 
 ErrCode NotificationPreferences::SetSmartReminderEnabled(const std::string &deviceType, const bool enabled)
 {
     ANS_LOGD("%{public}s", __FUNCTION__);
     if (deviceType.empty()) {
-        return ERR_ANS_INVALID_PARAM;
+        return ERR_ANS_INNER_INVALID_PARAM;
     }
 
     std::lock_guard<ffrt::mutex> lock(preferenceMutex_);
+    if (preferncesDB_ == nullptr) {
+        ANS_LOGE("preferncesDB_ is null.");
+        return ERR_ANS_INNER_PREFERENCES_NOTIFICATION_DB_OPERATION_FAILED;
+    }
     bool storeDBResult = true;
     storeDBResult = preferncesDB_->SetSmartReminderEnabled(deviceType, enabled);
-    return storeDBResult ? ERR_OK : ERR_ANS_PREFERENCES_NOTIFICATION_DB_OPERATION_FAILED;
+    return storeDBResult ? ERR_OK : ERR_ANS_INNER_PREFERENCES_NOTIFICATION_DB_OPERATION_FAILED;
 }
 
 ErrCode NotificationPreferences::IsSmartReminderEnabled(const std::string &deviceType, bool &enabled)
 {
     ANS_LOGD("%{public}s", __FUNCTION__);
     if (deviceType.empty()) {
-        return ERR_ANS_INVALID_PARAM;
+        return ERR_ANS_INNER_INVALID_PARAM;
     }
 
     std::lock_guard<ffrt::mutex> lock(preferenceMutex_);
+    if (preferncesDB_ == nullptr) {
+        ANS_LOGE("preferncesDB_ is null.");
+        return ERR_ANS_INNER_PREFERENCES_NOTIFICATION_DB_OPERATION_FAILED;
+    }
     bool storeDBResult = true;
     storeDBResult = preferncesDB_->IsSmartReminderEnabled(deviceType, enabled);
-    return storeDBResult ? ERR_OK : ERR_ANS_PREFERENCES_NOTIFICATION_DB_OPERATION_FAILED;
+    return storeDBResult ? ERR_OK : ERR_ANS_INNER_PREFERENCES_NOTIFICATION_DB_OPERATION_FAILED;
 }
 
 ErrCode NotificationPreferences::SetDistributedEnabledBySlot(const NotificationConstant::SlotType &slotType,
@@ -1810,13 +2027,13 @@ ErrCode NotificationPreferences::SetDistributedEnabledBySlot(const NotificationC
 {
     ANS_LOGD("%{public}s", __FUNCTION__);
     if (deviceType.empty()) {
-        return ERR_ANS_INVALID_PARAM;
+        return ERR_ANS_INNER_INVALID_PARAM;
     }
 
     std::lock_guard<ffrt::mutex> lock(preferenceMutex_);
     bool storeDBResult = true;
     storeDBResult = preferncesDB_->SetDistributedEnabledBySlot(slotType, deviceType, enabled);
-    return storeDBResult ? ERR_OK : ERR_ANS_PREFERENCES_NOTIFICATION_DB_OPERATION_FAILED;
+    return storeDBResult ? ERR_OK : ERR_ANS_INNER_PREFERENCES_NOTIFICATION_DB_OPERATION_FAILED;
 }
 
 ErrCode NotificationPreferences::IsDistributedEnabledBySlot(const NotificationConstant::SlotType &slotType,
@@ -1824,13 +2041,13 @@ ErrCode NotificationPreferences::IsDistributedEnabledBySlot(const NotificationCo
 {
     ANS_LOGD("%{public}s", __FUNCTION__);
     if (deviceType.empty()) {
-        return ERR_ANS_INVALID_PARAM;
+        return ERR_ANS_INNER_INVALID_PARAM;
     }
 
     std::lock_guard<ffrt::mutex> lock(preferenceMutex_);
     bool storeDBResult = true;
     storeDBResult = preferncesDB_->IsDistributedEnabledBySlot(slotType, deviceType, enabled);
-    return storeDBResult ? ERR_OK : ERR_ANS_PREFERENCES_NOTIFICATION_DB_OPERATION_FAILED;
+    return storeDBResult ? ERR_OK : ERR_ANS_INNER_PREFERENCES_NOTIFICATION_DB_OPERATION_FAILED;
 }
 
 void NotificationPreferences::InitSettingFromDisturbDB(int32_t userId)
@@ -1887,7 +2104,11 @@ bool NotificationPreferences::GetBundleSoundPermission(bool &allPackage, std::se
     ANS_LOGD("%{public}s", __FUNCTION__);
     std::string value = "";
     int32_t userId = -1;
-    OsAccountManagerHelper::GetInstance().GetCurrentCallingUserId(userId);
+    if ((OsAccountManagerHelper::GetInstance().GetCurrentCallingUserId(userId) != ERR_OK) ||
+        (userId < 0)) {
+        ANS_LOGE("Get valid userId failed, function: %{public}s, userId: %{public}d", __FUNCTION__, userId);
+        return false;
+    }
     if (GetKvFromDb(RING_TRUST_PKG_KEY, value, userId) != ERR_OK) {
         ANS_LOGD("Get bundle sound permission failed.");
         return false;
@@ -1905,8 +2126,12 @@ bool NotificationPreferences::GetBundleSoundPermission(bool &allPackage, std::se
     }
 
     for (const auto &item : jsonPermission) {
-        bundleNames.insert(item);
-        if (item == "ALL_PKG") {
+        if (!item.is_string()) {
+            continue;
+        }
+        std::string bundleName = item.get<std::string>();
+        bundleNames.insert(bundleName);
+        if (bundleName == "ALL_PKG") {
             allPackage = true;
         }
     }
@@ -1919,7 +2144,7 @@ ErrCode NotificationPreferences::SetRingtoneInfoByBundle(const sptr<Notification
     ANS_LOGD("%{public}s", __FUNCTION__);
     if (bundleOption == nullptr || bundleOption->GetBundleName().empty() || ringtoneInfo == nullptr) {
         ANS_LOGE("Invalid parameters");
-        return ERR_ANS_INVALID_PARAM;
+        return ERR_ANS_INNER_INVALID_PARAM;
     }
 
     std::lock_guard<ffrt::mutex> lock(preferenceMutex_);
@@ -1936,17 +2161,18 @@ ErrCode NotificationPreferences::SetRingtoneInfoByBundle(const sptr<Notification
     bundleInfo.SetRingtoneInfo(ringtoneInfo);
     if (preferncesDB_ == nullptr) {
         ANS_LOGI("Invalid prefernces db.");
-        return ERR_ANS_TASK_ERR;
+        return ERR_ANS_INNER_TASK_ERR;
     }
 
     if (!preferncesDB_->SetRingtoneInfoByBundle(bundleInfo, ringtoneInfo)) {
         ANS_LOGW("Failed set ringtone: %{public}s %{public}d", bundleOption->GetBundleName().c_str(),
             ringtoneInfo->GetRingtoneType());
-        return ERR_ANS_PREFERENCES_NOTIFICATION_DB_OPERATION_FAILED;
+        return ERR_ANS_INNER_PREFERENCES_NOTIFICATION_DB_OPERATION_FAILED;
     }
     preferencesInfo_.SetBundleInfo(bundleInfo);
+    StartCacheCleanupTimer();
     ANS_LOGI("Set ringtone %{public}s %{public}d %{public}s", bundleOption->GetBundleName().c_str(),
-        ringtoneInfo->GetRingtoneType(), ringtoneInfo->GetRingtoneUri().c_str());
+        ringtoneInfo->GetRingtoneType(), StringAnonymous(ringtoneInfo->GetRingtoneUri()).c_str());
     return ERR_OK;
 }
 
@@ -1963,7 +2189,7 @@ ErrCode NotificationPreferences::GetRingtoneInfoByBundle(const sptr<Notification
     ANS_LOGD("%{public}s", __FUNCTION__);
     if (bundleOption == nullptr || bundleOption->GetBundleName().empty()) {
         ANS_LOGE("Invalid parameters");
-        return ERR_ANS_INVALID_PARAM;
+        return ERR_ANS_INNER_INVALID_PARAM;
     }
 
     std::lock_guard<ffrt::mutex> lock(preferenceMutex_);
@@ -1971,22 +2197,35 @@ ErrCode NotificationPreferences::GetRingtoneInfoByBundle(const sptr<Notification
     if (!GetBundleInfo(preferencesInfo_, bundleOption, bundleInfo)) {
         ANS_LOGW("Get info failed %{public}s %{public}d", bundleOption->GetBundleName().c_str(),
             bundleOption->GetUid());
-        return ERR_ANS_INVALID_BUNDLE_OPTION;
+        return ERR_ANS_INNER_INVALID_BUNDLE_OPTION;
     }
 
     sptr<NotificationRingtoneInfo> savedRingtoneInfo = bundleInfo.GetRingtoneInfo();
     if (savedRingtoneInfo == nullptr) {
         savedRingtoneInfo = new (std::nothrow) NotificationRingtoneInfo();
+        if (savedRingtoneInfo == nullptr) {
+            ANS_LOGE("Failed to create NotificationRingtoneInfo.");
+            return ERR_ANS_INNER_NO_MEMORY;
+        }
+        if (preferncesDB_ == nullptr) {
+            ANS_LOGE("preferncesDB_ is null.");
+            return ERR_ANS_INNER_PREFERENCES_NOTIFICATION_DB_OPERATION_FAILED;
+        }
         if (!preferncesDB_->GetRingtoneInfoByBundle(bundleInfo, savedRingtoneInfo)) {
             savedRingtoneInfo = new (std::nothrow) NotificationRingtoneInfo();
+            if (savedRingtoneInfo == nullptr) {
+                ANS_LOGE("Failed to create NotificationRingtoneInfo.");
+                return ERR_ANS_INNER_NO_MEMORY;
+            }
         }
         bundleInfo.SetRingtoneInfo(savedRingtoneInfo);
         preferencesInfo_.SetBundleInfo(bundleInfo);
+        StartCacheCleanupTimer();
     }
 
     if (savedRingtoneInfo->GetRingtoneType() == NotificationConstant::RingtoneType::RINGTONE_TYPE_BUTT) {
         ANS_LOGW("Ringtone not found %{public}s", bundleOption->GetBundleName().c_str());
-        return ERR_ANS_NO_CUSTOM_RINGTONE_INFO;
+        return ERR_ANS_INNER_NO_CUSTOM_RINGTONE_INFO;
     }
     ringtoneInfo = savedRingtoneInfo;
     ANS_LOGI("Ringtone find : %{public}s %{public}d", bundleOption->GetBundleName().c_str(),
@@ -2027,6 +2266,7 @@ void NotificationPreferences::RemoveRingtoneInfoByBundle(const sptr<Notification
     if (preferncesDB_->RemoveRingtoneInfoByBundle(bundleInfo)) {
         bundleInfo.RemoveRingtoneInfo();
         preferencesInfo_.SetBundleInfo(bundleInfo);
+        StartCacheCleanupTimer();
         ANS_LOGI("Remove ringtone info successfully for bundle: %{public}s", bundleInfo.GetBundleName().c_str());
         return;
     }
@@ -2081,7 +2321,7 @@ void NotificationPreferences::GetCloneRingtoneInfo(const int32_t& userId,
 
     cloneRingtoneInfos.FromJson(originData);
     ANS_LOGI("Get ringtone %{public}d %{public}s.", cloneRingtoneInfos.GetRingtoneType(),
-        cloneRingtoneInfos.GetRingtoneUri().c_str());
+        StringAnonymous(cloneRingtoneInfos.GetRingtoneUri()).c_str());
 }
 
 bool NotificationPreferences::CheckApplicationRingtone(const NotificationCloneBundleInfo& bundleInfo)
@@ -2105,7 +2345,7 @@ bool NotificationPreferences::CheckApplicationRingtone(const NotificationCloneBu
     if (result == ERR_OK && cloneRingtone != nullptr) {
         if (oldRingtoneInfo->GetRingtoneUri() == cloneRingtone->GetRingtoneUri()) {
             ANS_LOGI("Double clone : %{public}s %{public}s.", bundle->GetBundleName().c_str(),
-                oldRingtoneInfo->GetRingtoneUri().c_str());
+                StringAnonymous(oldRingtoneInfo->GetRingtoneUri()).c_str());
             return true;
         }
     }
@@ -2139,7 +2379,8 @@ void NotificationPreferences::UpdateCloneRingtoneInfo(const int32_t& userId,
     }
     if (CheckApplicationRingtone(bundleInfo)) {
         ANS_LOGW("Exist bundle info %{public}d %{public}s %{public}d %{public}s", userId,
-            bundleInfo.GetBundleName().c_str(), bundleInfo.GetAppIndex(), cloneRingtone->GetRingtoneUri().c_str());
+            bundleInfo.GetBundleName().c_str(), bundleInfo.GetAppIndex(),
+            StringAnonymous(cloneRingtone->GetRingtoneUri()).c_str());
         return;
     }
     std::string ringtoneNode = cloneRingtone->ToJson();
@@ -2194,7 +2435,7 @@ int32_t NotificationPreferences::SetKvToDb(
     const std::string &key, const std::string &value, const int32_t &userId)
 {
     if (preferncesDB_ == nullptr) {
-        return ERR_ANS_SERVICE_NOT_READY;
+        return ERR_ANS_INNER_SERVICE_NOT_READY;
     }
     if (key == KIOSK_APP_TRUST_LIST_KEY) {
         isKioskTrustListUpdate_ = true;
@@ -2209,7 +2450,7 @@ int32_t NotificationPreferences::SetByteToDb(
     const std::string &key, const std::vector<uint8_t> &value, const int32_t &userId)
 {
     if (preferncesDB_ == nullptr) {
-        return ERR_ANS_SERVICE_NOT_READY;
+        return ERR_ANS_INNER_SERVICE_NOT_READY;
     }
     return preferncesDB_->SetByteToDb(key, value, userId);
 }
@@ -2218,7 +2459,7 @@ int32_t NotificationPreferences::GetKvFromDb(
     const std::string &key, std::string &value, const int32_t &userId)
 {
     if (preferncesDB_ == nullptr) {
-        return ERR_ANS_SERVICE_NOT_READY;
+        return ERR_ANS_INNER_SERVICE_NOT_READY;
     }
     return preferncesDB_->GetKvFromDb(key, value, userId);
 }
@@ -2227,7 +2468,7 @@ int32_t NotificationPreferences::GetByteFromDb(
     const std::string &key, std::vector<uint8_t> &value, const int32_t &userId)
 {
     if (preferncesDB_ == nullptr) {
-        return ERR_ANS_SERVICE_NOT_READY;
+        return ERR_ANS_INNER_SERVICE_NOT_READY;
     }
     return preferncesDB_->GetByteFromDb(key, value, userId);
 }
@@ -2236,7 +2477,7 @@ int32_t NotificationPreferences::GetBatchKvsFromDbContainsKey(
     const std::string &key, std::unordered_map<std::string, std::string> &values, const int32_t &userId)
 {
     if (preferncesDB_ == nullptr) {
-        return ERR_ANS_SERVICE_NOT_READY;
+        return ERR_ANS_INNER_SERVICE_NOT_READY;
     }
     return preferncesDB_->GetBatchKvsFromDbContainsKey(key, values, userId);
 }
@@ -2245,7 +2486,7 @@ int32_t NotificationPreferences::GetBatchKvsFromDb(
     const std::string &key, std::unordered_map<std::string, std::string> &values, const int32_t &userId)
 {
     if (preferncesDB_ == nullptr) {
-        return ERR_ANS_SERVICE_NOT_READY;
+        return ERR_ANS_INNER_SERVICE_NOT_READY;
     }
     return preferncesDB_->GetBatchKvsFromDb(key, values, userId);
 }
@@ -2253,7 +2494,7 @@ int32_t NotificationPreferences::GetBatchKvsFromDb(
 int32_t __attribute__((weak)) NotificationPreferences::DeleteKvFromDb(const std::string &key, const int32_t &userId)
 {
     if (preferncesDB_ == nullptr) {
-        return ERR_ANS_SERVICE_NOT_READY;
+        return ERR_ANS_INNER_SERVICE_NOT_READY;
     }
     return preferncesDB_->DeleteKvFromDb(key, userId);
 }
@@ -2261,7 +2502,7 @@ int32_t __attribute__((weak)) NotificationPreferences::DeleteKvFromDb(const std:
 int32_t NotificationPreferences::DeleteBatchKvFromDb(const std::vector<std::string> &keys,  const int32_t &userId)
 {
     if (preferncesDB_ == nullptr) {
-        return ERR_ANS_SERVICE_NOT_READY;
+        return ERR_ANS_INNER_SERVICE_NOT_READY;
     }
     return preferncesDB_->DeleteBatchKvFromDb(keys, userId);
 }
@@ -2290,33 +2531,6 @@ std::string NotificationPreferences::GetAdditionalConfig(const std::string &key)
     return preferncesDB_->GetAdditionalConfig(key);
 }
 
-bool NotificationPreferences::DelCloneProfileInfo(const int32_t &userId,
-    const sptr<NotificationDoNotDisturbProfile>& info)
-{
-    if (preferncesDB_ == nullptr) {
-        return false;
-    }
-    return preferncesDB_->DelCloneProfileInfo(userId, info);
-}
-
-bool NotificationPreferences::UpdateBatchCloneProfileInfo(const int32_t &userId,
-    const std::vector<sptr<NotificationDoNotDisturbProfile>>& profileInfo)
-{
-    if (preferncesDB_ == nullptr) {
-        return false;
-    }
-    return preferncesDB_->UpdateBatchCloneProfileInfo(userId, profileInfo);
-}
-
-void NotificationPreferences::GetAllCloneProfileInfo(const int32_t &userId,
-    std::vector<sptr<NotificationDoNotDisturbProfile>>& profilesInfo)
-{
-    if (preferncesDB_ == nullptr) {
-        return;
-    }
-    return preferncesDB_->GetAllCloneProfileInfo(userId, profilesInfo);
-}
-
 bool NotificationPreferences::DelClonePriorityInfo(
     const int32_t &userId, const NotificationClonePriorityInfo &cloneInfo)
 {
@@ -2329,6 +2543,10 @@ bool NotificationPreferences::DelClonePriorityInfo(
 bool NotificationPreferences::UpdateClonePriorityInfos(
     const int32_t &userId, const std::vector<NotificationClonePriorityInfo> &cloneInfos)
 {
+    if (userId <= SUBSCRIBE_USER_INIT) {
+        ANS_LOGE("Invalid userId: %{public}d, function: %{public}s", userId, __FUNCTION__);
+        return false;
+    }
     if (preferncesDB_ == nullptr) {
         return false;
     }
@@ -2380,15 +2598,6 @@ bool NotificationPreferences::DelCloneBundleInfo(const int32_t &userId,
     return preferncesDB_->DelCloneBundleInfo(userId, cloneBundleInfo);
 }
 
-bool NotificationPreferences::DelBatchCloneProfileInfo(const int32_t &userId,
-    const std::vector<sptr<NotificationDoNotDisturbProfile>>& profileInfo)
-{
-    if (preferncesDB_ == nullptr) {
-        return false;
-    }
-    return preferncesDB_->DelBatchCloneProfileInfo(userId, profileInfo);
-}
-
 bool NotificationPreferences::DelBatchCloneBundleInfo(const int32_t &userId,
     const std::vector<NotificationCloneBundleInfo>& cloneBundleInfo)
 {
@@ -2405,11 +2614,11 @@ ErrCode NotificationPreferences::SetDisableNotificationInfo(const sptr<Notificat
     preferencesInfo_.SetDisableNotificationInfo(notificationDisable);
     if (preferncesDB_ == nullptr) {
         ANS_LOGE("the prefernces db is nullptr");
-        return ERR_ANS_SERVICE_NOT_READY;
+        return ERR_ANS_INNER_SERVICE_NOT_READY;
     }
     if (!preferncesDB_->SetDisableNotificationInfo(notificationDisable)) {
         ANS_LOGE("db set disable notification info fail");
-        return ERR_ANS_PREFERENCES_NOTIFICATION_DB_OPERATION_FAILED;
+        return ERR_ANS_INNER_PREFERENCES_NOTIFICATION_DB_OPERATION_FAILED;
     }
 
     return ERR_OK;
@@ -2439,6 +2648,10 @@ bool NotificationPreferences::GetDisableNotificationInfo(NotificationDisable &no
 
 bool NotificationPreferences::GetUserDisableNotificationInfo(int32_t userId, NotificationDisable &notificationDisable)
 {
+    if (userId <= SUBSCRIBE_USER_INIT) {
+        ANS_LOGE("Invalid userId: %{public}d, function: %{public}s", userId, __FUNCTION__);
+        return false;
+    }
     std::lock_guard<ffrt::mutex> lock(preferenceMutex_);
     if (preferencesInfo_.GetUserDisableNotificationInfo(userId, notificationDisable)) {
         ANS_LOGD("info get disable notification success");
@@ -2457,6 +2670,113 @@ bool NotificationPreferences::GetUserDisableNotificationInfo(int32_t userId, Not
         return false;
     }
     return true;
+}
+
+ErrCode NotificationPreferences::SetSilentAuthNotificationInfo(
+    const sptr<NotificationSilentAuth> &silentAuthInfo)
+{
+    ANS_LOGD("called");
+    if (silentAuthInfo == nullptr) {
+        ANS_LOGE("silentAuthInfo is nullptr");
+        return ERR_ANS_INNER_INVALID_PARAM;
+    }
+    std::lock_guard<ffrt::mutex> lock(preferenceMutex_);
+    if (preferncesDB_ == nullptr) {
+        ANS_LOGE("the prefernces db is nullptr");
+        return ERR_ANS_INNER_SERVICE_NOT_READY;
+    }
+    // Store to DB first, only swap in memory after DB success to keep both states consistent.
+    if (!preferncesDB_->SetSilentAuthNotificationInfo(silentAuthInfo)) {
+        ANS_LOGE("db set silent auth notification info fail");
+        return ERR_ANS_INNER_PREFERENCES_NOTIFICATION_DB_OPERATION_FAILED;
+    }
+    NotificationPreferencesInfo preferencesInfo = preferencesInfo_;
+    preferencesInfo.SetSilentAuthNotificationInfo(silentAuthInfo);
+    preferencesInfo_ = preferencesInfo;
+    StartCacheCleanupTimer();
+    return ERR_OK;
+}
+
+bool NotificationPreferences::GetSilentAuthNotificationInfo(NotificationSilentAuth &silentAuthInfo)
+{
+    std::lock_guard<ffrt::mutex> lock(preferenceMutex_);
+    if (preferencesInfo_.GetSilentAuthNotificationInfo(silentAuthInfo)) {
+        ANS_LOGD("info get silent auth notification success");
+        return true;
+    }
+    if (preferncesDB_ == nullptr) {
+        ANS_LOGE("the prefernces db is nullptr");
+        return false;
+    }
+    if (preferncesDB_->GetSilentAuthNotificationInfo(silentAuthInfo)) {
+        ANS_LOGD("db get silent auth notification success");
+        sptr<NotificationSilentAuth> silentAuthPtr =
+            new (std::nothrow) NotificationSilentAuth(silentAuthInfo);
+        if (silentAuthPtr == nullptr) {
+            ANS_LOGE("Failed to create NotificationSilentAuth");
+            return false;
+        }
+        preferencesInfo_.SetSilentAuthNotificationInfo(silentAuthPtr);
+    } else {
+        ANS_LOGD("db get silent auth notification fail");
+        return false;
+    }
+    return true;
+}
+
+bool NotificationPreferences::GetUserSilentAuthNotificationInfo(
+    int32_t userId, NotificationSilentAuth &silentAuthInfo)
+{
+    if (userId <= SUBSCRIBE_USER_INIT) {
+        ANS_LOGE("Invalid userId: %{public}d, function: %{public}s", userId, __FUNCTION__);
+        return false;
+    }
+    std::lock_guard<ffrt::mutex> lock(preferenceMutex_);
+    if (preferencesInfo_.GetUserSilentAuthNotificationInfo(userId, silentAuthInfo)) {
+        ANS_LOGD("info get user silent auth notification success");
+        return true;
+    }
+    if (preferncesDB_ == nullptr) {
+        ANS_LOGE("the prefernces db is nullptr");
+        return false;
+    }
+    if (preferncesDB_->GetUserSilentAuthNotificationInfo(userId, silentAuthInfo)) {
+        ANS_LOGD("db get user silent auth notification success");
+        sptr<NotificationSilentAuth> silentAuthPtr =
+            new (std::nothrow) NotificationSilentAuth(silentAuthInfo);
+        if (silentAuthPtr == nullptr) {
+            ANS_LOGE("Failed to create NotificationSilentAuth, userId: %{public}d", userId);
+            return false;
+        }
+        silentAuthPtr->SetUserId(userId);
+        preferencesInfo_.SetSilentAuthNotificationInfo(silentAuthPtr);
+    } else {
+        ANS_LOGD("db get user silent auth notification fail");
+        return false;
+    }
+    return true;
+}
+
+bool NotificationPreferences::IsBundleSilentAuthLockedForUser(const std::string &bundleName, int32_t userId)
+{
+    if (bundleName.empty()) {
+        ANS_LOGE("bundleName is empty, function: %{public}s", __FUNCTION__);
+        return false;
+    }
+    NotificationSilentAuth globalInfo;
+    if (GetSilentAuthNotificationInfo(globalInfo) &&
+        IsSilentAuthBundleMatched(globalInfo, bundleName)) {
+        return true;
+    }
+    if (userId <= SUBSCRIBE_USER_INIT) {
+        return false;
+    }
+    NotificationSilentAuth userInfo;
+    if (GetUserSilentAuthNotificationInfo(userId, userInfo) &&
+        IsSilentAuthBundleMatched(userInfo, bundleName)) {
+        return true;
+    }
+    return false;
 }
 
 bool NotificationPreferences::GetkioskAppTrustList(std::vector<std::string> &kioskAppTrustList)
@@ -2486,7 +2806,11 @@ bool NotificationPreferences::GetkioskAppTrustList(std::vector<std::string> &kio
         ANS_LOGE("Parse kiosk app trust list failed due to data is discarded or not array");
         return false;
     }
-    kioskAppTrustList = jsonObject.get<std::vector<std::string>>();
+    for (const auto &item : jsonObject) {
+        if (item.is_string()) {
+            kioskAppTrustList.push_back(item.get<std::string>());
+        }
+    }
     preferencesInfo_.SetkioskAppTrustList(kioskAppTrustList);
     isKioskTrustListUpdate_ = false;
     return true;
@@ -2534,6 +2858,10 @@ bool NotificationPreferences::GetRestrictedModeTrustList(std::unordered_map<int3
 bool NotificationPreferences::IsExistRestrictedModeTrustList(const std::string &bundleName, const int32_t &userId)
 {
     ANS_LOGD("%{public}s", __FUNCTION__);
+    if (bundleName.empty()) {
+        ANS_LOGE("bundleName is empty, function: %{public}s", __FUNCTION__);
+        return false;
+    }
     std::unordered_map<int32_t, std::vector<std::string>> restrictedModeTrustList;
     if (NotificationPreferences::GetInstance()->GetRestrictedModeTrustList(restrictedModeTrustList)) {
         auto it = restrictedModeTrustList.find(userId);
@@ -2572,12 +2900,17 @@ bool NotificationPreferences::SetRestrictedModeTrustList(const std::string &valu
             ANS_LOGE("Missing or invalid 'userId' field");
             return false;
         }
-        int32_t userId = item["userId"];
+        int32_t userId = item["userId"].get<int32_t>();
         if (!item.contains("trustList") || !item["trustList"].is_array()) {
             ANS_LOGE("Missing or invalid 'trustList' field");
             return false;
         }
-        std::vector<std::string> trustList = item["trustList"].get<std::vector<std::string>>();
+        std::vector<std::string> trustList;
+        for (const auto &trustItem : item["trustList"]) {
+            if (trustItem.is_string()) {
+                trustList.push_back(trustItem.get<std::string>());
+            }
+        }
         restrictedModeTrustList[userId] = trustList;
     }
     preferencesInfo_.SetRestrictedModeTrustList(restrictedModeTrustList);
@@ -2590,9 +2923,9 @@ ErrCode NotificationPreferences::SetDistributedDevicelist(std::vector<std::strin
     std::lock_guard<ffrt::mutex> lock(preferenceMutex_);
     bool storeDBResult = true;
     nlohmann::json deviceTypesJson = deviceTypes;
-    std::string deviceTypesjsonString = deviceTypesJson.dump();
+    std::string deviceTypesjsonString = deviceTypesJson.dump(-1, ' ', false, nlohmann::json::error_handler_t::replace);
     storeDBResult = preferncesDB_->PutDistributedDevicelist(deviceTypesjsonString, userId);
-    return storeDBResult ? ERR_OK : ERR_ANS_PREFERENCES_NOTIFICATION_DB_OPERATION_FAILED;
+    return storeDBResult ? ERR_OK : ERR_ANS_INNER_PREFERENCES_NOTIFICATION_DB_OPERATION_FAILED;
 }
 
 ErrCode NotificationPreferences::GetDistributedDevicelist(std::vector<std::string> &deviceTypes)
@@ -2602,7 +2935,7 @@ ErrCode NotificationPreferences::GetDistributedDevicelist(std::vector<std::strin
     std::string value = "";
     auto storeDBResult = preferncesDB_->GetDistributedDevicelist(value);
     if (!storeDBResult) {
-        return ERR_ANS_PREFERENCES_NOTIFICATION_DB_OPERATION_FAILED;
+        return ERR_ANS_INNER_PREFERENCES_NOTIFICATION_DB_OPERATION_FAILED;
     }
     if (value.empty()) {
         ANS_LOGE("Empty json");
@@ -2611,18 +2944,22 @@ ErrCode NotificationPreferences::GetDistributedDevicelist(std::vector<std::strin
 
     if (!nlohmann::json::accept(value)) {
         ANS_LOGE("Invalid json string");
-        return ERR_ANS_PREFERENCES_NOTIFICATION_DB_OPERATION_FAILED;
+        return ERR_ANS_INNER_PREFERENCES_NOTIFICATION_DB_OPERATION_FAILED;
     }
     nlohmann::json jsonObject = nlohmann::json::parse(value, nullptr, false);
     if (jsonObject.is_null() || jsonObject.empty()) {
         ANS_LOGE("Invalid JSON object");
-        return ERR_ANS_PREFERENCES_NOTIFICATION_DB_OPERATION_FAILED;
+        return ERR_ANS_INNER_PREFERENCES_NOTIFICATION_DB_OPERATION_FAILED;
     }
     if (jsonObject.is_discarded() || !jsonObject.is_array()) {
         ANS_LOGE("Parse device type list failed due to data is discarded or not array");
-        return ERR_ANS_PREFERENCES_NOTIFICATION_DB_OPERATION_FAILED;
+        return ERR_ANS_INNER_PREFERENCES_NOTIFICATION_DB_OPERATION_FAILED;
     }
-    deviceTypes = jsonObject.get<std::vector<std::string>>();
+    for (const auto &item : jsonObject) {
+        if (item.is_string()) {
+            deviceTypes.push_back(item.get<std::string>());
+        }
+    }
     return ERR_OK;
 }
 
@@ -2633,17 +2970,17 @@ ErrCode NotificationPreferences::GetAllLiveViewEnabledBundles(const int32_t user
     std::lock_guard<ffrt::mutex> lock(preferenceMutex_);
     return preferencesInfo_.GetAllLiveViewEnabledBundles(userId, bundleOption);
 }
- 
+
 ErrCode NotificationPreferences::GetAllDistribuedEnabledBundles(int32_t userId,
     const std::string &deviceType, std::vector<NotificationBundleOption> &bundleOption)
 {
     ANS_LOGD("Called.");
     std::lock_guard<ffrt::mutex> lock(preferenceMutex_);
     if (preferncesDB_ == nullptr) {
-        return ERR_ANS_SERVICE_NOT_READY;
+        return ERR_ANS_INNER_SERVICE_NOT_READY;
     }
     if (!preferncesDB_->GetAllDistribuedEnabledBundles(userId, deviceType, bundleOption)) {
-        return ERR_ANS_PREFERENCES_NOTIFICATION_DB_OPERATION_FAILED;
+        return ERR_ANS_INNER_PREFERENCES_NOTIFICATION_DB_OPERATION_FAILED;
     }
     return ERR_OK;
 }
@@ -2654,7 +2991,7 @@ ErrCode NotificationPreferences::GetExtensionSubscriptionInfos(const sptr<Notifi
     ANS_LOGD("called");
     if (bundleOption == nullptr || bundleOption->GetBundleName().empty()) {
         ANS_LOGE("Invalid bundle option");
-        return ERR_ANS_INVALID_PARAM;
+        return ERR_ANS_INNER_INVALID_PARAM;
     }
     ErrCode result = ERR_OK;
     NotificationPreferencesInfo::BundleInfo bundleInfo;
@@ -2674,7 +3011,7 @@ ErrCode NotificationPreferences::SetExtensionSubscriptionInfos(const sptr<Notifi
     ANS_LOGD("called");
     if (bundleOption == nullptr || bundleOption->GetBundleName().empty()) {
         ANS_LOGE("Invalid bundle option");
-        return ERR_ANS_INVALID_PARAM;
+        return ERR_ANS_INNER_INVALID_PARAM;
     }
     std::lock_guard<ffrt::mutex> lock(preferenceMutex_);
     NotificationPreferencesInfo preferencesInfo = preferencesInfo_;
@@ -2691,14 +3028,15 @@ ErrCode NotificationPreferences::SetExtensionSubscriptionInfos(const sptr<Notifi
     bundleInfo.SetExtensionSubscriptionInfos(infos);
     if (preferncesDB_ == nullptr) {
         ANS_LOGE("the prefernces db is nullptr");
-        return ERR_ANS_SERVICE_NOT_READY;
+        return ERR_ANS_INNER_SERVICE_NOT_READY;
     }
     if (preferncesDB_->PutExtensionSubscriptionInfos(bundleInfo)) {
         preferencesInfo.SetBundleInfo(bundleInfo);
         preferencesInfo_ = preferencesInfo;
+        StartCacheCleanupTimer();
         return ERR_OK;
     } else {
-        return ERR_ANS_PREFERENCES_NOTIFICATION_DB_OPERATION_FAILED;
+        return ERR_ANS_INNER_PREFERENCES_NOTIFICATION_DB_OPERATION_FAILED;
     }
 }
 
@@ -2713,11 +3051,11 @@ ErrCode NotificationPreferences::GetExtensionSubscriptionEnabled(
 {
     ANS_LOGD("called");
     if (bundleOption == nullptr || bundleOption->GetBundleName().empty()) {
-        return ERR_ANS_INVALID_PARAM;
+        return ERR_ANS_INNER_INVALID_PARAM;
     }
     int32_t val = static_cast<int32_t>(NotificationConstant::SWITCH_STATE::SYSTEM_DEFAULT_OFF);
     auto result =  GetBundleProperty(bundleOption, BundleType::BUNDLE_EXTENSION_SUBSCRIPTION_ENABLED_TYPE, val);
-    if (result == ERR_ANS_PREFERENCES_NOTIFICATION_BUNDLE_NOT_EXIST) {
+    if (result == ERR_ANS_INNER_PREFERENCES_NOTIFICATION_BUNDLE_NOT_EXIST) {
         result = ERR_OK;
     }
     state = static_cast<NotificationConstant::SWITCH_STATE>(val);
@@ -2729,7 +3067,7 @@ ErrCode NotificationPreferences::SetExtensionSubscriptionEnabled(
 {
     ANS_LOGD("called");
     if (bundleOption == nullptr || bundleOption->GetBundleName().empty()) {
-        return ERR_ANS_INVALID_PARAM;
+        return ERR_ANS_INNER_INVALID_PARAM;
     }
 
     std::lock_guard<ffrt::mutex> lock(preferenceMutex_);
@@ -2738,6 +3076,7 @@ ErrCode NotificationPreferences::SetExtensionSubscriptionEnabled(
         BundleType::BUNDLE_EXTENSION_SUBSCRIPTION_ENABLED_TYPE, static_cast<int32_t>(state));
     if (result == ERR_OK) {
         preferencesInfo_ = preferencesInfo;
+        StartCacheCleanupTimer();
     }
     return result;
 }
@@ -2748,7 +3087,7 @@ ErrCode NotificationPreferences::GetExtensionSubscriptionBundles(
     ANS_LOGD("called");
     if (bundleOption == nullptr || bundleOption->GetBundleName().empty()) {
         ANS_LOGE("Invalid bundle option");
-        return ERR_ANS_INVALID_PARAM;
+        return ERR_ANS_INNER_INVALID_PARAM;
     }
     ErrCode result = ERR_OK;
     NotificationPreferencesInfo::BundleInfo bundleInfo;
@@ -2768,14 +3107,14 @@ ErrCode NotificationPreferences::SetExtensionSubscriptionBundles(
     ANS_LOGD("called");
     if (bundleOption == nullptr || bundleOption->GetBundleName().empty()) {
         ANS_LOGE("Invalid bundle option");
-        return ERR_ANS_INVALID_PARAM;
+        return ERR_ANS_INNER_INVALID_PARAM;
     }
     std::lock_guard<ffrt::mutex> lock(preferenceMutex_);
     NotificationPreferencesInfo preferencesInfo = preferencesInfo_;
     NotificationPreferencesInfo::BundleInfo bundleInfo;
     if (preferncesDB_ == nullptr) {
         ANS_LOGE("the prefernces db is nullptr");
-        return ERR_ANS_SERVICE_NOT_READY;
+        return ERR_ANS_INNER_SERVICE_NOT_READY;
     }
     if (!GetBundleInfo(preferencesInfo_, bundleOption, bundleInfo)) {
         bundleInfo.SetBundleName(bundleOption->GetBundleName());
@@ -2789,9 +3128,10 @@ ErrCode NotificationPreferences::SetExtensionSubscriptionBundles(
     if (preferncesDB_->PutExtensionSubscriptionBundles(bundleInfo)) {
         preferencesInfo.SetBundleInfo(bundleInfo);
         preferencesInfo_ = preferencesInfo;
+        StartCacheCleanupTimer();
         return ERR_OK;
     } else {
-        return ERR_ANS_PREFERENCES_NOTIFICATION_DB_OPERATION_FAILED;
+        return ERR_ANS_INNER_PREFERENCES_NOTIFICATION_DB_OPERATION_FAILED;
     }
 }
 #ifdef NOTIFICATION_EXTENSION_SUBSCRIPTION_SUPPORTED
@@ -2801,7 +3141,7 @@ ErrCode NotificationPreferences::SetExtensionSubscriptionClonedInvalidBundles(in
     ANS_LOGD("called");
     if (bundleOption == nullptr || bundleOption->GetBundleName().empty()) {
         ANS_LOGE("Invalid bundle option");
-        return ERR_ANS_INVALID_PARAM;
+        return ERR_ANS_INNER_INVALID_PARAM;
     }
     if (bundles.empty()) {
         return ERR_OK;
@@ -2809,7 +3149,7 @@ ErrCode NotificationPreferences::SetExtensionSubscriptionClonedInvalidBundles(in
     std::lock_guard<ffrt::mutex> lock(preferenceMutex_);
     if (preferncesDB_ == nullptr) {
         ANS_LOGE("the prefernces db is nullptr");
-        return ERR_ANS_SERVICE_NOT_READY;
+        return ERR_ANS_INNER_SERVICE_NOT_READY;
     }
     std::map<sptr<NotificationBundleOption>, std::vector<sptr<NotificationBundleOption>>> data;
     preferncesDB_->GetExtensionSubscriptionClonedInvalidBundles(userId, data);
@@ -2830,7 +3170,7 @@ ErrCode NotificationPreferences::SetExtensionSubscriptionClonedInvalidBundles(in
     ANS_LOGI("Has invalid granted bundles size %{public}zu", data.size());
     if (!preferncesDB_->PutExtensionSubscriptionClonedInvalidBundles(userId, data)) {
         ANS_LOGE("Failed to set invalid granted bundles for user:%{public}d", userId);
-        return ERR_ANS_PREFERENCES_NOTIFICATION_DB_OPERATION_FAILED;
+        return ERR_ANS_INNER_PREFERENCES_NOTIFICATION_DB_OPERATION_FAILED;
     }
     return ERR_OK;
 }
@@ -2840,10 +3180,10 @@ ErrCode NotificationPreferences::ClearExtensionSubscriptionClonedInvalidBundles(
     std::lock_guard<ffrt::mutex> lock(preferenceMutex_);
     if (preferncesDB_ == nullptr) {
         ANS_LOGE("the prefernces db is nullptr");
-        return ERR_ANS_SERVICE_NOT_READY;
+        return ERR_ANS_INNER_SERVICE_NOT_READY;
     }
     if (!preferncesDB_->ClearExtensionSubscriptionClonedInvalidBundles(userId)) {
-        return ERR_ANS_PREFERENCES_NOTIFICATION_DB_OPERATION_FAILED;
+        return ERR_ANS_INNER_PREFERENCES_NOTIFICATION_DB_OPERATION_FAILED;
     }
     return ERR_OK;
 }
@@ -2853,16 +3193,16 @@ ErrCode NotificationPreferences::GetExtensionSubscriptionCloneUpdatedBundles(int
 {
     if (bundleOption == nullptr || bundleOption->GetBundleName().empty()) {
         ANS_LOGE("Invalid bundle option");
-        return ERR_ANS_INVALID_PARAM;
+        return ERR_ANS_INNER_INVALID_PARAM;
     }
     std::lock_guard<ffrt::mutex> lock(preferenceMutex_);
     if (preferncesDB_ == nullptr) {
         ANS_LOGE("the prefernces db is nullptr");
-        return ERR_ANS_SERVICE_NOT_READY;
+        return ERR_ANS_INNER_SERVICE_NOT_READY;
     }
     std::map<sptr<NotificationBundleOption>, std::vector<sptr<NotificationBundleOption>>> data;
     if (!preferncesDB_->GetExtensionSubscriptionClonedInvalidBundles(userId, data)) {
-        return ERR_ANS_PREFERENCES_NOTIFICATION_DB_OPERATION_FAILED;
+        return ERR_ANS_INNER_PREFERENCES_NOTIFICATION_DB_OPERATION_FAILED;
     }
     for (auto &item : data) {
         for (auto &invalidBundle: item.second) {
@@ -2881,17 +3221,17 @@ ErrCode NotificationPreferences::RemoveExtensionSubscriptionCloneUpdatedBundles(
 {
     if (bundleOption == nullptr || bundleOption->GetBundleName().empty()) {
         ANS_LOGE("Invalid bundle option");
-        return ERR_ANS_INVALID_PARAM;
+        return ERR_ANS_INNER_INVALID_PARAM;
     }
     std::lock_guard<ffrt::mutex> lock(preferenceMutex_);
     if (preferncesDB_ == nullptr) {
         ANS_LOGE("the prefernces db is nullptr");
-        return ERR_ANS_SERVICE_NOT_READY;
+        return ERR_ANS_INNER_SERVICE_NOT_READY;
     }
     std::map<sptr<NotificationBundleOption>, std::vector<sptr<NotificationBundleOption>>> data;
     if (!preferncesDB_->GetExtensionSubscriptionClonedInvalidBundles(userId, data)) {
         ANS_LOGE("Failed to get invalid granted bundles for user:%{public}d", userId);
-        return ERR_ANS_PREFERENCES_NOTIFICATION_DB_OPERATION_FAILED;
+        return ERR_ANS_INNER_PREFERENCES_NOTIFICATION_DB_OPERATION_FAILED;
     }
     auto dataItem = data.begin();
     while (dataItem != data.end()) {
@@ -2912,7 +3252,7 @@ ErrCode NotificationPreferences::RemoveExtensionSubscriptionCloneUpdatedBundles(
     }
     if (!preferncesDB_->PutExtensionSubscriptionClonedInvalidBundles(userId, data)) {
         ANS_LOGE("Failed to update invalid granted bundles for user:%{public}d", userId);
-        return ERR_ANS_PREFERENCES_NOTIFICATION_DB_OPERATION_FAILED;
+        return ERR_ANS_INNER_PREFERENCES_NOTIFICATION_DB_OPERATION_FAILED;
     }
     return ERR_OK;
 }
@@ -2923,14 +3263,14 @@ ErrCode NotificationPreferences::AddExtensionSubscriptionBundles(
     ANS_LOGD("called");
     if (bundleOption == nullptr || bundleOption->GetBundleName().empty()) {
         ANS_LOGE("Invalid bundle option");
-        return ERR_ANS_INVALID_PARAM;
+        return ERR_ANS_INNER_INVALID_PARAM;
     }
     std::lock_guard<ffrt::mutex> lock(preferenceMutex_);
     NotificationPreferencesInfo preferencesInfo = preferencesInfo_;
     NotificationPreferencesInfo::BundleInfo bundleInfo;
     if (preferncesDB_ == nullptr) {
         ANS_LOGE("the prefernces db is nullptr");
-        return ERR_ANS_SERVICE_NOT_READY;
+        return ERR_ANS_INNER_SERVICE_NOT_READY;
     }
     if (!GetBundleInfo(preferencesInfo_, bundleOption, bundleInfo)) {
         bundleInfo.SetBundleName(bundleOption->GetBundleName());
@@ -2944,9 +3284,10 @@ ErrCode NotificationPreferences::AddExtensionSubscriptionBundles(
     if (preferncesDB_->PutExtensionSubscriptionBundles(bundleInfo)) {
         preferencesInfo.SetBundleInfo(bundleInfo);
         preferencesInfo_ = preferencesInfo;
+        StartCacheCleanupTimer();
         return ERR_OK;
     } else {
-        return ERR_ANS_PREFERENCES_NOTIFICATION_DB_OPERATION_FAILED;
+        return ERR_ANS_INNER_PREFERENCES_NOTIFICATION_DB_OPERATION_FAILED;
     }
 }
 
@@ -2956,14 +3297,14 @@ ErrCode NotificationPreferences::RemoveExtensionSubscriptionBundles(
     ANS_LOGD("called");
     if (bundleOption == nullptr || bundleOption->GetBundleName().empty()) {
         ANS_LOGE("Invalid bundle option");
-        return ERR_ANS_INVALID_PARAM;
+        return ERR_ANS_INNER_INVALID_PARAM;
     }
     std::lock_guard<ffrt::mutex> lock(preferenceMutex_);
     NotificationPreferencesInfo preferencesInfo = preferencesInfo_;
     NotificationPreferencesInfo::BundleInfo bundleInfo;
     if (preferncesDB_ == nullptr) {
         ANS_LOGE("the prefernces db is nullptr");
-        return ERR_ANS_SERVICE_NOT_READY;
+        return ERR_ANS_INNER_SERVICE_NOT_READY;
     }
     if (!GetBundleInfo(preferencesInfo_, bundleOption, bundleInfo)) {
         bundleInfo.SetBundleName(bundleOption->GetBundleName());
@@ -2977,9 +3318,10 @@ ErrCode NotificationPreferences::RemoveExtensionSubscriptionBundles(
     if (preferncesDB_->PutExtensionSubscriptionBundles(bundleInfo)) {
         preferencesInfo.SetBundleInfo(bundleInfo);
         preferencesInfo_ = preferencesInfo;
+        StartCacheCleanupTimer();
         return ERR_OK;
     } else {
-        return ERR_ANS_PREFERENCES_NOTIFICATION_DB_OPERATION_FAILED;
+        return ERR_ANS_INNER_PREFERENCES_NOTIFICATION_DB_OPERATION_FAILED;
     }
 }
 
@@ -2987,32 +3329,32 @@ ErrCode NotificationPreferences::SetSubscriberExistFlag(const std::string& devic
 {
     ANS_LOGD("%{public}s", __FUNCTION__);
     if (deviceType.empty()) {
-        return ERR_ANS_INVALID_PARAM;
+        return ERR_ANS_INNER_INVALID_PARAM;
     }
 
     if (preferncesDB_ == nullptr) {
-        return ERR_ANS_SERVICE_NOT_READY;
+        return ERR_ANS_INNER_SERVICE_NOT_READY;
     }
 
     std::lock_guard<ffrt::mutex> lock(preferenceMutex_);
     bool storeDBResult = preferncesDB_->SetSubscriberExistFlag(deviceType, existFlag);
-    return storeDBResult ? ERR_OK : ERR_ANS_PREFERENCES_NOTIFICATION_DB_OPERATION_FAILED;
+    return storeDBResult ? ERR_OK : ERR_ANS_INNER_PREFERENCES_NOTIFICATION_DB_OPERATION_FAILED;
 }
 
 ErrCode NotificationPreferences::GetSubscriberExistFlag(const std::string& deviceType, bool& existFlag)
 {
     ANS_LOGD("%{public}s", __FUNCTION__);
     if (deviceType.empty()) {
-        return ERR_ANS_INVALID_PARAM;
+        return ERR_ANS_INNER_INVALID_PARAM;
     }
 
     if (preferncesDB_ == nullptr) {
-        return ERR_ANS_SERVICE_NOT_READY;
+        return ERR_ANS_INNER_SERVICE_NOT_READY;
     }
 
     std::lock_guard<ffrt::mutex> lock(preferenceMutex_);
     bool storeDBResult = preferncesDB_->GetSubscriberExistFlag(deviceType, existFlag);
-    return storeDBResult ? ERR_OK : ERR_ANS_PREFERENCES_NOTIFICATION_DB_OPERATION_FAILED;
+    return storeDBResult ? ERR_OK : ERR_ANS_INNER_PREFERENCES_NOTIFICATION_DB_OPERATION_FAILED;
 }
 
 void NotificationPreferences::SetDistributedEnabledForBundle(const NotificationPreferencesInfo::BundleInfo& bundleInfo)
@@ -3050,7 +3392,7 @@ ErrCode NotificationPreferences::SetHashCodeRule(const int32_t uid, const uint32
     std::lock_guard<ffrt::mutex> lock(preferenceMutex_);
     bool storeDBResult = true;
     storeDBResult = preferncesDB_->SetHashCodeRule(uid, type);
-    return storeDBResult ? ERR_OK : ERR_ANS_PREFERENCES_NOTIFICATION_DB_OPERATION_FAILED;
+    return storeDBResult ? ERR_OK : ERR_ANS_INNER_PREFERENCES_NOTIFICATION_DB_OPERATION_FAILED;
 }
 
 ErrCode NotificationPreferences::SetHashCodeRule(const int32_t uid, const uint32_t type, const int32_t userId)
@@ -3059,12 +3401,12 @@ ErrCode NotificationPreferences::SetHashCodeRule(const int32_t uid, const uint32
 
     if (!OsAccountManagerHelper::GetInstance().CheckUserExists(userId)) {
         ANS_LOGE("Check user exists failed.");
-        return ERR_ANS_GET_ACTIVE_USER_FAILED;
+        return ERR_ANS_INNER_GET_ACTIVE_USER_FAILED;
     }
     std::lock_guard<ffrt::mutex> lock(preferenceMutex_);
     bool storeDBResult = true;
     storeDBResult = preferncesDB_->SetHashCodeRule(uid, type, userId);
-    return storeDBResult ? ERR_OK : ERR_ANS_PREFERENCES_NOTIFICATION_DB_OPERATION_FAILED;
+    return storeDBResult ? ERR_OK : ERR_ANS_INNER_PREFERENCES_NOTIFICATION_DB_OPERATION_FAILED;
 }
 
 uint32_t NotificationPreferences::GetHashCodeRule(const int32_t uid)
@@ -3119,11 +3461,31 @@ bool NotificationPreferences::IsKioskMode()
     AAFwk::KioskStatus kioskStatus;
     auto ret = IN_PROCESS_CALL(AAFwk::AbilityManagerClient::GetInstance()->GetKioskStatus(kioskStatus));
     if (ret != ERR_OK) {
-        ANS_LOGE("Get KioskStatus failed");
+        ANS_LOGE("kioskStaFail");
         return isKioskMode_;
     }
     isKioskMode_ = kioskStatus.isKioskMode_;
     return isKioskMode_;
+}
+
+void NotificationPreferences::SetSafeModeStatus(bool isSafeMode)
+{
+    isSafeMode_ = isSafeMode;
+}
+
+bool NotificationPreferences::IsSafeMode()
+{
+    return isSafeMode_;
+}
+
+void NotificationPreferences::SetExamStatus(bool isExamStatus)
+{
+    isExamMode_ = isExamStatus;
+}
+
+bool NotificationPreferences::IsExamMode()
+{
+    return isExamMode_;
 }
 
 bool NotificationPreferences::IsRestrictedMode(const int32_t &userId)
@@ -3136,22 +3498,22 @@ ErrCode __attribute__((weak)) NotificationPreferences::SetGeofenceEnabled(bool e
 {
     if (preferncesDB_ == nullptr) {
         ANS_LOGE("Invalid prefernces db.");
-        return ERR_ANS_SERVICE_NOT_READY;
+        return ERR_ANS_INNER_SERVICE_NOT_READY;
     }
 
     auto storeDBResult = preferncesDB_->SetGeofenceEnabled(enabled);
-    return storeDBResult ? ERR_OK : ERR_ANS_PREFERENCES_NOTIFICATION_DB_OPERATION_FAILED;
+    return storeDBResult ? ERR_OK : ERR_ANS_INNER_PREFERENCES_NOTIFICATION_DB_OPERATION_FAILED;
 }
 
 ErrCode NotificationPreferences::IsGeofenceEnabled(bool &enabled)
 {
     if (preferncesDB_ == nullptr) {
         ANS_LOGE("Invalid prefernces db.");
-        return ERR_ANS_SERVICE_NOT_READY;
+        return ERR_ANS_INNER_SERVICE_NOT_READY;
     }
 
     auto storeDBResult = preferncesDB_->IsGeofenceEnabled(enabled);
-    return storeDBResult ? ERR_OK : ERR_ANS_PREFERENCES_NOTIFICATION_DB_OPERATION_FAILED;
+    return storeDBResult ? ERR_OK : ERR_ANS_INNER_PREFERENCES_NOTIFICATION_DB_OPERATION_FAILED;
 }
 
 #ifdef ENABLE_ANS_PRIVILEGED_MESSAGE_EXT_WRAPPER
@@ -3159,10 +3521,187 @@ int32_t NotificationPreferences::GetKvFromDb(
     const std::string &key, std::string &value, const int32_t &userId, int32_t &retCode)
 {
     if (preferncesDB_ == nullptr) {
-        return ERR_ANS_SERVICE_NOT_READY;
+        return ERR_ANS_INNER_SERVICE_NOT_READY;
     }
     return preferncesDB_->GetKvFromDb(key, value, userId, retCode);
 }
 #endif
+
+ErrCode NotificationPreferences::SetCollaborationBlockList(const std::string& blockListJson)
+{
+    // Step 1: Parse JSON and validate userId
+    std::set<std::pair<std::string, int32_t>> blockList;
+    int32_t userId = SUBSCRIBE_USER_INIT;
+    if (!ParseBlockListJson(blockListJson, blockList, userId)) {
+        ANS_LOGE("Failed to parse block list JSON or invalid userId");
+        return ERR_ANS_INNER_INVALID_PARAM;
+    }
+
+    // Step 2: userId is already validated in ParseBlockListJson (exists in system)
+    // Step 3: Save to database with userId
+    std::lock_guard<ffrt::mutex> lock(collaborationBlockListMutex_);
+    ErrCode result = ERR_OK;
+    if (SetKvToDb(COLLABORATION_BLOCKLIST, blockListJson, userId) != ERR_OK) {
+        ANS_LOGE("Failed to save collaboration block list to database for userId %{public}d", userId);
+        result = ERR_ANS_INNER_PREFERENCES_NOTIFICATION_DB_OPERATION_FAILED;
+    } else {
+        // Step 4: Update memory cache for this userId
+        collaborationBlockListCache_[userId] = blockList;
+        collaborationBlockListLoadedMap_[userId] = true;  // Mark as loaded
+        ANS_LOGI("Set collaboration block list success, userId: %{public}d, size: %{public}zu",
+                 userId, blockList.size());
+    }
+    return result;
+}
+
+bool NotificationPreferences::IsCollaborationAllowed(const std::string& bundleName, int32_t uid)
+{
+    if (bundleName.empty()) {
+        return true;
+    }
+    // Extract userId from uid
+    int32_t userId = SUBSCRIBE_USER_INIT;
+    ErrCode ret = OsAccountManagerHelper::GetInstance().GetOsAccountLocalIdFromUid(uid, userId);
+    if (ret != ERR_OK || userId <= SUBSCRIBE_USER_INIT) {
+        ANS_LOGE("Failed to get userId from uid %{public}d, ret: %{public}d", uid, ret);
+        return true;  // Failed to get userId, allow by default
+    }
+
+    // Extract appIndex from uid
+    int32_t appIndex = BundleManagerHelper::GetInstance()->GetAppIndexByUid(uid);
+
+    // Use lock to protect all operations on std::map (thread safety)
+    std::lock_guard<ffrt::mutex> lock(collaborationBlockListMutex_);
+
+    // Check if this user's block list is loaded
+    auto loadedIt = collaborationBlockListLoadedMap_.find(userId);
+    if (loadedIt == collaborationBlockListLoadedMap_.end() || !loadedIt->second) {
+        LoadCollaborationBlockListFromDb(userId);
+    }
+
+    // Query block list for this userId
+    auto userIt = collaborationBlockListCache_.find(userId);
+    if (userIt == collaborationBlockListCache_.end()) {
+        return true;
+    }
+
+    // Check if bundle+appIndex is in this user's block list
+    auto key = std::make_pair(bundleName, appIndex);
+    auto blockIt = userIt->second.find(key);
+    if (blockIt != userIt->second.end()) {
+        ANS_LOGI("Bundle %{public}s with appIndex %{public}d %{public}d blocked for userId %{public}d",
+            bundleName.c_str(), appIndex, uid, userId);
+        return false;
+    }
+
+    return true;
+}
+
+bool NotificationPreferences::ParseBlockListJson(const std::string& jsonData,
+    std::set<std::pair<std::string, int32_t>>& blockList, int32_t& userId)
+{
+    // Parse JSON without throwing exceptions
+    if (jsonData.empty() || !nlohmann::json::accept(jsonData)) {
+        ANS_LOGE("Invalid JSON string");
+        return false;
+    }
+
+    nlohmann::json jsonObject = nlohmann::json::parse(jsonData, nullptr, false);
+    if (jsonObject.is_null() || jsonObject.is_discarded()) {
+        ANS_LOGE("Invalid JSON object or discarded");
+        return false;
+    }
+
+    // Parse userId field (required)
+    if (!jsonObject.contains("userId") || !jsonObject["userId"].is_number_integer()) {
+        ANS_LOGE("JSON data missing userId field or not an integer");
+        return false;
+    }
+
+    userId = jsonObject["userId"].get<int32_t>();
+    // Validate userId: must be > SUBSCRIBE_USER_INIT and exist in system
+    if (userId <= SUBSCRIBE_USER_INIT) {
+        ANS_LOGE("Invalid userId: %{public}d (must be > 0)", userId);
+        return false;
+    }
+
+    // Check if userId exists in system using OsAccountManagerHelper
+    if (!OsAccountManagerHelper::GetInstance().CheckUserExists(userId)) {
+        ANS_LOGE("UserId %{public}d does not exist in system", userId);
+        return false;
+    }
+
+    // Check if bundleList field exists (required)
+    if (!jsonObject.contains("bundleList") || !jsonObject["bundleList"].is_array()) {
+        ANS_LOGE("JSON data missing bundleList field or not an array");
+        return false;
+    }
+
+    for (const auto& item : jsonObject["bundleList"]) {
+        if (!item.is_object()) {
+            ANS_LOGW("Non-object item in bundleList, skipping");
+            continue;
+        }
+
+        if (!item.contains("bundleName") || !item["bundleName"].is_string()) {
+            ANS_LOGW("Missing bundleName field in bundleList item, skipping");
+            continue;
+        }
+
+        std::string bundleName = item["bundleName"].get<std::string>();
+        if (bundleName.empty()) {
+            ANS_LOGW("Invalid bundleName in bundleList skipping.");
+            continue;
+        }
+
+        // Parse index (default to 0 if not present)
+        int32_t appIndex = 0;
+        if (item.contains("index") && item["index"].is_number_integer()) {
+            appIndex = item["index"].get<int32_t>();
+        }
+
+        blockList.insert(std::make_pair(bundleName, appIndex));
+    }
+    ANS_LOGI("Parsed block list successfully, userId: %{public}d, size: %{public}zu", userId, blockList.size());
+    return true;
+}
+
+void NotificationPreferences::LoadCollaborationBlockListFromDb(int32_t userId)
+{
+    ANS_LOGD("%{public}s, userId: %{public}d", __FUNCTION__, userId);
+    // Load block list for this specific userId
+    std::string blockListData;
+    if (GetKvFromDb(COLLABORATION_BLOCKLIST, blockListData, userId) != ERR_OK) {
+        ANS_LOGW("No collaboration block list found for userId %{public}d, using empty list", userId);
+        collaborationBlockListCache_[userId] = std::set<std::pair<std::string, int32_t>>();
+        collaborationBlockListLoadedMap_[userId] = true;
+        return;
+    }
+
+    // Parse JSON data
+    std::set<std::pair<std::string, int32_t>> blockList;
+    int32_t parsedUserId = SUBSCRIBE_USER_INIT;
+    if (!ParseBlockListJson(blockListData, blockList, parsedUserId)) {
+        ANS_LOGE("Failed to parse collaboration block list JSON for userId %{public}d, using empty list", userId);
+        collaborationBlockListCache_[userId] = std::set<std::pair<std::string, int32_t>>();
+        collaborationBlockListLoadedMap_[userId] = true;
+        return;
+    }
+
+    // Verify parsed userId matches the requested userId
+    if (parsedUserId != userId) {
+        ANS_LOGW("Parsed userId %{public}d does not match requested userId %{public}d, using empty list",
+            parsedUserId, userId);
+        collaborationBlockListCache_[userId] = std::set<std::pair<std::string, int32_t>>();
+        collaborationBlockListLoadedMap_[userId] = true;
+        return;
+    }
+
+    // Update cache for this userId
+    collaborationBlockListCache_[userId] = blockList;
+    collaborationBlockListLoadedMap_[userId] = true;
+    ANS_LOGI("Loaded collaboration block list for userId %{public}d, size: %{public}zu",
+        userId, blockList.size());
+}
 }  // namespace Notification
 }  // namespace OHOS

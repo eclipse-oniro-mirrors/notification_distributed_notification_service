@@ -14,12 +14,15 @@
  */
 
 #include "napi_ringtone_info_by_bundle.h"
+#include "ans_service_errors.h"
 #include "ans_inner_errors.h"
+#include "ans_notification.h"
 #include "js_native_api.h"
 #include "js_native_api_types.h"
 
 namespace OHOS {
 namespace NotificationNapi {
+using OHOS::Notification::AnsNotification;
 namespace {
 const int RINGTONE_INFO_BY_BUNDLE_MAX_PARA = 2;
 const int RINGTONE_INFO_BY_BUNDLE_MIN_PARA = 1;
@@ -33,7 +36,7 @@ napi_value ParseParameters(const napi_env &env, const napi_callback_info &info, 
     NAPI_CALL(env, napi_get_cb_info(env, info, &argc, argv, &thisVar, NULL));
     if (argc < RINGTONE_INFO_BY_BUNDLE_MIN_PARA) {
         ANS_LOGE("Wrong number of arguments.");
-        Common::NapiThrow(env, ERROR_PARAM_INVALID, MANDATORY_PARAMETER_ARE_LEFT_UNSPECIFIED);
+        Common::NapiThrow(env, ERR_ANS_INNER_INVALID_PARAM, MANDATORY_PARAMETER_ARE_LEFT_UNSPECIFIED);
         return nullptr;
     }
 
@@ -43,13 +46,13 @@ napi_value ParseParameters(const napi_env &env, const napi_callback_info &info, 
     if (valuetype != napi_object) {
         ANS_LOGE("Parameter type error. Object expected.");
         std::string msg = "Incorrect parameter types.The type of param must be object.";
-        Common::NapiThrow(env, ERROR_PARAM_INVALID, msg);
+        Common::NapiThrow(env, ERR_ANS_INNER_INVALID_PARAM, msg);
         return nullptr;
     }
     auto retValue = Common::GetBundleOption(env, argv[PARAM0], params.bundle);
     if (retValue == nullptr) {
         ANS_LOGE("GetBundleOption failed.");
-        Common::NapiThrow(env, ERROR_PARAM_INVALID, PARAMETER_VERIFICATION_FAILED);
+        Common::NapiThrow(env, ERR_ANS_INNER_INVALID_PARAM, PARAMETER_VERIFICATION_FAILED);
         return nullptr;
     }
 
@@ -59,13 +62,13 @@ napi_value ParseParameters(const napi_env &env, const napi_callback_info &info, 
         if (valuetype != napi_object) {
             ANS_LOGE("Wrong argument type. object expected.");
             std::string msg = "Incorrect parameter types.The type of param must be object.";
-            Common::NapiThrow(env, ERROR_PARAM_INVALID, msg);
+            Common::NapiThrow(env, ERR_ANS_INNER_INVALID_PARAM, msg);
             return nullptr;
         }
         auto retValue = Common::GetRingtoneInfo(env, argv[PARAM1], params.ringtoneInfo);
         if (retValue == nullptr) {
             ANS_LOGE("GetRingtoneInfo failed.");
-            Common::NapiThrow(env, ERROR_PARAM_INVALID, PARAMETER_VERIFICATION_FAILED);
+            Common::NapiThrow(env, ERR_ANS_INNER_INVALID_PARAM, PARAMETER_VERIFICATION_FAILED);
             return nullptr;
         }
     }
@@ -108,7 +111,7 @@ void AsyncCompleteCallbackNapiGetRingtoneInfoByBundle(napi_env env, napi_status 
         } else {
             napi_create_object(env, &result);
             if (!Common::SetRingtoneInfo(env, asynccallbackinfo->params.ringtoneInfo, result)) {
-                asynccallbackinfo->info.errorCode = ERROR;
+                asynccallbackinfo->info.errorCode = ERR_ANS_INNER_TASK_ERR;
                 result = Common::NapiGetNull(env);
             }
         }
@@ -135,7 +138,7 @@ napi_value NapiSetRingtoneInfoByBundle(napi_env env, napi_callback_info info)
     AsyncCallbackRingtoneInfoByBundle *asynccallbackinfo =
         new (std::nothrow) AsyncCallbackRingtoneInfoByBundle {.env = env, .asyncWork = nullptr, .params = params};
     if (!asynccallbackinfo) {
-        Common::NapiThrow(env, ERROR_INTERNAL_ERROR);
+        Common::NapiThrow(env, ERR_ANS_INNER_TASK_ERR);
         return Common::JSParaError(env, nullptr);
     }
     napi_value promise = nullptr;
@@ -144,7 +147,7 @@ napi_value NapiSetRingtoneInfoByBundle(napi_env env, napi_callback_info info)
     napi_value resourceName = nullptr;
     napi_create_string_latin1(env, "setRingtoneInfoByBundle", NAPI_AUTO_LENGTH, &resourceName);
     // Asynchronous function call
-    napi_create_async_work(env,
+    napi_status status = napi_create_async_work(env,
         nullptr,
         resourceName,
         [](napi_env env, void *data) {
@@ -152,16 +155,34 @@ napi_value NapiSetRingtoneInfoByBundle(napi_env env, napi_callback_info info)
             AsyncCallbackRingtoneInfoByBundle *asynccallbackinfo =
                 static_cast<AsyncCallbackRingtoneInfoByBundle *>(data);
             if (asynccallbackinfo) {
-                asynccallbackinfo->info.errorCode = NotificationHelper::SetRingtoneInfoByBundle(
-                    asynccallbackinfo->params.bundle, asynccallbackinfo->params.ringtoneInfo);
-                ANS_LOGI("SetRingtoneInfoByBundle errorCode=%{public}d", asynccallbackinfo->info.errorCode);
+                asynccallbackinfo->info.errorCode =
+                    AnsNotification::GetInstance()->SetRingtoneInfoByBundle(
+                        asynccallbackinfo->params.bundle, asynccallbackinfo->params.ringtoneInfo);
+                ANS_LOGI("SetRingtoneInfoByBundle errorCode=%{public}u", asynccallbackinfo->info.errorCode);
             }
         },
         AsyncCompleteCallbackNapiSetRingtoneInfoByBundle,
         (void *)asynccallbackinfo,
         &asynccallbackinfo->asyncWork);
+    if (status != napi_ok) {
+        ANS_LOGE("Create setRingtoneInfoByBundle async work failed.");
+        asynccallbackinfo->info.errorCode = ERR_ANS_INNER_TASK_ERR;
+        Common::CreateReturnValue(env, asynccallbackinfo->info, Common::NapiGetNull(env));
+        delete asynccallbackinfo;
+        asynccallbackinfo = nullptr;
+        return promise;
+    }
 
-    napi_queue_async_work_with_qos(env, asynccallbackinfo->asyncWork, napi_qos_user_initiated);
+    status = napi_queue_async_work_with_qos(env, asynccallbackinfo->asyncWork, napi_qos_user_initiated);
+    if (status != napi_ok) {
+        ANS_LOGE("Queue setRingtoneInfoByBundle async work failed.");
+        asynccallbackinfo->info.errorCode = ERR_ANS_INNER_TASK_ERR;
+        Common::CreateReturnValue(env, asynccallbackinfo->info, Common::NapiGetNull(env));
+        napi_delete_async_work(env, asynccallbackinfo->asyncWork);
+        delete asynccallbackinfo;
+        asynccallbackinfo = nullptr;
+        return promise;
+    }
 
     return promise;
 }
@@ -177,7 +198,7 @@ napi_value NapiGetRingtoneInfoByBundle(napi_env env, napi_callback_info info)
     AsyncCallbackRingtoneInfoByBundle *asynccallbackinfo =
         new (std::nothrow) AsyncCallbackRingtoneInfoByBundle {.env = env, .asyncWork = nullptr, .params = params};
     if (!asynccallbackinfo) {
-        Common::NapiThrow(env, ERROR_INTERNAL_ERROR);
+        Common::NapiThrow(env, ERR_ANS_INNER_TASK_ERR);
         return Common::JSParaError(env, nullptr);
     }
     napi_value promise = nullptr;
@@ -186,7 +207,7 @@ napi_value NapiGetRingtoneInfoByBundle(napi_env env, napi_callback_info info)
     napi_value resourceName = nullptr;
     napi_create_string_latin1(env, "getRingtoneInfoByBundle", NAPI_AUTO_LENGTH, &resourceName);
     // Asynchronous function call
-    napi_create_async_work(env,
+    napi_status status = napi_create_async_work(env,
         nullptr,
         resourceName,
         [](napi_env env, void *data) {
@@ -194,15 +215,33 @@ napi_value NapiGetRingtoneInfoByBundle(napi_env env, napi_callback_info info)
             AsyncCallbackRingtoneInfoByBundle *asynccallbackinfo =
                 static_cast<AsyncCallbackRingtoneInfoByBundle *>(data);
             if (asynccallbackinfo) {
-                    asynccallbackinfo->info.errorCode = NotificationHelper::GetRingtoneInfoByBundle(
-                        asynccallbackinfo->params.bundle, asynccallbackinfo->params.ringtoneInfo);
+                    asynccallbackinfo->info.errorCode =
+                        AnsNotification::GetInstance()->GetRingtoneInfoByBundle(
+                            asynccallbackinfo->params.bundle, asynccallbackinfo->params.ringtoneInfo);
             }
         },
         AsyncCompleteCallbackNapiGetRingtoneInfoByBundle,
         (void *)asynccallbackinfo,
         &asynccallbackinfo->asyncWork);
+    if (status != napi_ok) {
+        ANS_LOGE("Create getRingtoneInfoByBundle async work failed.");
+        asynccallbackinfo->info.errorCode = ERR_ANS_INNER_TASK_ERR;
+        Common::CreateReturnValue(env, asynccallbackinfo->info, Common::NapiGetNull(env));
+        delete asynccallbackinfo;
+        asynccallbackinfo = nullptr;
+        return promise;
+    }
 
-    napi_queue_async_work_with_qos(env, asynccallbackinfo->asyncWork, napi_qos_user_initiated);
+    status = napi_queue_async_work_with_qos(env, asynccallbackinfo->asyncWork, napi_qos_user_initiated);
+    if (status != napi_ok) {
+        ANS_LOGE("Queue getRingtoneInfoByBundle async work failed.");
+        asynccallbackinfo->info.errorCode = ERR_ANS_INNER_TASK_ERR;
+        Common::CreateReturnValue(env, asynccallbackinfo->info, Common::NapiGetNull(env));
+        napi_delete_async_work(env, asynccallbackinfo->asyncWork);
+        delete asynccallbackinfo;
+        asynccallbackinfo = nullptr;
+        return promise;
+    }
     return promise;
 }
 }  // namespace NotificationNapi

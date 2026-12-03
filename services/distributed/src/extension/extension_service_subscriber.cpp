@@ -111,6 +111,10 @@ void ExtensionServiceSubscriber::OnCanceled(const std::shared_ptr<Notification> 
             ANS_LOGW("PC Mode, skip NotifyOnReceiveMessage");
             return;
         }
+        if (extensionSubscriberInfo_ == nullptr) {
+            ANS_LOGE("null extension subsciber info");
+            return;
+        }
         if (request == nullptr) {
             ANS_LOGE("null request");
             return;
@@ -126,10 +130,6 @@ void ExtensionServiceSubscriber::OnCanceled(const std::shared_ptr<Notification> 
             return;
         }
         hashCodes->emplace_back(requestPoint->GetBaseKey(""));
-        if (extensionSubscriberInfo_ == nullptr) {
-            ANS_LOGE("null extension subsciber info");
-            return;
-        }
         ExtensionServiceConnectionService::GetInstance().NotifyOnCancelMessages(
             extensionSubscriberInfo_, hashCodes);
     });
@@ -149,6 +149,10 @@ void ExtensionServiceSubscriber::OnConsumed(const std::shared_ptr<Notification> 
             ANS_LOGW("PC Mode, skip NotifyOnReceiveMessage");
             return;
         }
+        if (extensionSubscriberInfo_ == nullptr) {
+            ANS_LOGE("null extension subsciber info");
+            return;
+        }
         if (request == nullptr) {
             ANS_LOGE("null request");
             return;
@@ -156,10 +160,6 @@ void ExtensionServiceSubscriber::OnConsumed(const std::shared_ptr<Notification> 
         auto requestPoint = request->GetNotificationRequestPoint();
         if (requestPoint == nullptr) {
             ANS_LOGE("null requestPoint");
-            return;
-        }
-        if (extensionSubscriberInfo_ == nullptr) {
-            ANS_LOGE("null extension subsciber info");
             return;
         }
         ExtensionServiceConnectionService::GetInstance().NotifyOnReceiveMessage(

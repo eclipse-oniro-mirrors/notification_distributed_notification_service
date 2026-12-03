@@ -14,14 +14,19 @@
  */
 
 #include "subscribe.h"
+#include "pixelmap_cache_manager.h"
+#include "subscriber_image_util.h"
 #include "ans_inner_errors.h"
+#include "ans_service_errors.h"
 #include <mutex>
 #include <uv.h>
 #include "hitrace_util.h"
+#include "notification_classification.h"
 
 namespace OHOS {
 namespace NotificationNapi {
-const int32_t SUBSRIBE_MAX_PARA = 3;
+const int32_t SUBSCRIBE_NOTIFICATION_MAX_PARA = 2;
+const int32_t SUBSCRIBE_MAX_PARA = 3;
 const int32_t NO_DELETE_REASON = -1;
 const int32_t DISTRIBUTE_JUMP_PARA = 1;
 const int32_t DISTRIBUTE_REPLY_PARA = 2;
@@ -42,6 +47,7 @@ const std::string SYSTEM_UPDATE = "OnSystemUpdate";
 const std::string BADGE_CHANGED = "OnBadgeChanged";
 const std::string BADGE_ENABLED_CHANGED = "OnBadgeEnabledChanged";
 const std::string BATCH_CANCEL = "onBatchCancel";
+const std::string NOTIFICATION_SWITCH_CHANGED = "OnNotificationSwitchChanged";
 
 enum class Type {
     UNKNOWN,
@@ -60,7 +66,8 @@ enum class Type {
     ENABLE_PRIORITY_CHANGED,
     ENABLE_PRIORITY_BY_BUNDLE_CHANGED,
     SYSTEM_UPDATE,
-    ENABLE_SILENT_REMINDER_CHANGED
+    ENABLE_SILENT_REMINDER_CHANGED,
+    NOTIFICATION_SWITCH_CHANGED
 };
 
 struct NotificationReceiveDataWorker {
@@ -71,6 +78,7 @@ struct NotificationReceiveDataWorker {
     EnabledNotificationCallbackData callbackData;
     EnabledSilentReminderCallbackData silentReminderCallbackData;
     EnabledPriorityNotificationByBundleCallbackData priorityCallbackData;
+    NotificationSwitchChangedCallbackData notificationSwitchChangedCallbackData;
     BadgeNumberCallbackData badge;
     int32_t deleteReason = 0;
     bool priorityEnable = false;
@@ -156,6 +164,17 @@ napi_value SetSubscribeCallbackData(const napi_env &env,
         napi_set_named_property(env, result, "voiceContent", voiceContentResult);
     }
 
+    // notificationClassification
+    auto notificationClassification = request->GetNotificationClassification();
+    if (notificationClassification != nullptr) {
+        napi_value notificationClassificationNapi = nullptr;
+        napi_create_object(env, &notificationClassificationNapi);
+        if (!Common::SetNotificationClassification(env, *notificationClassification, notificationClassificationNapi)) {
+            ANS_LOGE("SetNotificationClassification call failed");
+            return Common::NapiGetBoolean(env, false);
+        }
+        napi_set_named_property(env, result, "notificationClassification", notificationClassificationNapi);
+    }
     return Common::NapiGetBoolean(env, true);
 }
 
@@ -168,13 +187,6 @@ napi_value SetPriorityCallbackData(const napi_env &env, const bool enable, napi_
     return Common::NapiGetBoolean(env, true);
 }
 
-static void ClearEnvCallback(void *data)
-{
-    ANS_LOGD("Env expired, need to clear env");
-    SubscriberInstance *subscriber = reinterpret_cast<SubscriberInstance *>(data);
-    subscriber->ClearEnv();
-}
-
 SubscriberInstance::SubscriberInstance()
 {}
 
@@ -183,6 +195,7 @@ SubscriberInstance::~SubscriberInstance()
 
 void SubscriberInstance::SubDeleteRef()
 {
+    std::lock_guard<ffrt::mutex> lock(callbackMutex_);
     if (enabledPriorityCallbackInfo_.ref != nullptr) {
         napi_delete_reference(enabledPriorityCallbackInfo_.env, enabledPriorityCallbackInfo_.ref);
         enabledPriorityCallbackInfo_.ref = nullptr;
@@ -196,6 +209,36 @@ void SubscriberInstance::SubDeleteRef()
         napi_delete_reference(systemUpdateCallbackInfo_.env, systemUpdateCallbackInfo_.ref);
         systemUpdateCallbackInfo_.ref = nullptr;
     }
+
+    if (notificationSwitchChangedCallbackInfo_.ref != nullptr) {
+        napi_delete_reference(notificationSwitchChangedCallbackInfo_.env, notificationSwitchChangedCallbackInfo_.ref);
+        notificationSwitchChangedCallbackInfo_.ref = nullptr;
+    }
+
+    if (disturbDateCallbackInfo_.ref != nullptr) {
+        napi_delete_reference(disturbDateCallbackInfo_.env, disturbDateCallbackInfo_.ref);
+        disturbDateCallbackInfo_.ref = nullptr;
+    }
+
+    if (disturbChangedCallbackInfo_.ref != nullptr) {
+        napi_delete_reference(disturbChangedCallbackInfo_.env, disturbChangedCallbackInfo_.ref);
+        disturbChangedCallbackInfo_.ref = nullptr;
+    }
+
+    if (enabledSilentReminderCallbackInfo_.ref != nullptr) {
+        napi_delete_reference(enabledSilentReminderCallbackInfo_.env, enabledSilentReminderCallbackInfo_.ref);
+        enabledSilentReminderCallbackInfo_.ref = nullptr;
+    }
+
+    if (setBadgeCallbackInfo_.ref != nullptr) {
+        napi_delete_reference(setBadgeCallbackInfo_.env, setBadgeCallbackInfo_.ref);
+        setBadgeCallbackInfo_.ref = nullptr;
+    }
+
+    if (setBadgeEnabledCallbackInfo_.ref != nullptr) {
+        napi_delete_reference(setBadgeEnabledCallbackInfo_.env, setBadgeEnabledCallbackInfo_.ref);
+        setBadgeEnabledCallbackInfo_.ref = nullptr;
+    }
 }
 
 void SubscriberInstance::DeleteRef()
@@ -207,46 +250,47 @@ void SubscriberInstance::DeleteRef()
             tsfn_ = nullptr;
         }
     }
-    if (canceCallbackInfo_.ref != nullptr) {
-        napi_delete_reference(canceCallbackInfo_.env, canceCallbackInfo_.ref);
-        canceCallbackInfo_.ref = nullptr;
-    }
-    if (consumeCallbackInfo_.ref != nullptr) {
-        napi_delete_reference(consumeCallbackInfo_.env, consumeCallbackInfo_.ref);
-        consumeCallbackInfo_.ref = nullptr;
-    }
-    if (updateCallbackInfo_.ref != nullptr) {
-        napi_delete_reference(updateCallbackInfo_.env, updateCallbackInfo_.ref);
-        updateCallbackInfo_.ref = nullptr;
-    }
-    if (subscribeCallbackInfo_.ref != nullptr) {
-        napi_delete_reference(subscribeCallbackInfo_.env, subscribeCallbackInfo_.ref);
-        subscribeCallbackInfo_.ref = nullptr;
-    }
-    if (unsubscribeCallbackInfo_.ref != nullptr) {
-        napi_delete_reference(unsubscribeCallbackInfo_.env, unsubscribeCallbackInfo_.ref);
-        unsubscribeCallbackInfo_.ref = nullptr;
-    }
-    if (dieCallbackInfo_.ref != nullptr) {
-        napi_delete_reference(dieCallbackInfo_.env, dieCallbackInfo_.ref);
-        dieCallbackInfo_.ref = nullptr;
-    }
-    if (disturbModeCallbackInfo_.ref != nullptr) {
-        napi_delete_reference(disturbModeCallbackInfo_.env, disturbModeCallbackInfo_.ref);
-        disturbModeCallbackInfo_.ref = nullptr;
-    }
-    if (enabledNotificationCallbackInfo_.ref != nullptr) {
-        napi_delete_reference(enabledNotificationCallbackInfo_.env, enabledNotificationCallbackInfo_.ref);
-        enabledNotificationCallbackInfo_.ref = nullptr;
-    }
-    if (batchCancelCallbackInfo_.ref != nullptr) {
-        napi_delete_reference(batchCancelCallbackInfo_.env, batchCancelCallbackInfo_.ref);
-        batchCancelCallbackInfo_.ref = nullptr;
+    {
+        std::lock_guard<ffrt::mutex> lock(callbackMutex_);
+        if (canceCallbackInfo_.ref != nullptr) {
+            napi_delete_reference(canceCallbackInfo_.env, canceCallbackInfo_.ref);
+            canceCallbackInfo_.ref = nullptr;
+        }
+        if (consumeCallbackInfo_.ref != nullptr) {
+            napi_delete_reference(consumeCallbackInfo_.env, consumeCallbackInfo_.ref);
+            consumeCallbackInfo_.ref = nullptr;
+        }
+        if (updateCallbackInfo_.ref != nullptr) {
+            napi_delete_reference(updateCallbackInfo_.env, updateCallbackInfo_.ref);
+            updateCallbackInfo_.ref = nullptr;
+        }
+        if (subscribeCallbackInfo_.ref != nullptr) {
+            napi_delete_reference(subscribeCallbackInfo_.env, subscribeCallbackInfo_.ref);
+            subscribeCallbackInfo_.ref = nullptr;
+        }
+        if (unsubscribeCallbackInfo_.ref != nullptr) {
+            napi_delete_reference(unsubscribeCallbackInfo_.env, unsubscribeCallbackInfo_.ref);
+            unsubscribeCallbackInfo_.ref = nullptr;
+        }
+        if (dieCallbackInfo_.ref != nullptr) {
+            napi_delete_reference(dieCallbackInfo_.env, dieCallbackInfo_.ref);
+            dieCallbackInfo_.ref = nullptr;
+        }
+        if (disturbModeCallbackInfo_.ref != nullptr) {
+            napi_delete_reference(disturbModeCallbackInfo_.env, disturbModeCallbackInfo_.ref);
+            disturbModeCallbackInfo_.ref = nullptr;
+        }
+        if (enabledNotificationCallbackInfo_.ref != nullptr) {
+            napi_delete_reference(enabledNotificationCallbackInfo_.env, enabledNotificationCallbackInfo_.ref);
+            enabledNotificationCallbackInfo_.ref = nullptr;
+        }
+        if (batchCancelCallbackInfo_.ref != nullptr) {
+            napi_delete_reference(batchCancelCallbackInfo_.env, batchCancelCallbackInfo_.ref);
+            batchCancelCallbackInfo_.ref = nullptr;
+        }
     }
     SubDeleteRef();
-    if (env_ != nullptr) {
-        napi_remove_env_cleanup_hook(env_, ClearEnvCallback, this);
-    }
+    UnregisterEnvCleanupHook();
 }
 
 void SubscriberInstance::ClearEnv()
@@ -255,14 +299,78 @@ void SubscriberInstance::ClearEnv()
     env_ = nullptr;
 }
 
+void SubscriberInstance::RegisterEnvCleanupHook(const napi_env &env)
+{
+    if (envCleanupHookData_ != nullptr) {
+        return;
+    }
+    auto *holder = new (std::nothrow) std::shared_ptr<SubscriberInstance>(
+        std::static_pointer_cast<SubscriberInstance>(shared_from_this()));
+    if (holder == nullptr) {
+        ANS_LOGE("null env cleanup hook holder");
+        return;
+    }
+    if (napi_add_env_cleanup_hook(env, ClearEnvCallback, holder) != napi_ok) {
+        ANS_LOGE("add env cleanup hook failed");
+        delete holder;
+        return;
+    }
+    envCleanupHookData_ = holder;
+}
+
+void SubscriberInstance::UnregisterEnvCleanupHook()
+{
+    if (envCleanupHookData_ == nullptr) {
+        return;
+    }
+    if (env_ != nullptr) {
+        napi_remove_env_cleanup_hook(env_, ClearEnvCallback, envCleanupHookData_);
+    }
+    delete static_cast<std::shared_ptr<SubscriberInstance> *>(envCleanupHookData_);
+    envCleanupHookData_ = nullptr;
+}
+
+void SubscriberInstance::ClearEnvCallback(void *data)
+{
+    ANS_LOGD("Env expired, need to clear env");
+    auto *holder = static_cast<std::shared_ptr<SubscriberInstance> *>(data);
+    std::shared_ptr<SubscriberInstance> subscriber = *holder;
+    delete holder;
+    if (subscriber == nullptr) {
+        return;
+    }
+    // holder already freed: null out to avoid double free in UnregisterEnvCleanupHook
+    subscriber->envCleanupHookData_ = nullptr;
+    subscriber->ClearEnv();
+    subscriber->UnsubscribeOnEnvCleanup();
+}
+
+void SubscriberInstance::UnsubscribeOnEnvCleanup()
+{
+    auto subscriber = std::static_pointer_cast<SubscriberInstance>(shared_from_this());
+    ANS_LOGW("Env destroyed before unsubscribe, try to Remove subscriber asynchronously");
+    ffrt::submit([subscriber]() {
+        if (!AddDeletingSubscriber(subscriber)) {
+            ANS_LOGW("Subscriber is deleting, skip Remove subscriber on env cleanup");
+            return;
+        }
+        ErrCode errCode = NotificationHelper::UnSubscribeNotification(*subscriber);
+        if (errCode != ERR_OK) {
+            ANS_LOGW("Remove subscriber on env cleanup failed, errCode: %{public}d", errCode);
+        }
+        DelDeletingSubscriber(subscriber);
+    });
+}
+
 void SubscriberInstance::CallThreadSafeFunc(void* data)
 {
     std::lock_guard<ffrt::mutex> lock(tsfnMutex_);
     if (tsfn_ == nullptr) {
         auto dataWorker = reinterpret_cast<NotificationReceiveDataWorker *>(data);
+        int32_t eventType = (dataWorker != nullptr) ? static_cast<int32_t>(dataWorker->type) : -1;
         delete dataWorker;
         dataWorker = nullptr;
-        ANS_LOGD("null tsfn_");
+        ANS_LOGW("In-flight event dropped for null tsfn_, eventType: %{public}d", eventType);
         return;
     }
     napi_acquire_threadsafe_function(tsfn_);
@@ -310,7 +418,13 @@ void SubscriberInstance::OnCanceled(const std::shared_ptr<OHOS::Notification::No
 {
     ANS_LOGD("called");
 
-    if (canceCallbackInfo_.ref == nullptr || canceCallbackInfo_.env == nullptr) {
+    CallbackInfo callbackInfo;
+    {
+        std::lock_guard<ffrt::mutex> lock(callbackMutex_);
+        callbackInfo = canceCallbackInfo_;
+    }
+    if (callbackInfo.ref == nullptr || callbackInfo.env == nullptr) {
+        ANS_LOGW("OnCanceled dropped for invalid callback");
         return;
     }
 
@@ -323,6 +437,8 @@ void SubscriberInstance::OnCanceled(const std::shared_ptr<OHOS::Notification::No
         ANS_LOGE("null sortingMap");
         return;
     }
+    auto cacheManager = PixelMapCacheManager::GetInstance();
+    cacheManager->RemoveCache(request->GetNotificationRequest().GetKey());
     ANS_LOGI("Cancel Key=%{public}s,sortingMap size=%{public}zu,reason=%{public}d",
         request->GetKey().c_str(), sortingMap->GetKey().size(), deleteReason);
     ANS_LOGD("SubscriberInstance::OnCanceled instanceKey: %{public}s", request->GetInstanceKey().c_str());
@@ -386,7 +502,12 @@ void ThreadSafeOnBatchCancel(napi_env env, napi_value jsCallback, void* context,
 void SubscriberInstance::OnBatchCanceled(const std::vector<std::shared_ptr<OHOS::Notification::Notification>>
     &requestList, const std::shared_ptr<NotificationSortingMap> &sortingMap, int32_t deleteReason)
 {
-    if (batchCancelCallbackInfo_.ref == nullptr || batchCancelCallbackInfo_.env == nullptr) {
+    CallbackInfo callbackInfo;
+    {
+        std::lock_guard<ffrt::mutex> lock(callbackMutex_);
+        callbackInfo = batchCancelCallbackInfo_;
+    }
+    if (callbackInfo.ref == nullptr || callbackInfo.env == nullptr) {
         return;
     }
     if (requestList.empty()) {
@@ -397,9 +518,13 @@ void SubscriberInstance::OnBatchCanceled(const std::vector<std::shared_ptr<OHOS:
         ANS_LOGE("null sortingMap");
         return;
     }
+    auto cacheManager = PixelMapCacheManager::GetInstance();
     std::string notificationKeys = "";
     for (auto notification : requestList) {
-        notificationKeys.append(notification->GetKey()).append("-");
+        if (notification != nullptr) {
+            notificationKeys.append(notification->GetNotificationRequest().GetKey()).append("-");
+            cacheManager->RemoveCache(notification->GetNotificationRequest().GetKey());
+        }
     }
     ANS_LOGI("BatchCancel reason=%{public}d,sortingMap size=%{public}zu,keys=%{public}s",
         deleteReason, sortingMap->GetKey().size(), notificationKeys.c_str());
@@ -421,6 +546,7 @@ void SubscriberInstance::OnBatchCanceled(const std::vector<std::shared_ptr<OHOS:
 
 bool SubscriberInstance::HasOnBatchCancelCallback()
 {
+    std::lock_guard<ffrt::mutex> lock(callbackMutex_);
     if (batchCancelCallbackInfo_.ref == nullptr) {
         ANS_LOGE("null ref");
         return false;
@@ -432,6 +558,10 @@ void ThreadSafeOnConsumed(napi_env env, napi_value jsCallback, void* context, vo
 {
     ANS_LOGD("called");
     auto dataWorkerData = reinterpret_cast<NotificationReceiveDataWorker *>(data);
+    if (dataWorkerData == nullptr) {
+        ANS_LOGE("null dataWorkerData");
+        return;
+    }
     auto additionalData = dataWorkerData->request->GetNotificationRequest().GetAdditionalData();
     if (additionalData && additionalData->HasParam("_oh_ans_sys_traceid")) {
         std::stringstream sin(additionalData->GetStringParam("_oh_ans_sys_traceid"));
@@ -444,10 +574,6 @@ void ThreadSafeOnConsumed(napi_env env, napi_value jsCallback, void* context, vo
         }
     }
     ANS_LOGD("called");
-    if (dataWorkerData == nullptr) {
-        ANS_LOGE("null dataWorkerData");
-        return;
-    }
     auto subscriber = dataWorkerData->subscriber.lock();
     if (subscriber == nullptr) {
         ANS_LOGE("null subscriber");
@@ -478,7 +604,12 @@ void SubscriberInstance::OnConsumed(const std::shared_ptr<OHOS::Notification::No
 {
     ANS_LOGD("called");
 
-    if (consumeCallbackInfo_.ref == nullptr || consumeCallbackInfo_.env == nullptr) {
+    CallbackInfo callbackInfo;
+    {
+        std::lock_guard<ffrt::mutex> lock(callbackMutex_);
+        callbackInfo = consumeCallbackInfo_;
+    }
+    if (callbackInfo.ref == nullptr || callbackInfo.env == nullptr) {
         return;
     }
 
@@ -491,11 +622,11 @@ void SubscriberInstance::OnConsumed(const std::shared_ptr<OHOS::Notification::No
         ANS_LOGE("null sortingMap");
         return;
     }
+    SubscriberImageUtil::ProcessPictureOption(request, GetPictureOption());
     auto notificationFlags = request->GetNotificationRequest().GetFlags();
-    ANS_LOGI("OnConsume key=%{public}s,sortingMap size=%{public}zu,notificationFlag=%{public}s",
+    ANS_LOGI("onConsume key=%{public}s n=%{public}zu flags=%{public}d",
         request->GetKey().c_str(), sortingMap->GetKey().size(),
-        notificationFlags == nullptr ? "null" : notificationFlags->Dump().c_str());
-    ANS_LOGD("OnConsumed Notification info is: %{public}s", request->GetNotificationRequest().Dump().c_str());
+        notificationFlags == nullptr ? -1 : static_cast<int>(notificationFlags->GetReminderFlags()));
     ANS_LOGD("OnConsumed instanceKey: %{public}s", request->GetInstanceKey().c_str());
 
     NotificationReceiveDataWorker *dataWorker = new (std::nothrow) NotificationReceiveDataWorker();
@@ -546,7 +677,12 @@ void SubscriberInstance::OnUpdate(const std::shared_ptr<NotificationSortingMap> 
 {
     ANS_LOGD("called");
 
-    if (updateCallbackInfo_.ref == nullptr || updateCallbackInfo_.env == nullptr) {
+    CallbackInfo callbackInfo;
+    {
+        std::lock_guard<ffrt::mutex> lock(callbackMutex_);
+        callbackInfo = updateCallbackInfo_;
+    }
+    if (callbackInfo.ref == nullptr || callbackInfo.env == nullptr) {
         return;
     }
 
@@ -590,7 +726,12 @@ void SubscriberInstance::OnConnected()
 {
     ANS_LOGD("called");
 
-    if (subscribeCallbackInfo_.ref == nullptr || subscribeCallbackInfo_.env == nullptr) {
+    CallbackInfo callbackInfo;
+    {
+        std::lock_guard<ffrt::mutex> lock(callbackMutex_);
+        callbackInfo = subscribeCallbackInfo_;
+    }
+    if (callbackInfo.ref == nullptr || callbackInfo.env == nullptr) {
         return;
     }
 
@@ -668,7 +809,12 @@ void SubscriberInstance::OnDied()
 {
     ANS_LOGD("called");
 
-    if (dieCallbackInfo_.ref == nullptr) {
+    CallbackInfo callbackInfo;
+    {
+        std::lock_guard<ffrt::mutex> lock(callbackMutex_);
+        callbackInfo = dieCallbackInfo_;
+    }
+    if (callbackInfo.ref == nullptr) {
         return;
     }
 
@@ -721,7 +867,12 @@ void SubscriberInstance::OnDoNotDisturbDateChange(const std::shared_ptr<Notifica
 
     onDoNotDisturbChanged(date);
 
-    if (disturbDateCallbackInfo_.ref == nullptr || disturbDateCallbackInfo_.env == nullptr) {
+    CallbackInfo callbackInfo;
+    {
+        std::lock_guard<ffrt::mutex> lock(callbackMutex_);
+        callbackInfo = disturbDateCallbackInfo_;
+    }
+    if (callbackInfo.ref == nullptr || callbackInfo.env == nullptr) {
         return;
     }
 
@@ -779,7 +930,12 @@ void SubscriberInstance::onDoNotDisturbChanged(const std::shared_ptr<Notificatio
 {
     ANS_LOGD("called");
 
-    if (disturbChangedCallbackInfo_.ref == nullptr || disturbChangedCallbackInfo_.env == nullptr) {
+    CallbackInfo callbackInfo;
+    {
+        std::lock_guard<ffrt::mutex> lock(callbackMutex_);
+        callbackInfo = disturbChangedCallbackInfo_;
+    }
+    if (callbackInfo.ref == nullptr || callbackInfo.env == nullptr) {
         return;
     }
 
@@ -837,7 +993,12 @@ void SubscriberInstance::OnEnabledNotificationChanged(
 {
     ANS_LOGD("called");
 
-    if (enabledNotificationCallbackInfo_.ref == nullptr || enabledNotificationCallbackInfo_.env == nullptr) {
+    CallbackInfo callbackInfo;
+    {
+        std::lock_guard<ffrt::mutex> lock(callbackMutex_);
+        callbackInfo = enabledNotificationCallbackInfo_;
+    }
+    if (callbackInfo.ref == nullptr || callbackInfo.env == nullptr) {
         return;
     }
 
@@ -896,7 +1057,12 @@ void SubscriberInstance::OnEnabledSilentReminderChanged(
 {
     ANS_LOGD("called");
 
-    if (enabledSilentReminderCallbackInfo_.ref == nullptr || enabledSilentReminderCallbackInfo_.env == nullptr) {
+    CallbackInfo callbackInfo;
+    {
+        std::lock_guard<ffrt::mutex> lock(callbackMutex_);
+        callbackInfo = enabledSilentReminderCallbackInfo_;
+    }
+    if (callbackInfo.ref == nullptr || callbackInfo.env == nullptr) {
         return;
     }
 
@@ -917,6 +1083,71 @@ void SubscriberInstance::OnEnabledSilentReminderChanged(
 
     CallThreadSafeFunc(dataWorker);
 };
+void ThreadSafeOnNotificationSwitchChanged(napi_env env, napi_value jsCallback, void* context, void* data)
+{
+    ANS_LOGD("called");
+
+    auto dataWorkerData = reinterpret_cast<NotificationReceiveDataWorker *>(data);
+    if (dataWorkerData == nullptr) {
+        ANS_LOGE("null dataWorkerData");
+        return;
+    }
+    auto subscriber = dataWorkerData->subscriber.lock();
+    if (subscriber == nullptr) {
+        ANS_LOGE("null subscriber");
+        return;
+    }
+    napi_value result = nullptr;
+    napi_handle_scope scope;
+    auto status = napi_open_handle_scope(env, &scope);
+    if (status != napi_ok || scope == nullptr) {
+        ANS_LOGE("status: %{public}d", status);
+        return;
+    }
+    napi_create_object(env, &result);
+
+    if (!Common::SetNotificationSwitchChangedCallbackData(
+        env, dataWorkerData->notificationSwitchChangedCallbackData, result)) {
+        ANS_LOGE("SetNotificationSwitchChangedCallbackData failed");
+        result = Common::NapiGetNull(env);
+    }
+
+    Common::SetCallback(env, subscriber->GetCallbackInfo(NOTIFICATION_SWITCH_CHANGED).ref, result);
+    napi_close_handle_scope(env, scope);
+}
+
+void SubscriberInstance::OnNotificationSwitchChanged(
+    const std::shared_ptr<NotificationSwitchChangedCallbackData> &callbackData)
+{
+    ANS_LOGD("called");
+
+    CallbackInfo callbackInfo;
+    {
+        std::lock_guard<ffrt::mutex> lock(callbackMutex_);
+        callbackInfo = notificationSwitchChangedCallbackInfo_;
+    }
+    if (callbackInfo.ref == nullptr ||
+        callbackInfo.env == nullptr) {
+        return;
+    }
+
+    if (callbackData == nullptr) {
+        ANS_LOGE("null callbackData");
+        return;
+    }
+
+    NotificationReceiveDataWorker *dataWorker = new (std::nothrow) NotificationReceiveDataWorker();
+    if (dataWorker == nullptr) {
+        ANS_LOGE("null dataWorker");
+        return;
+    }
+
+    dataWorker->notificationSwitchChangedCallbackData = *callbackData;
+    dataWorker->type = Type::NOTIFICATION_SWITCH_CHANGED;
+    dataWorker->subscriber = std::static_pointer_cast<SubscriberInstance>(shared_from_this());
+
+    CallThreadSafeFunc(dataWorker);
+}
 
 void ThreadSafeOnEnabledPriorityChanged(napi_env env, napi_value jsCallback, void* context, void* data)
 {
@@ -950,7 +1181,12 @@ void ThreadSafeOnEnabledPriorityChanged(napi_env env, napi_value jsCallback, voi
 void SubscriberInstance::OnEnabledPriorityChanged(const std::shared_ptr<EnabledNotificationCallbackData> &callbackData)
 {
     ANS_LOGD("called");
-    if (enabledPriorityCallbackInfo_.ref == nullptr || enabledPriorityCallbackInfo_.env == nullptr) {
+    CallbackInfo callbackInfo;
+    {
+        std::lock_guard<ffrt::mutex> lock(callbackMutex_);
+        callbackInfo = enabledPriorityCallbackInfo_;
+    }
+    if (callbackInfo.ref == nullptr || callbackInfo.env == nullptr) {
         return;
     }
     NotificationReceiveDataWorker *dataWorker = new (std::nothrow) NotificationReceiveDataWorker();
@@ -999,7 +1235,12 @@ void SubscriberInstance::OnEnabledPriorityByBundleChanged(
     const std::shared_ptr<EnabledPriorityNotificationByBundleCallbackData> &callbackData)
 {
     ANS_LOGD("called");
-    if (enabledPriorityByBundleCallbackInfo_.ref == nullptr || enabledPriorityByBundleCallbackInfo_.env == nullptr) {
+    CallbackInfo callbackInfo;
+    {
+        std::lock_guard<ffrt::mutex> lock(callbackMutex_);
+        callbackInfo = enabledPriorityByBundleCallbackInfo_;
+    }
+    if (callbackInfo.ref == nullptr || callbackInfo.env == nullptr) {
         return;
     }
     if (callbackData == nullptr) {
@@ -1050,7 +1291,12 @@ void ThreadSafeOnSystemUpdate(napi_env env, napi_value jsCallback, void* context
 void SubscriberInstance::OnSystemUpdate(const std::shared_ptr<OHOS::Notification::Notification> &request)
 {
     ANS_LOGD("called");
-    if (systemUpdateCallbackInfo_.ref == nullptr || systemUpdateCallbackInfo_.env == nullptr) {
+    CallbackInfo callbackInfo;
+    {
+        std::lock_guard<ffrt::mutex> lock(callbackMutex_);
+        callbackInfo = systemUpdateCallbackInfo_;
+    }
+    if (callbackInfo.ref == nullptr || callbackInfo.env == nullptr) {
         return;
     }
     if (request == nullptr) {
@@ -1104,7 +1350,12 @@ void SubscriberInstance::OnBadgeChanged(
 {
     ANS_LOGD("called");
 
-    if (setBadgeCallbackInfo_.ref == nullptr || setBadgeCallbackInfo_.env == nullptr) {
+    CallbackInfo callbackInfo;
+    {
+        std::lock_guard<ffrt::mutex> lock(callbackMutex_);
+        callbackInfo = setBadgeCallbackInfo_;
+    }
+    if (callbackInfo.ref == nullptr || callbackInfo.env == nullptr) {
         return;
     }
 
@@ -1118,8 +1369,8 @@ void SubscriberInstance::OnBadgeChanged(
         ANS_LOGE("null dataWorker");
         return;
     }
-    ANS_LOGI("BadgeChanged bundle:%{public}s,uid:%{public}d,badgeNum:%{public}d", badgeData->GetBundle().c_str(),
-        badgeData->GetUid(), badgeData->GetBadgeNumber());
+    ANS_LOGI("badgeChg %{public}s uid=%{public}d n=%{public}d",
+        badgeData->GetBundle().c_str(), badgeData->GetUid(), badgeData->GetBadgeNumber());
     dataWorker->badge = *badgeData;
     dataWorker->type = Type::BADGE_CHANGED;
     dataWorker->subscriber = std::static_pointer_cast<SubscriberInstance>(shared_from_this());
@@ -1160,7 +1411,12 @@ void ThreadSafeOnBadgeEnabledChanged(napi_env env, napi_value jsCallback, void* 
 void SubscriberInstance::OnBadgeEnabledChanged(
     const sptr<EnabledNotificationCallbackData> &callbackData)
 {
-    if (setBadgeEnabledCallbackInfo_.ref == nullptr) {
+    CallbackInfo callbackInfo;
+    {
+        std::lock_guard<ffrt::mutex> lock(callbackMutex_);
+        callbackInfo = setBadgeEnabledCallbackInfo_;
+    }
+    if (callbackInfo.ref == nullptr) {
         return;
     }
     if (callbackData == nullptr) {
@@ -1194,188 +1450,271 @@ void SubscriberInstance::SetEnv(const napi_env &env)
 
 void SubscriberInstance::SetCancelCallbackInfo(const napi_env &env, const napi_ref &ref)
 {
-    canceCallbackInfo_.env = env;
-    canceCallbackInfo_.ref = ref;
+    {
+        std::lock_guard<ffrt::mutex> lock(callbackMutex_);
+        canceCallbackInfo_.env = env;
+        canceCallbackInfo_.ref = ref;
+    }
 }
 
 SubscriberInstance::CallbackInfo SubscriberInstance::GetCancelCallbackInfo()
 {
+    std::lock_guard<ffrt::mutex> lock(callbackMutex_);
     return canceCallbackInfo_;
 }
 
 void SubscriberInstance::SetConsumeCallbackInfo(const napi_env &env, const napi_ref &ref)
 {
-    consumeCallbackInfo_.env = env;
-    consumeCallbackInfo_.ref = ref;
+    {
+        std::lock_guard<ffrt::mutex> lock(callbackMutex_);
+        consumeCallbackInfo_.env = env;
+        consumeCallbackInfo_.ref = ref;
+    }
 }
 
 SubscriberInstance::CallbackInfo SubscriberInstance::GetConsumeCallbackInfo()
 {
+    std::lock_guard<ffrt::mutex> lock(callbackMutex_);
     return consumeCallbackInfo_;
 }
 
 void SubscriberInstance::SetUpdateCallbackInfo(const napi_env &env, const napi_ref &ref)
 {
-    updateCallbackInfo_.env = env;
-    updateCallbackInfo_.ref = ref;
+    {
+        std::lock_guard<ffrt::mutex> lock(callbackMutex_);
+        updateCallbackInfo_.env = env;
+        updateCallbackInfo_.ref = ref;
+    }
 }
 
 SubscriberInstance::CallbackInfo SubscriberInstance::GetUpdateCallbackInfo()
 {
+    std::lock_guard<ffrt::mutex> lock(callbackMutex_);
     return updateCallbackInfo_;
 }
 
 void SubscriberInstance::SetSubscribeCallbackInfo(const napi_env &env, const napi_ref &ref)
 {
-    subscribeCallbackInfo_.env = env;
-    subscribeCallbackInfo_.ref = ref;
+    {
+        std::lock_guard<ffrt::mutex> lock(callbackMutex_);
+        subscribeCallbackInfo_.env = env;
+        subscribeCallbackInfo_.ref = ref;
+    }
 }
 
 SubscriberInstance::CallbackInfo SubscriberInstance::GetSubscribeCallbackInfo()
 {
+    std::lock_guard<ffrt::mutex> lock(callbackMutex_);
     return subscribeCallbackInfo_;
 }
 
 void SubscriberInstance::SetUnsubscribeCallbackInfo(const napi_env &env, const napi_ref &ref)
 {
-    unsubscribeCallbackInfo_.env = env;
-    unsubscribeCallbackInfo_.ref = ref;
+    {
+        std::lock_guard<ffrt::mutex> lock(callbackMutex_);
+        unsubscribeCallbackInfo_.env = env;
+        unsubscribeCallbackInfo_.ref = ref;
+    }
 }
 
 SubscriberInstance::CallbackInfo SubscriberInstance::GetUnsubscribeCallbackInfo()
 {
+    std::lock_guard<ffrt::mutex> lock(callbackMutex_);
     return unsubscribeCallbackInfo_;
 }
 
 void SubscriberInstance::SetDieCallbackInfo(const napi_env &env, const napi_ref &ref)
 {
-    dieCallbackInfo_.env = env;
-    dieCallbackInfo_.ref = ref;
+    {
+        std::lock_guard<ffrt::mutex> lock(callbackMutex_);
+        dieCallbackInfo_.env = env;
+        dieCallbackInfo_.ref = ref;
+    }
 }
 
 SubscriberInstance::CallbackInfo SubscriberInstance::GetDieCallbackInfo()
 {
+    std::lock_guard<ffrt::mutex> lock(callbackMutex_);
     return dieCallbackInfo_;
 }
 
 void SubscriberInstance::SetDisturbModeCallbackInfo(const napi_env &env, const napi_ref &ref)
 {
-    disturbModeCallbackInfo_.env = env;
-    disturbModeCallbackInfo_.ref = ref;
+    {
+        std::lock_guard<ffrt::mutex> lock(callbackMutex_);
+        disturbModeCallbackInfo_.env = env;
+        disturbModeCallbackInfo_.ref = ref;
+    }
 }
 
 SubscriberInstance::CallbackInfo SubscriberInstance::GetDisturbModeCallbackInfo()
 {
+    std::lock_guard<ffrt::mutex> lock(callbackMutex_);
     return disturbModeCallbackInfo_;
 }
 
 void SubscriberInstance::SetEnabledNotificationCallbackInfo(const napi_env &env, const napi_ref &ref)
 {
-    enabledNotificationCallbackInfo_.env = env;
-    enabledNotificationCallbackInfo_.ref = ref;
+    {
+        std::lock_guard<ffrt::mutex> lock(callbackMutex_);
+        enabledNotificationCallbackInfo_.env = env;
+        enabledNotificationCallbackInfo_.ref = ref;
+    }
 }
 
 SubscriberInstance::CallbackInfo SubscriberInstance::GetEnabledNotificationCallbackInfo()
 {
+    std::lock_guard<ffrt::mutex> lock(callbackMutex_);
     return enabledNotificationCallbackInfo_;
 }
 
 void SubscriberInstance::SetEnabledSilentReminderCallbackInfo(const napi_env &env, const napi_ref &ref)
 {
-    enabledSilentReminderCallbackInfo_.env = env;
-    enabledSilentReminderCallbackInfo_.ref = ref;
+    {
+        std::lock_guard<ffrt::mutex> lock(callbackMutex_);
+        enabledSilentReminderCallbackInfo_.env = env;
+        enabledSilentReminderCallbackInfo_.ref = ref;
+    }
 }
 
 SubscriberInstance::CallbackInfo SubscriberInstance::GetEnabledSilentReminderCallbackInfo()
 {
+    std::lock_guard<ffrt::mutex> lock(callbackMutex_);
     return enabledSilentReminderCallbackInfo_;
+}
+
+void SubscriberInstance::SetNotificationSwitchChangedCallbackInfo(const napi_env &env, const napi_ref &ref)
+{
+    {
+        std::lock_guard<ffrt::mutex> lock(callbackMutex_);
+        notificationSwitchChangedCallbackInfo_.env = env;
+        notificationSwitchChangedCallbackInfo_.ref = ref;
+    }
+}
+
+SubscriberInstance::CallbackInfo SubscriberInstance::GetNotificationSwitchChangedCallbackInfo()
+{
+    std::lock_guard<ffrt::mutex> lock(callbackMutex_);
+    return notificationSwitchChangedCallbackInfo_;
 }
 
 void SubscriberInstance::SetEnabledPriorityCallbackInfo(const napi_env &env, const napi_ref &ref)
 {
-    enabledPriorityCallbackInfo_.env = env;
-    enabledPriorityCallbackInfo_.ref = ref;
+    {
+        std::lock_guard<ffrt::mutex> lock(callbackMutex_);
+        enabledPriorityCallbackInfo_.env = env;
+        enabledPriorityCallbackInfo_.ref = ref;
+    }
 }
 
 SubscriberInstance::CallbackInfo SubscriberInstance::GetEnabledPriorityCallbackInfo()
 {
+    std::lock_guard<ffrt::mutex> lock(callbackMutex_);
     return enabledPriorityCallbackInfo_;
 }
 
 void SubscriberInstance::SetEnabledPriorityByBundleCallbackInfo(const napi_env &env, const napi_ref &ref)
 {
-    enabledPriorityByBundleCallbackInfo_.env = env;
-    enabledPriorityByBundleCallbackInfo_.ref = ref;
+    {
+        std::lock_guard<ffrt::mutex> lock(callbackMutex_);
+        enabledPriorityByBundleCallbackInfo_.env = env;
+        enabledPriorityByBundleCallbackInfo_.ref = ref;
+    }
 }
 
 SubscriberInstance::CallbackInfo SubscriberInstance::GetEnabledPriorityByBundleCallbackInfo()
 {
+    std::lock_guard<ffrt::mutex> lock(callbackMutex_);
     return enabledPriorityByBundleCallbackInfo_;
 }
 
 void SubscriberInstance::SetSystemUpdateCallbackInfo(const napi_env &env, const napi_ref &ref)
 {
-    systemUpdateCallbackInfo_.env = env;
-    systemUpdateCallbackInfo_.ref = ref;
+    {
+        std::lock_guard<ffrt::mutex> lock(callbackMutex_);
+        systemUpdateCallbackInfo_.env = env;
+        systemUpdateCallbackInfo_.ref = ref;
+    }
 }
 
 SubscriberInstance::CallbackInfo SubscriberInstance::GetSystemUpdateCallbackInfo()
 {
+    std::lock_guard<ffrt::mutex> lock(callbackMutex_);
     return systemUpdateCallbackInfo_;
 }
 
 void SubscriberInstance::SetDisturbDateCallbackInfo(const napi_env &env, const napi_ref &ref)
 {
-    disturbDateCallbackInfo_.env = env;
-    disturbDateCallbackInfo_.ref = ref;
+    {
+        std::lock_guard<ffrt::mutex> lock(callbackMutex_);
+        disturbDateCallbackInfo_.env = env;
+        disturbDateCallbackInfo_.ref = ref;
+    }
 }
 
 SubscriberInstance::CallbackInfo SubscriberInstance::GetDisturbDateCallbackInfo()
 {
+    std::lock_guard<ffrt::mutex> lock(callbackMutex_);
     return disturbDateCallbackInfo_;
 }
 
 void SubscriberInstance::SetDisturbChangedCallbackInfo(const napi_env &env, const napi_ref &ref)
 {
-    disturbChangedCallbackInfo_.env = env;
-    disturbChangedCallbackInfo_.ref = ref;
+    {
+        std::lock_guard<ffrt::mutex> lock(callbackMutex_);
+        disturbChangedCallbackInfo_.env = env;
+        disturbChangedCallbackInfo_.ref = ref;
+    }
 }
 
 SubscriberInstance::CallbackInfo SubscriberInstance::GetDisturbChangedCallbackInfo()
 {
+    std::lock_guard<ffrt::mutex> lock(callbackMutex_);
     return disturbChangedCallbackInfo_;
 }
 
 void SubscriberInstance::SetBadgeCallbackInfo(const napi_env &env, const napi_ref &ref)
 {
-    setBadgeCallbackInfo_.env = env;
-    setBadgeCallbackInfo_.ref = ref;
+    {
+        std::lock_guard<ffrt::mutex> lock(callbackMutex_);
+        setBadgeCallbackInfo_.env = env;
+        setBadgeCallbackInfo_.ref = ref;
+    }
 }
 
 SubscriberInstance::CallbackInfo SubscriberInstance::GetBadgeCallbackInfo()
 {
+    std::lock_guard<ffrt::mutex> lock(callbackMutex_);
     return setBadgeCallbackInfo_;
 }
 
 void SubscriberInstance::SetBadgeEnabledCallbackInfo(const napi_env &env, const napi_ref &ref)
 {
-    setBadgeEnabledCallbackInfo_.env = env;
-    setBadgeEnabledCallbackInfo_.ref = ref;
+    {
+        std::lock_guard<ffrt::mutex> lock(callbackMutex_);
+        setBadgeEnabledCallbackInfo_.env = env;
+        setBadgeEnabledCallbackInfo_.ref = ref;
+    }
 }
 
 SubscriberInstance::CallbackInfo SubscriberInstance::GetBadgeEnabledCallbackInfo()
 {
+    std::lock_guard<ffrt::mutex> lock(callbackMutex_);
     return setBadgeEnabledCallbackInfo_;
 }
 
 void SubscriberInstance::SetBatchCancelCallbackInfo(const napi_env &env, const napi_ref &ref)
 {
-    batchCancelCallbackInfo_.env = env;
-    batchCancelCallbackInfo_.ref = ref;
+    {
+        std::lock_guard<ffrt::mutex> lock(callbackMutex_);
+        batchCancelCallbackInfo_.env = env;
+        batchCancelCallbackInfo_.ref = ref;
+    }
 }
 
 SubscriberInstance::CallbackInfo SubscriberInstance::GetBatchCancelCallbackInfo()
 {
+    std::lock_guard<ffrt::mutex> lock(callbackMutex_);
     return batchCancelCallbackInfo_;
 }
 
@@ -1416,6 +1755,8 @@ void SubscriberInstance::SetCallbackInfo(const napi_env &env, const std::string 
         SetSystemUpdateCallbackInfo(env, ref);
     } else if (type == ENABLE_SILENT_REMINDER_CHANGED) {
         SetEnabledSilentReminderCallbackInfo(env, ref);
+    } else if (type == NOTIFICATION_SWITCH_CHANGED) {
+        SetNotificationSwitchChangedCallbackInfo(env, ref);
     } else {
         ANS_LOGW("type is error");
     }
@@ -1457,6 +1798,8 @@ SubscriberInstance::CallbackInfo SubscriberInstance::GetCallbackInfo(const std::
         return GetSystemUpdateCallbackInfo();
     } else if (type == ENABLE_SILENT_REMINDER_CHANGED) {
         return GetEnabledSilentReminderCallbackInfo();
+    } else if (type == NOTIFICATION_SWITCH_CHANGED) {
+        return GetNotificationSwitchChangedCallbackInfo();
     } else {
         ANS_LOGW("type is error");
         return {nullptr, nullptr};
@@ -1548,6 +1891,9 @@ void ThreadSafeCommon(napi_env env, napi_value jsCallback, void* context, void* 
         case Type::ENABLE_SILENT_REMINDER_CHANGED:
             ThreadSafeOnEnabledSilentReminderChanged(env, jsCallback, context, data);
             break;
+        case Type::NOTIFICATION_SWITCH_CHANGED:
+            ThreadSafeOnNotificationSwitchChanged(env, jsCallback, context, data);
+            break;
         default:
             break;
     }
@@ -1568,9 +1914,26 @@ napi_value GetNotificationSubscriber(
     if (subscriberInfo.subscriber == nullptr) {
         ANS_LOGE("null subscriber");
         std::string msg = "Mandatory parameters are left unspecified. subscriber is null";
-        Common::NapiThrow(env, ERROR_PARAM_INVALID, msg);
+        Common::NapiThrowLegacy(env, ERROR_PARAM_INVALID, msg);
         return nullptr;
     }
+
+    struct SubscriberGuard {
+        const napi_env env;
+        SubscriberInstancesInfo &info;
+        bool active = true;
+        ~SubscriberGuard()
+        {
+            if (active) {
+                info.subscriber->DeleteRef();
+                if (info.ref != nullptr) {
+                    napi_delete_reference(env, info.ref);
+                    info.ref = nullptr;
+                }
+                info.subscriber = nullptr;
+            }
+        }
+    } guard {env, subscriberInfo};
 
     napi_create_reference(env, value, 1, &subscriberInfo.ref);
 
@@ -1593,7 +1956,7 @@ napi_value GetNotificationSubscriber(
         if (valuetype != napi_function) {
             ANS_LOGE("Wrong argument type. Function expected.");
             std::string msg = "Incorrect parameter types.The type of param must be function.";
-            Common::NapiThrow(env, ERROR_PARAM_INVALID, msg);
+            Common::NapiThrowLegacy(env, ERROR_PARAM_INVALID, msg);
             return nullptr;
         }
         napi_create_reference(env, nOnConsumed, 1, &result);
@@ -1609,7 +1972,7 @@ napi_value GetNotificationSubscriber(
         if (valuetype != napi_function) {
             ANS_LOGE("Wrong argument type. Function expected.");
             std::string msg = "Incorrect parameter types.The type of param must be function.";
-            Common::NapiThrow(env, ERROR_PARAM_INVALID, msg);
+            Common::NapiThrowLegacy(env, ERROR_PARAM_INVALID, msg);
             return nullptr;
         }
         napi_create_reference(env, nOnCanceled, 1, &result);
@@ -1625,7 +1988,7 @@ napi_value GetNotificationSubscriber(
         if (valuetype != napi_function) {
             ANS_LOGE("Wrong argument type. Function expected.");
             std::string msg = "Incorrect parameter types.The type of param must be function.";
-            Common::NapiThrow(env, ERROR_PARAM_INVALID, msg);
+            Common::NapiThrowLegacy(env, ERROR_PARAM_INVALID, msg);
             return nullptr;
         }
         napi_create_reference(env, nOnUpdate, 1, &result);
@@ -1641,7 +2004,7 @@ napi_value GetNotificationSubscriber(
         if (valuetype != napi_function) {
             ANS_LOGE("Wrong argument type. Function expected.");
             std::string msg = "Incorrect parameter types.The type of param must be function.";
-            Common::NapiThrow(env, ERROR_PARAM_INVALID, msg);
+            Common::NapiThrowLegacy(env, ERROR_PARAM_INVALID, msg);
             return nullptr;
         }
         napi_create_reference(env, nOnConnected, 1, &result);
@@ -1657,7 +2020,7 @@ napi_value GetNotificationSubscriber(
         if (valuetype != napi_function) {
             ANS_LOGE("Wrong argument type. Function expected.");
             std::string msg = "Incorrect parameter types.The type of param must be function.";
-            Common::NapiThrow(env, ERROR_PARAM_INVALID, msg);
+            Common::NapiThrowLegacy(env, ERROR_PARAM_INVALID, msg);
             return nullptr;
         }
         napi_create_reference(env, nOnDisConnect, 1, &result);
@@ -1673,7 +2036,7 @@ napi_value GetNotificationSubscriber(
         if (valuetype != napi_function) {
             ANS_LOGE("Wrong argument type. Function expected.");
             std::string msg = "Incorrect parameter types.The type of param must be function.";
-            Common::NapiThrow(env, ERROR_PARAM_INVALID, msg);
+            Common::NapiThrowLegacy(env, ERROR_PARAM_INVALID, msg);
             return nullptr;
         }
         napi_create_reference(env, nOnDied, 1, &result);
@@ -1689,7 +2052,7 @@ napi_value GetNotificationSubscriber(
         if (valuetype != napi_function) {
             ANS_LOGE("Wrong argument type. Function expected.");
             std::string msg = "Incorrect parameter types.The type of param must be function.";
-            Common::NapiThrow(env, ERROR_PARAM_INVALID, msg);
+            Common::NapiThrowLegacy(env, ERROR_PARAM_INVALID, msg);
             return nullptr;
         }
         napi_create_reference(env, nOnDisturbModeChanged, 1, &result);
@@ -1705,7 +2068,7 @@ napi_value GetNotificationSubscriber(
         if (valuetype != napi_function) {
             ANS_LOGE("Wrong argument type. Function expected.");
             std::string msg = "Incorrect parameter types.The type of param must be function.";
-            Common::NapiThrow(env, ERROR_PARAM_INVALID, msg);
+            Common::NapiThrowLegacy(env, ERROR_PARAM_INVALID, msg);
             return nullptr;
         }
         napi_create_reference(env, nOnDisturbDateChanged, 1, &result);
@@ -1722,7 +2085,7 @@ napi_value GetNotificationSubscriber(
         if (valuetype != napi_function) {
             ANS_LOGE("Wrong argument type. Function expected.");
             std::string msg = "Incorrect parameter types.The type of param must be function.";
-            Common::NapiThrow(env, ERROR_PARAM_INVALID, msg);
+            Common::NapiThrowLegacy(env, ERROR_PARAM_INVALID, msg);
             return nullptr;
         }
         napi_create_reference(env, nOnDoNotDisturbChanged, 1, &result);
@@ -1739,7 +2102,7 @@ napi_value GetNotificationSubscriber(
         if (valuetype != napi_function) {
             ANS_LOGE("Wrong argument type. Function expected.");
             std::string msg = "Incorrect parameter types.The type of param must be function.";
-            Common::NapiThrow(env, ERROR_PARAM_INVALID, msg);
+            Common::NapiThrowLegacy(env, ERROR_PARAM_INVALID, msg);
             return nullptr;
         }
         napi_create_reference(env, nOnEnabledNotificationChanged, 1, &result);
@@ -1756,12 +2119,29 @@ napi_value GetNotificationSubscriber(
         if (valuetype != napi_function) {
             ANS_LOGE("Wrong argument type. Function expected.");
             std::string msg = "Incorrect parameter types.The type of param must be function.";
-            Common::NapiThrow(env, ERROR_PARAM_INVALID, msg);
+            Common::NapiThrowLegacy(env, ERROR_PARAM_INVALID, msg);
             return nullptr;
         }
         napi_create_reference(env, nOnEnabledSilentReminderChanged, 1, &result);
         subscriberInfo.subscriber->SetCallbackInfo(env, ENABLE_SILENT_REMINDER_CHANGED, result);
         subscribedFlag |= NotificationConstant::SubscribedFlag::SUBSCRIBE_ON_ENABLEDSILENTREMINDER_CHANGED;
+    }
+
+    // onNotificationSwitchChanged?: (callbackData: NotificationSwitchChangedCallbackData) => void
+    NAPI_CALL(env, napi_has_named_property(env, value, "onNotificationSwitchChanged", &hasProperty));
+    if (hasProperty) {
+        napi_value nOnNotificationSwitchChanged = nullptr;
+        napi_get_named_property(env, value, "onNotificationSwitchChanged", &nOnNotificationSwitchChanged);
+        NAPI_CALL(env, napi_typeof(env, nOnNotificationSwitchChanged, &valuetype));
+        if (valuetype != napi_function) {
+            ANS_LOGE("Wrong argument type. Function expected.");
+            std::string msg = "Incorrect parameter types.The type of param must be function.";
+            Common::NapiThrowLegacy(env, ERROR_PARAM_INVALID, msg);
+            return nullptr;
+        }
+        napi_create_reference(env, nOnNotificationSwitchChanged, 1, &result);
+        subscriberInfo.subscriber->SetCallbackInfo(env, NOTIFICATION_SWITCH_CHANGED, result);
+        subscribedFlag |= NotificationConstant::SubscribedFlag::SUBSCRIBE_ON_NOTIFICATION_SWITCH_CHANGED;
     }
 
     // onEnabledPriorityChanged?: (enable: boolean) => void
@@ -1773,7 +2153,7 @@ napi_value GetNotificationSubscriber(
         if (valuetype != napi_function) {
             ANS_LOGE("Wrong argument type. Function expected.");
             std::string msg = "Incorrect parameter types.The type of param must be function.";
-            Common::NapiThrow(env, ERROR_PARAM_INVALID, msg);
+            Common::NapiThrowLegacy(env, ERROR_PARAM_INVALID, msg);
             return nullptr;
         }
         napi_create_reference(env, nOnEnabledPriorityChanged, 1, &result);
@@ -1790,7 +2170,7 @@ napi_value GetNotificationSubscriber(
         if (valuetype != napi_function) {
             ANS_LOGE("Wrong argument type. Function expected.");
             std::string msg = "Incorrect parameter types.The type of param must be function.";
-            Common::NapiThrow(env, ERROR_PARAM_INVALID, msg);
+            Common::NapiThrowLegacy(env, ERROR_PARAM_INVALID, msg);
             return nullptr;
         }
         napi_create_reference(env, nOnEnabledPriorityByBundleChanged, 1, &result);
@@ -1807,7 +2187,7 @@ napi_value GetNotificationSubscriber(
         if (valuetype != napi_function) {
             ANS_LOGE("Wrong argument type. Function expected.");
             std::string msg = "Incorrect parameter types.The type of param must be function.";
-            Common::NapiThrow(env, ERROR_PARAM_INVALID, msg);
+            Common::NapiThrowLegacy(env, ERROR_PARAM_INVALID, msg);
             return nullptr;
         }
         napi_create_reference(env, nOnSystemUpdate, 1, &result);
@@ -1824,7 +2204,7 @@ napi_value GetNotificationSubscriber(
         if (valuetype != napi_function) {
             ANS_LOGE("Wrong argument type. Function expected.");
             std::string msg = "Incorrect parameter types.The type of param must be function.";
-            Common::NapiThrow(env, ERROR_PARAM_INVALID, msg);
+            Common::NapiThrowLegacy(env, ERROR_PARAM_INVALID, msg);
             return nullptr;
         }
         napi_create_reference(env, nOnBadgeChanged, 1, &result);
@@ -1841,7 +2221,7 @@ napi_value GetNotificationSubscriber(
         if (valuetype != napi_function) {
             ANS_LOGE("Wrong argument type. Function expected.");
             std::string msg = "Incorrect parameter types.The type of param must be function.";
-            Common::NapiThrow(env, ERROR_PARAM_INVALID, msg);
+            Common::NapiThrowLegacy(env, ERROR_PARAM_INVALID, msg);
             return nullptr;
         }
         napi_create_reference(env, nOnBadgeEnabledChanged, 1, &result);
@@ -1858,7 +2238,7 @@ napi_value GetNotificationSubscriber(
         if (valuetype != napi_function) {
             ANS_LOGE("Wrong argument type. Function expected.");
             std::string msg = "Incorrect parameter types.The type of param must be function.";
-            Common::NapiThrow(env, ERROR_PARAM_INVALID, msg);
+            Common::NapiThrowLegacy(env, ERROR_PARAM_INVALID, msg);
             return nullptr;
         }
         napi_create_reference(env, onBatchCancel, 1, &result);
@@ -1866,6 +2246,7 @@ napi_value GetNotificationSubscriber(
         subscribedFlag |= NotificationConstant::SubscribedFlag::SUBSCRIBE_ON_BATCHCANCELED;
     }
     subscriberInfo.subscriber->SetSubscribedFlags(subscribedFlag);
+    guard.active = false;
     return Common::NapiGetNull(env);
 }
 
@@ -1909,15 +2290,13 @@ bool DelSubscriberInstancesInfo(const napi_env &env, const std::shared_ptr<Subsc
 napi_value ParseParameters(const napi_env &env, const napi_callback_info &info,
     NotificationSubscribeInfo &subscriberInfo, std::shared_ptr<SubscriberInstance> &subscriber, napi_ref &callback)
 {
-    ANS_LOGD("called");
-
-    size_t argc = SUBSRIBE_MAX_PARA;
-    napi_value argv[SUBSRIBE_MAX_PARA] = {nullptr};
+    size_t argc = SUBSCRIBE_MAX_PARA;
+    napi_value argv[SUBSCRIBE_MAX_PARA] = {nullptr};
     napi_value thisVar = nullptr;
     NAPI_CALL(env, napi_get_cb_info(env, info, &argc, argv, &thisVar, NULL));
     if (argc < 1) {
         ANS_LOGE("Wrong number of arguments");
-        Common::NapiThrow(env, ERROR_PARAM_INVALID, MANDATORY_PARAMETER_ARE_LEFT_UNSPECIFIED);
+        Common::NapiThrowLegacy(env, ERROR_PARAM_INVALID, MANDATORY_PARAMETER_ARE_LEFT_UNSPECIFIED);
         return nullptr;
     }
 
@@ -1928,7 +2307,7 @@ napi_value ParseParameters(const napi_env &env, const napi_callback_info &info,
     if (valuetype != napi_object) {
         ANS_LOGE("Wrong argument type for arg0. NotificationSubscriber object expected.");
         std::string msg = "Incorrect parameter types.The type of param must be NotificationSubscriber.";
-        Common::NapiThrow(env, ERROR_PARAM_INVALID, msg);
+        Common::NapiThrowLegacy(env, ERROR_PARAM_INVALID, msg);
         return nullptr;
     }
 
@@ -1940,13 +2319,19 @@ napi_value ParseParameters(const napi_env &env, const napi_callback_info &info,
         }
         if (!AddSubscriberInstancesInfo(env, subscriberInstancesInfo)) {
             ANS_LOGE("AddSubscriberInstancesInfo add failed");
+            subscriberInstancesInfo.subscriber->DeleteRef();
+            if (subscriberInstancesInfo.ref != nullptr) {
+                napi_delete_reference(env, subscriberInstancesInfo.ref);
+                subscriberInstancesInfo.ref = nullptr;
+            }
+            subscriberInstancesInfo.subscriber = nullptr;
             return nullptr;
         }
     }
     subscriber = subscriberInstancesInfo.subscriber;
 
     // argv[1]:callback or NotificationSubscribeInfo
-    if (argc >= SUBSRIBE_MAX_PARA - 1) {
+    if (argc >= SUBSCRIBE_MAX_PARA - 1) {
         NAPI_CALL(env, napi_typeof(env, argv[PARAM1], &valuetype));
         if ((valuetype != napi_function) && (valuetype != napi_object)) {
             ANS_LOGE("Wrong argument type for arg1."
@@ -1964,7 +2349,7 @@ napi_value ParseParameters(const napi_env &env, const napi_callback_info &info,
     }
 
     // argv[2]:callback
-    if (argc >= SUBSRIBE_MAX_PARA) {
+    if (argc >= SUBSCRIBE_MAX_PARA) {
         NAPI_CALL(env, napi_typeof(env, argv[PARAM2], &valuetype));
         if (valuetype != napi_function) {
             ANS_LOGE("Callback is not function enforce promise.");
@@ -1973,6 +2358,58 @@ napi_value ParseParameters(const napi_env &env, const napi_callback_info &info,
         napi_create_reference(env, argv[PARAM2], 1, &callback);
     }
 
+    return Common::NapiGetNull(env);
+}
+
+napi_value ParseParameters(const napi_env &env, const napi_callback_info &info,
+    NotificationSubscribeInfo &subscriberInfo, std::shared_ptr<SubscriberInstance> &subscriber)
+{
+    size_t argc = SUBSCRIBE_NOTIFICATION_MAX_PARA;
+    napi_value argv[SUBSCRIBE_NOTIFICATION_MAX_PARA] = {nullptr};
+    napi_value thisVar = nullptr;
+    NAPI_CALL(env, napi_get_cb_info(env, info, &argc, argv, &thisVar, NULL));
+    if (argc < 1) {
+        ANS_LOGE("Wrong number of arguments");
+        return nullptr;
+    }
+    napi_valuetype valuetype = napi_undefined;
+    // argv[0]:subscriber
+    NAPI_CALL(env, napi_typeof(env, argv[PARAM0], &valuetype));
+    if (valuetype != napi_object) {
+        ANS_LOGE("Wrong argument type for arg0. NotificationSubscriber object expected.");
+        return nullptr;
+    }
+    SubscriberInstancesInfo subscriberInstancesInfo;
+    if (!HasNotificationSubscriber(env, argv[PARAM0], subscriberInstancesInfo)) {
+        if (GetNotificationSubscriber(env, argv[PARAM0], subscriberInstancesInfo) == nullptr) {
+            ANS_LOGE("NotificationSubscriber parse failed");
+            return nullptr;
+        }
+        if (!AddSubscriberInstancesInfo(env, subscriberInstancesInfo)) {
+            ANS_LOGE("AddSubscriberInstancesInfo add failed");
+            subscriberInstancesInfo.subscriber->DeleteRef();
+            if (subscriberInstancesInfo.ref != nullptr) {
+                napi_delete_reference(env, subscriberInstancesInfo.ref);
+                subscriberInstancesInfo.ref = nullptr;
+            }
+            subscriberInstancesInfo.subscriber = nullptr;
+            return nullptr;
+        }
+    }
+    subscriber = subscriberInstancesInfo.subscriber;
+    // argv[1]:NotificationSubscribeInfo
+    if (argc >= SUBSCRIBE_NOTIFICATION_MAX_PARA) {
+        NAPI_CALL(env, napi_typeof(env, argv[PARAM1], &valuetype));
+        if ((valuetype != napi_object)) {
+            ANS_LOGE("Wrong argument type for arg1. NotificationSubscriber object expected.");
+            return nullptr;
+        }
+
+        if (Common::GetNotificationSubscriberInfo(env, argv[PARAM1], subscriberInfo) == nullptr) {
+            ANS_LOGE("NotificationSubscribeInfo parse failed");
+            return nullptr;
+        }
+    }
     return Common::NapiGetNull(env);
 }
 
@@ -2002,7 +2439,7 @@ napi_value Subscribe(napi_env env, napi_callback_info info)
     napi_value resourceName = nullptr;
     napi_create_string_latin1(env, "subscribeNotification", NAPI_AUTO_LENGTH, &resourceName);
     // Asynchronous function call
-    napi_create_async_work(env,
+    napi_status status = napi_create_async_work(env,
         nullptr,
         resourceName,
         [](napi_env env, void *data) {
@@ -2018,6 +2455,9 @@ napi_value Subscribe(napi_env env, napi_callback_info info)
                     OHOS::Notification::NotificationSubscribeInfo subscribeInfo;
                     subscribeInfo.AddAppNames(asynccallbackinfo->subscriberInfo.bundleNames);
                     subscribeInfo.AddAppUserId(asynccallbackinfo->subscriberInfo.userId);
+                    subscribeInfo.SetEnableClassification(asynccallbackinfo->subscriberInfo.enableClassification);
+                    subscribeInfo.SetNeedSilentReplayOnSubscribe(
+                        asynccallbackinfo->subscriberInfo.needSilentReplayOnSubscribe);
                     asynccallbackinfo->info.errorCode =
                         NotificationHelper::SubscribeNotification(*(asynccallbackinfo->objectInfo), subscribeInfo);
                 } else {
@@ -2048,9 +2488,34 @@ napi_value Subscribe(napi_env env, napi_callback_info info)
         },
         (void *)asynccallbackinfo,
         &asynccallbackinfo->asyncWork);
+    if (status != napi_ok) {
+        ANS_LOGE("Create subscribeNotification async work failed.");
+        asynccallbackinfo->info.errorCode = ERR_ANS_INNER_TASK_ERR;
+        Common::CreateReturnValue(env, asynccallbackinfo->info, Common::NapiGetNull(env));
+        bool isCallback = asynccallbackinfo->info.isCallback;
+        if (asynccallbackinfo->info.callback != nullptr) {
+            napi_delete_reference(env, asynccallbackinfo->info.callback);
+        }
+        delete asynccallbackinfo;
+        asynccallbackinfo = nullptr;
+        return isCallback ? Common::NapiGetNull(env) : promise;
+    }
 
-    napi_add_env_cleanup_hook(env, ClearEnvCallback, objectInfo.get());
-    napi_queue_async_work_with_qos(env, asynccallbackinfo->asyncWork, napi_qos_user_initiated);
+    objectInfo->RegisterEnvCleanupHook(env);
+    status = napi_queue_async_work_with_qos(env, asynccallbackinfo->asyncWork, napi_qos_user_initiated);
+    if (status != napi_ok) {
+        ANS_LOGE("Queue subscribeNotification async work failed.");
+        asynccallbackinfo->info.errorCode = ERR_ANS_INNER_TASK_ERR;
+        Common::CreateReturnValue(env, asynccallbackinfo->info, Common::NapiGetNull(env));
+        bool isCallback = asynccallbackinfo->info.isCallback;
+        if (asynccallbackinfo->info.callback != nullptr) {
+            napi_delete_reference(env, asynccallbackinfo->info.callback);
+        }
+        napi_delete_async_work(env, asynccallbackinfo->asyncWork);
+        delete asynccallbackinfo;
+        asynccallbackinfo = nullptr;
+        return isCallback ? Common::NapiGetNull(env) : promise;
+    }
 
     if (asynccallbackinfo->info.isCallback) {
         ANS_LOGD("null isCallback");
@@ -2121,7 +2586,7 @@ napi_value GetParamOperationInfo(const napi_env &env, const napi_value &content,
     if (valuetype != napi_object) {
         ANS_LOGE("Wrong argument type for arg1. object expected.");
         std::string msg = "Incorrect parameter type. The type of operationInfo must be object.";
-        Common::NapiThrow(env, ERROR_PARAM_INVALID, msg);
+        Common::NapiThrowLegacy(env, ERROR_PARAM_INVALID, msg);
         return nullptr;
     }
 
@@ -2135,7 +2600,7 @@ napi_value GetParamOperationInfo(const napi_env &env, const napi_value &content,
         if (valuetype != napi_string) {
             ANS_LOGE("Wrong argument type. String expected.");
             std::string msg = "Incorrect parameter types. The type of actionName must be string.";
-            Common::NapiThrow(env, ERROR_PARAM_INVALID, msg);
+            Common::NapiThrowLegacy(env, ERROR_PARAM_INVALID, msg);
             return nullptr;
         }
         char str[STR_MAX_SIZE] = {0};
@@ -2150,7 +2615,7 @@ napi_value GetParamOperationInfo(const napi_env &env, const napi_value &content,
         if (valuetype != napi_string) {
             ANS_LOGE("Wrong argument type. String expected.");
             std::string msg = "Incorrect parameter types. The type of userInput must be string.";
-            Common::NapiThrow(env, ERROR_PARAM_INVALID, msg);
+            Common::NapiThrowLegacy(env, ERROR_PARAM_INVALID, msg);
             return nullptr;
         }
         char str[LONG_STR_MAX_SIZE] = {0};
@@ -2174,7 +2639,7 @@ napi_value ParseParameters(const napi_env &env, const napi_callback_info &info, 
     NAPI_CALL(env, napi_get_cb_info(env, info, &argc, argv, &thisVar, NULL));
     if (argc < DISTRIBUTE_JUMP_PARA) {
         ANS_LOGE("Wrong number of arguments");
-        Common::NapiThrow(env, ERROR_PARAM_INVALID, MANDATORY_PARAMETER_ARE_LEFT_UNSPECIFIED);
+        Common::NapiThrowLegacy(env, ERROR_PARAM_INVALID, MANDATORY_PARAMETER_ARE_LEFT_UNSPECIFIED);
         return nullptr;
     }
 
@@ -2188,14 +2653,14 @@ napi_value ParseParameters(const napi_env &env, const napi_callback_info &info, 
     } else {
         ANS_LOGE("Wrong argument type for arg0. string expected.");
         std::string msg = "Incorrect parameter type. The type of hashcode must be string.";
-        Common::NapiThrow(env, ERROR_PARAM_INVALID, msg);
+        Common::NapiThrowLegacy(env, ERROR_PARAM_INVALID, msg);
         return nullptr;
     }
 
     if (hashCode.empty()) {
         ANS_LOGE("Wrong argument type for arg0. not empty expected.");
         std::string msg = "Incorrect parameter type. The type of hashcode must be not null.";
-        Common::NapiThrow(env, ERROR_PARAM_INVALID, msg);
+        Common::NapiThrowLegacy(env, ERROR_PARAM_INVALID, msg);
         return nullptr;
     }
 

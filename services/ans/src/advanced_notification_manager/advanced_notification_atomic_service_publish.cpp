@@ -12,20 +12,23 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
- 
+
 #include "advanced_notification_service.h"
- 
+#include "advanced_notification_reminder_flags_service.h"
+
 #include "accesstoken_kit.h"
 #include "access_token_helper.h"
 #include "advanced_notification_flow_control_service.h"
 #include "advanced_notification_inline.h"
+#include "all_scenarios_extension_wrapper.h"
 #include "ans_const_define.h"
-#include "ans_inner_errors.h"
+#include "ans_service_errors.h"
 #include "ans_log_wrapper.h"
 #include "ans_status.h"
- 
+
 #include "hitrace_meter_adapter.h"
 #include "notification_analytics_util.h"
+#include "notification_preferences.h"
 #include "os_account_manager.h"
 #include "os_account_manager_helper.h"
 #include "string_wrapper.h"
@@ -33,9 +36,14 @@
 
 namespace OHOS {
 namespace Notification {
-
 AnsStatus AdvancedNotificationService::AtomicServicePublish(const sptr<NotificationRequest> &request)
 {
+    if (NotificationPreferences::GetInstance()->IsSafeMode()) {
+        ANS_LOGE("Safe Mode is on.");
+        return AnsStatus(ERR_ANS_INNER_REJECTED_WITH_DISABLE_NOTIFICATION,
+            "Safe Mode is on, atomic service notification rejected.");
+    }
+
     ErrCode result = PermissionVerification();
     if (result != ERR_OK) {
         return AnsStatus(result, "PermissionVerification fail.");
@@ -72,23 +80,26 @@ ErrCode AdvancedNotificationService::SetCreatorInfoWithAtomicService(const sptr<
         agentBundleName = GetClientBundleName();
         if (agentBundleName.empty()) {
             ANS_LOGE("Failed to GetClientBundleName");
-            return ERR_ANS_INVALID_BUNDLE;
+            return ERR_ANS_INNER_INVALID_BUNDLE;
         }
     }
 
-    int32_t uid = IPCSkeleton::GetCallingUid();
+    int32_t uid = IPCSkeleton::GetCallingAppUid();
     std::shared_ptr<NotificationBundleOption> agentBundle =
         std::make_shared<NotificationBundleOption>(agentBundleName, uid);
     if (agentBundle == nullptr) {
         ANS_LOGE("Failed to create agentBundle instance");
-        return ERR_ANS_INVALID_BUNDLE;
+        return ERR_ANS_INNER_INVALID_BUNDLE;
     }
     request->SetAgentBundle(agentBundle);
     int32_t pid = IPCSkeleton::GetCallingPid();
     request->SetCreatorUid(uid);
     request->SetCreatorPid(pid);
     int userId = -1;
-    OsAccountManagerHelper::GetInstance().GetOsAccountLocalIdFromUid(uid, userId);
+    if (OsAccountManagerHelper::GetInstance().GetOsAccountLocalIdFromUid(uid, userId) != ERR_OK || userId < 0) {
+        ANS_LOGE("Failed to get valid userId from uid, function: %{public}s, uid: %{public}d", __FUNCTION__, uid);
+        return ERR_ANS_INNER_GET_ACTIVE_USER_FAILED;
+    }
     request->SetCreatorUserId(userId);
     request->SetCreatorBundleName(agentBundleName);
     return ERR_OK;
@@ -105,7 +116,7 @@ AnsStatus AdvancedNotificationService::CheckAndPrepareNotificationInfoWithAtomic
         return AnsStatus(result, "User is invalid");
     }
     if (request->GetOwnerUserId() <= SUBSCRIBE_USER_INIT || request->GetOwnerBundleName().empty()) {
-        return AnsStatus(ERR_ANS_INVALID_PARAM, "OwnerUserId or OwnerBundleName invalid");
+        return AnsStatus(ERR_ANS_INNER_INVALID_PARAM, "OwnerUserId or OwnerBundleName invalid");
     }
     CheckRemovalWantAgent(request);
     request->SetCreateTime(GetCurrentTime());
@@ -124,11 +135,12 @@ AnsStatus AdvancedNotificationService::CheckAndPrepareNotificationInfoWithAtomic
     bundleOption = new (std::nothrow) NotificationBundleOption(request->GetOwnerBundleName(),
         request->GetOwnerUid());
     if (bundleOption == nullptr) {
-        return AnsStatus(ERR_ANS_INVALID_BUNDLE, "create bundleOption failed");
+        return AnsStatus(ERR_ANS_INNER_INVALID_BUNDLE, "create bundleOption failed");
     }
     SetClassificationWithVoip(request);
     request->SetNotDistributed(true);
-    SetRequestBySlotType(request, bundleOption);
+    sptr<NotificationSlot> slot = PrepareNotificationSlot(request, bundleOption);
+    AdvancedNotificationReminderFlagsService::GetInstance()->SetRequestBySlotType(request, bundleOption, slot);
 
     result = CheckSoundPermission(request, bundleOption);
     if (result != ERR_OK) {
@@ -139,6 +151,11 @@ AnsStatus AdvancedNotificationService::CheckAndPrepareNotificationInfoWithAtomic
         if (!ansStatus.Ok()) {
             return ansStatus;
         }
+        ErrCode rightsResult = CheckCommonLiveViewRights(request);
+        if (rightsResult != ERR_OK) {
+            ANS_LOGE("CheckLiveViewRights failed in atomic service, result: %{public}d", rightsResult);
+            return AnsStatus(rightsResult, "CheckLiveViewRights failed.");
+        }
     }
     return AnsStatus();
 }
@@ -146,16 +163,17 @@ AnsStatus AdvancedNotificationService::CheckAndPrepareNotificationInfoWithAtomic
 AnsStatus AdvancedNotificationService::ExecutePublishProcess(
     const sptr<NotificationRequest> &request, bool isUpdateByOwnerAllowed)
 {
-    if (!InitPublishProcess()) {
-        return AnsStatus(ERR_ANS_NO_MEMORY, "InitPublishProcess failed");
+    auto publishProcess = GetPublishProcess(request->GetSlotType());
+    if (publishProcess == nullptr) {
+        return AnsStatus(ERR_ANS_INNER_NO_MEMORY, "GetPublishProcess failed");
     }
 
-    AnsStatus ansStatus = publishProcess_[request->GetSlotType()]->PublishPreWork(request, isUpdateByOwnerAllowed);
+    AnsStatus ansStatus = publishProcess->PublishPreWork(request, isUpdateByOwnerAllowed);
     if (!ansStatus.Ok()) {
         return ansStatus;
     }
 
-    ansStatus = publishProcess_[request->GetSlotType()]->PublishNotificationByApp(request);
+    ansStatus = publishProcess->PublishNotificationByApp(request);
     if (!ansStatus.Ok()) {
         return ansStatus;
     }

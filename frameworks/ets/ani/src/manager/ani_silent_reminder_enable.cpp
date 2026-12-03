@@ -15,7 +15,7 @@
 #include "ani_silent_reminder_enable.h"
 
 #include "ans_log_wrapper.h"
-#include "notification_helper.h"
+#include "ans_notification.h"
 #include "sts_common.h"
 #include "sts_notification_manager.h"
 #include "sts_throw_erro.h"
@@ -23,6 +23,8 @@
 namespace OHOS {
 namespace NotificationManagerSts {
 using namespace arkts::concurrency_helpers;
+using namespace OHOS::Notification;
+using OHOS::Notification::AnsNotification;
 void DeleteCallBackInfoWithoutPromise(ani_env* env, AsyncCallbackSilentInfo* asyncCallbackInfo)
 {
     ANS_LOGD("Delete AsyncCallbackSilentInfo Without Promise");
@@ -31,7 +33,10 @@ void DeleteCallBackInfoWithoutPromise(ani_env* env, AsyncCallbackSilentInfo* asy
     }
     if (asyncCallbackInfo->info.callback != nullptr) {
         ANS_LOGD("Delete callback reference");
-        env->GlobalReference_Delete(asyncCallbackInfo->info.callback);
+        ani_status status = env->GlobalReference_Delete(asyncCallbackInfo->info.callback);
+        if (status != ANI_OK) {
+            ANS_LOGW("GlobalReference_Delete failed, status: %{public}d", status);
+        }
     }
     if (asyncCallbackInfo->asyncWork != nullptr) {
         ANS_LOGD("DeleteAsyncWork");
@@ -50,7 +55,10 @@ void DeleteCallBackInfo(ani_env* env, AsyncCallbackSilentInfo* asyncCallbackInfo
     }
     if (asyncCallbackInfo->info.resolve != nullptr) {
         ANS_LOGD("Delete resolve reference");
-        env->GlobalReference_Delete(reinterpret_cast<ani_ref>(asyncCallbackInfo->info.resolve));
+        ani_status status = env->GlobalReference_Delete(reinterpret_cast<ani_ref>(asyncCallbackInfo->info.resolve));
+        if (status != ANI_OK) {
+            ANS_LOGW("GlobalReference_Delete failed, status: %{public}d", status);
+        }
     }
     DeleteCallBackInfoWithoutPromise(env, asyncCallbackInfo);
 }
@@ -70,8 +78,10 @@ bool SetCallbackObject(ani_env* env, ani_object callback, AsyncCallbackSilentInf
 
 bool CheckCompleteEnvironment(ani_env **envCurr, AsyncCallbackSilentInfo* asyncCallbackInfo)
 {
-    if (asyncCallbackInfo->vm->GetEnv(ANI_VERSION_1, envCurr) != ANI_OK || envCurr == nullptr) {
+    if (asyncCallbackInfo->vm->GetEnv(ANI_VERSION_1, envCurr) != ANI_OK || *envCurr == nullptr) {
         ANS_LOGE("GetEnv failed");
+        delete asyncCallbackInfo;
+        asyncCallbackInfo = nullptr;
         return false;
     }
     if (asyncCallbackInfo->info.returnCode != ERR_OK) {
@@ -96,11 +106,11 @@ void HandleSilentFunctionCallbackComplete(ani_env* env, WorkStatus status, void*
     }
     if (asyncCallbackInfo->isFuncIsSilentReminderEnabled) {
         ani_enum_item switchStateItem {};
-        Notification::NotificationConstant::SWITCH_STATE switchState =
-            static_cast<Notification::NotificationConstant::SWITCH_STATE>(asyncCallbackInfo->enableStatus);
+        NotificationConstant::SWITCH_STATE switchState =
+            static_cast<NotificationConstant::SWITCH_STATE>(asyncCallbackInfo->enableStatus);
         if (!NotificationSts::SwitchStateCToEts(envCurr, switchState, switchStateItem)) {
             ANS_LOGE("SwitchStateCToEts failed");
-            asyncCallbackInfo->info.returnCode = Notification::ERROR_INTERNAL_ERROR;
+            asyncCallbackInfo->info.returnCode = ERR_ANS_INNER_TASK_ERR;
         } else {
             asyncCallbackInfo->info.result = static_cast<ani_object>(switchStateItem);
         }
@@ -127,17 +137,24 @@ ani_object AniSetSilentReminderEnabled(ani_env *env, ani_object bundleOption, an
         DeleteCallBackInfo(env, asyncCallbackInfo);
         return nullptr;
     }
-    ani_object promise;
+    ani_object promise = nullptr;
     NotificationSts::PaddingCallbackPromiseInfo(env, asyncCallbackInfo->info.callback,
         asyncCallbackInfo->info, promise);
-    env->GetVM(&asyncCallbackInfo->vm);
+    ani_status aniStatus = env->GetVM(&asyncCallbackInfo->vm);
+    if (aniStatus != ANI_OK) {
+        ANS_LOGE("GetVM failed, status: %{public}d", aniStatus);
+        NotificationSts::ThrowInternerErrorWithLogE(env, "GetVM failed");
+        DeleteCallBackInfo(env, asyncCallbackInfo);
+        return nullptr;
+    }
 
     WorkStatus status = CreateAsyncWork(env,
         [](ani_env* env, void* data) {
             auto asyncCallbackInfo = static_cast<AsyncCallbackSilentInfo*>(data);
             if (asyncCallbackInfo) {
-                asyncCallbackInfo->info.returnCode = Notification::NotificationHelper::SetSilentReminderEnabled(
-                    asyncCallbackInfo->option, asyncCallbackInfo->isEnable);
+                asyncCallbackInfo->info.returnCode =
+                    AnsNotification::GetInstance()->SetSilentReminderEnabled(
+                        asyncCallbackInfo->option, asyncCallbackInfo->isEnable);
             }
         },
         HandleSilentFunctionCallbackComplete, (void*)asyncCallbackInfo, &(asyncCallbackInfo->asyncWork));
@@ -169,17 +186,24 @@ ani_object AniIsSilentReminderEnabled(ani_env *env, ani_object bundleOption, ani
         DeleteCallBackInfo(env, asyncCallbackInfo);
         return nullptr;
     }
-    ani_object promise;
+    ani_object promise = nullptr;
     NotificationSts::PaddingCallbackPromiseInfo(env, asyncCallbackInfo->info.callback,
         asyncCallbackInfo->info, promise);
-    env->GetVM(&asyncCallbackInfo->vm);
+    ani_status aniStatus = env->GetVM(&asyncCallbackInfo->vm);
+    if (aniStatus != ANI_OK) {
+        ANS_LOGE("GetVM failed, status: %{public}d", aniStatus);
+        NotificationSts::ThrowInternerErrorWithLogE(env, "GetVM failed");
+        DeleteCallBackInfo(env, asyncCallbackInfo);
+        return nullptr;
+    }
     asyncCallbackInfo->isFuncIsSilentReminderEnabled = true;
     WorkStatus status = CreateAsyncWork(env,
         [](ani_env* env, void* data) {
             auto asyncCallbackInfo = static_cast<AsyncCallbackSilentInfo*>(data);
             if (asyncCallbackInfo) {
-                asyncCallbackInfo->info.returnCode = Notification::NotificationHelper::IsSilentReminderEnabled(
-                    asyncCallbackInfo->option, asyncCallbackInfo->enableStatus);
+                asyncCallbackInfo->info.returnCode =
+                    AnsNotification::GetInstance()->IsSilentReminderEnabled(
+                        asyncCallbackInfo->option, asyncCallbackInfo->enableStatus);
             }
         },
         HandleSilentFunctionCallbackComplete, (void*)asyncCallbackInfo, &(asyncCallbackInfo->asyncWork));

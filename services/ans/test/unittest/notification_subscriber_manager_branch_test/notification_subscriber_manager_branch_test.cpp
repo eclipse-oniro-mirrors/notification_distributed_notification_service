@@ -17,27 +17,49 @@
 #include <gtest/gtest.h>
 
 #include "ans_inner_errors.h"
+#include "ans_service_errors.h"
 #include "ans_ut_constant.h"
+#include "ans_const_define.h"
+#include "int_wrapper.h"
+#include "string_wrapper.h"
+#include "want_params.h"
+#include "want_params_wrapper.h"
 #define private public
 #define protected public
-#include "ans_result_data_synchronizer.h"
 #include "advanced_notification_service.h"
 #include "notification_content.h"
+#include "notification_live_view_content.h"
+#include "notification_local_live_view_content.h"
 #include "notification_subscriber_manager.h"
 #include "notification_request.h"
 #undef private
 #undef protected
 #include "ans_inner_errors.h"
 #include "mock_ipc_skeleton.h"
+#include "os_account_manager.h"
 
 extern void MockGetUserId(bool mockRet);
 extern void MockGetBundleName(bool mockRet);
 extern void MockGetNotificationSlotRet(bool mockRet);
+extern void MockGetEnabledForBundleSlotsRet(bool mockRet);
 extern void MockQueryForgroundOsAccountId(bool mockRet, uint8_t mockCase);
 extern void MockDeleteKvFromDb(int32_t mockRet);
 
 using namespace OHOS::Security::AccessToken;
 using namespace testing::ext;
+namespace OHOS {
+namespace AccountSA {
+// The real QueryActiveOsAccountIds depends on the device os_account service, which
+// is not healthy on the x86 emulator. Mock it locally so ParseFromDisturbeDB
+// enumerates one active user deterministically and IsAllowedNotify reads the
+// enabled state of the mocked user 100 instead of failing with a service error.
+ErrCode OsAccountManager::QueryActiveOsAccountIds(std::vector<int32_t> &ids)
+{
+    ids = {100};
+    return ERR_OK;
+}
+}  // namespace AccountSA
+}  // namespace OHOS
 namespace OHOS {
 namespace Notification {
 extern void MockGetTokenTypeFlag(ATokenTypeEnum mockRet);
@@ -47,7 +69,13 @@ extern void MockIsVerfyPermisson(bool isVerify);
 class NotificationSubscriberManagerBranchTest : public testing::Test {
 public:
     static void SetUpTestCase() {};
-    static void TearDownTestCase() {};
+    static void TearDownTestCase()
+    {
+        sptr<AdvancedNotificationService> instance = AdvancedNotificationService::GetInstance();
+        if (instance != nullptr) {
+            instance->SelfClean(false);
+        }
+    };
     void SetUp() {};
     void TearDown() {};
 };
@@ -70,6 +98,836 @@ HWTEST_F(NotificationSubscriberManagerBranchTest, NotifyRefreshPriority_00100, F
     notificationSubscriberManager->NotifyRefreshPriorityIntelligent(true, requests);
     notificationSubscriberManager->NotifyRefreshPriorityStrategy(requests, strategies);
     notificationSubscriberManager->NotifyRefreshPriorityConfig(requests);
+}
+
+/**
+ * @tc.number    : MatchPriorityStrategy_00100
+ * @tc.name      : MatchPriorityStrategy_00100
+ * @tc.desc      : test MatchPriorityStrategy STATUS_SYSTEM_DEFAULT matches PARAM_IN
+ */
+HWTEST_F(NotificationSubscriberManagerBranchTest, MatchPriorityStrategy_00100, Function | SmallTest | Level1)
+{
+    auto manager = std::make_shared<NotificationSubscriberManager>();
+    auto result = manager->MatchPriorityStrategy(
+        NotificationConstant::PriorityStrategyStatus::STATUS_SYSTEM_DEFAULT,
+        static_cast<int32_t>(NotificationConstant::PrioritySourceResult::PARAM_IN));
+    EXPECT_TRUE(result);
+}
+
+/**
+ * @tc.number    : MatchPriorityStrategy_00200
+ * @tc.name      : MatchPriorityStrategy_00200
+ * @tc.desc      : test MatchPriorityStrategy STATUS_INTELLIGENT matches AI
+ */
+HWTEST_F(NotificationSubscriberManagerBranchTest, MatchPriorityStrategy_00200, Function | SmallTest | Level1)
+{
+    auto manager = std::make_shared<NotificationSubscriberManager>();
+    auto result = manager->MatchPriorityStrategy(
+        NotificationConstant::PriorityStrategyStatus::STATUS_INTELLIGENT,
+        static_cast<int32_t>(NotificationConstant::PrioritySourceResult::AI));
+    EXPECT_TRUE(result);
+}
+
+/**
+ * @tc.number    : MatchPriorityStrategy_00300
+ * @tc.name      : MatchPriorityStrategy_00300
+ * @tc.desc      : test MatchPriorityStrategy STATUS_INTELLIGENT does not match KEYWORD
+ */
+HWTEST_F(NotificationSubscriberManagerBranchTest, MatchPriorityStrategy_00300, Function | SmallTest | Level1)
+{
+    auto manager = std::make_shared<NotificationSubscriberManager>();
+    auto result = manager->MatchPriorityStrategy(
+        NotificationConstant::PriorityStrategyStatus::STATUS_INTELLIGENT,
+        static_cast<int32_t>(NotificationConstant::PrioritySourceResult::KEYWORD));
+    EXPECT_FALSE(result);
+}
+
+/**
+ * @tc.number    : MatchPriorityStrategy_00400
+ * @tc.name      : MatchPriorityStrategy_00400
+ * @tc.desc      : test MatchPriorityStrategy with strategy 0 returns false
+ */
+HWTEST_F(NotificationSubscriberManagerBranchTest, MatchPriorityStrategy_00400, Function | SmallTest | Level1)
+{
+    auto manager = std::make_shared<NotificationSubscriberManager>();
+    auto result = manager->MatchPriorityStrategy(0,
+        static_cast<int32_t>(NotificationConstant::PrioritySourceResult::AI));
+    EXPECT_FALSE(result);
+}
+
+/**
+ * @tc.number    : MatchPriorityStrategy_00500
+ * @tc.name      : MatchPriorityStrategy_00500
+ * @tc.desc      : test MatchPriorityStrategy combined strategy matches AI
+ */
+HWTEST_F(NotificationSubscriberManagerBranchTest, MatchPriorityStrategy_00500, Function | SmallTest | Level1)
+{
+    auto manager = std::make_shared<NotificationSubscriberManager>();
+    int32_t combinedStrategy = NotificationConstant::PriorityStrategyStatus::STATUS_SYSTEM_DEFAULT |
+        NotificationConstant::PriorityStrategyStatus::STATUS_INTELLIGENT;
+    auto result = manager->MatchPriorityStrategy(combinedStrategy,
+        static_cast<int32_t>(NotificationConstant::PrioritySourceResult::AI));
+    EXPECT_TRUE(result);
+}
+
+/**
+ * @tc.number    : IsSubscribedByPriority_00100
+ * @tc.name      : IsSubscribedByPriority_00100
+ * @tc.desc      : test IsSubscribedByPriority with null notification returns false
+ */
+HWTEST_F(NotificationSubscriberManagerBranchTest, IsSubscribedByPriority_00100, Function | SmallTest | Level1)
+{
+    auto manager = std::make_shared<NotificationSubscriberManager>();
+    auto record = std::make_shared<NotificationSubscriberManager::SubscriberRecord>();
+    record->priorityStrategy_ = NotificationConstant::PriorityStrategyStatus::STATUS_INTELLIGENT;
+    sptr<Notification> notification = nullptr;
+    int64_t bundlePriorityStrategy = 0;
+    auto result = manager->IsSubscribedByPriority(record, notification, bundlePriorityStrategy);
+    EXPECT_FALSE(result);
+}
+
+/**
+ * @tc.number    : IsSubscribedByPriority_00200
+ * @tc.name      : IsSubscribedByPriority_00200
+ * @tc.desc      : test IsSubscribedByPriority with no extendInfo returns false
+ */
+HWTEST_F(NotificationSubscriberManagerBranchTest, IsSubscribedByPriority_00200, Function | SmallTest | Level1)
+{
+    auto manager = std::make_shared<NotificationSubscriberManager>();
+    auto record = std::make_shared<NotificationSubscriberManager::SubscriberRecord>();
+    record->priorityStrategy_ = NotificationConstant::PriorityStrategyStatus::STATUS_SYSTEM_DEFAULT;
+    sptr<NotificationRequest> req = new NotificationRequest();
+    req->SetNotificationId(0);
+    req->SetCreatorBundleName("testBundle");
+    sptr<Notification> notification = new Notification(req);
+    int64_t bundlePriorityStrategy = 0;
+    auto result = manager->IsSubscribedByPriority(record, notification, bundlePriorityStrategy);
+    EXPECT_FALSE(result);
+}
+
+/**
+ * @tc.number    : IsSubscribedByPriority_00300
+ * @tc.name      : IsSubscribedByPriority_00300
+ * @tc.desc      : test IsSubscribedByPriority with null request returns false
+ */
+HWTEST_F(NotificationSubscriberManagerBranchTest, IsSubscribedByPriority_00300, Function | SmallTest | Level1)
+{
+    auto manager = std::make_shared<NotificationSubscriberManager>();
+    auto record = std::make_shared<NotificationSubscriberManager::SubscriberRecord>();
+    record->priorityStrategy_ = NotificationConstant::PriorityStrategyStatus::STATUS_ALL_PRIORITY;
+    sptr<Notification> notification = new Notification();
+    int64_t bundlePriorityStrategy = 0;
+    auto result = manager->IsSubscribedByPriority(record, notification, bundlePriorityStrategy);
+    EXPECT_FALSE(result);
+}
+
+/**
+ * @tc.number    : IsSubscribedByPriority_00400
+ * @tc.name      : IsSubscribedByPriority_00400
+ * @tc.desc      : test IsSubscribedByPriority with strategy 0 returns false
+ */
+HWTEST_F(NotificationSubscriberManagerBranchTest, IsSubscribedByPriority_00400, Function | SmallTest | Level1)
+{
+    auto manager = std::make_shared<NotificationSubscriberManager>();
+    auto record = std::make_shared<NotificationSubscriberManager::SubscriberRecord>();
+    record->priorityStrategy_ = 0;
+    sptr<NotificationRequest> req = new NotificationRequest();
+    sptr<Notification> notification = new Notification(req);
+    int64_t bundlePriorityStrategy = 0;
+    auto result = manager->IsSubscribedByPriority(record, notification, bundlePriorityStrategy);
+    EXPECT_FALSE(result);
+}
+
+/**
+ * @tc.number    : GetBundlePriorityStrategy_00100
+ * @tc.name      : GetBundlePriorityStrategy_00100
+ * @tc.desc      : test GetBundlePriorityStrategy returns 0 with no priority subscribers
+ */
+HWTEST_F(NotificationSubscriberManagerBranchTest, GetBundlePriorityStrategy_00100,
+    Function | SmallTest | Level1)
+{
+    auto manager = std::make_shared<NotificationSubscriberManager>();
+    sptr<NotificationRequest> req = new NotificationRequest();
+    sptr<Notification> notification = new Notification(req);
+    auto result = manager->GetBundlePriorityStrategy(notification);
+    EXPECT_EQ(result, 0);
+}
+
+/**
+ * @tc.number    : MatchPriorityStrategy_00600
+ * @tc.name      : MatchPriorityStrategy_00600
+ * @tc.desc      : test MatchPriorityStrategy STATUS_SYSTEM_RULE matches PUSH_RULE
+ */
+HWTEST_F(NotificationSubscriberManagerBranchTest, MatchPriorityStrategy_00600, Function | SmallTest | Level1)
+{
+    auto manager = std::make_shared<NotificationSubscriberManager>();
+    auto result = manager->MatchPriorityStrategy(
+        NotificationConstant::PriorityStrategyStatus::STATUS_SYSTEM_RULE,
+        static_cast<int32_t>(NotificationConstant::PrioritySourceResult::PUSH_RULE));
+    EXPECT_TRUE(result);
+}
+
+/**
+ * @tc.number    : MatchPriorityStrategy_00700
+ * @tc.name      : MatchPriorityStrategy_00700
+ * @tc.desc      : test MatchPriorityStrategy STATUS_USER_DEFINED matches KEYWORD
+ */
+HWTEST_F(NotificationSubscriberManagerBranchTest, MatchPriorityStrategy_00700, Function | SmallTest | Level1)
+{
+    auto manager = std::make_shared<NotificationSubscriberManager>();
+    auto result = manager->MatchPriorityStrategy(
+        NotificationConstant::PriorityStrategyStatus::STATUS_USER_DEFINED,
+        static_cast<int32_t>(NotificationConstant::PrioritySourceResult::KEYWORD));
+    EXPECT_TRUE(result);
+}
+
+/**
+ * @tc.number    : MatchPriorityStrategy_00800
+ * @tc.name      : MatchPriorityStrategy_00800
+ * @tc.desc      : test MatchPriorityStrategy STATUS_APPLICATION_DEFINED matches PARAM_IN
+ */
+HWTEST_F(NotificationSubscriberManagerBranchTest, MatchPriorityStrategy_00800, Function | SmallTest | Level1)
+{
+    auto manager = std::make_shared<NotificationSubscriberManager>();
+    auto result = manager->MatchPriorityStrategy(
+        NotificationConstant::PriorityStrategyStatus::STATUS_APPLICATION_DEFINED,
+        static_cast<int32_t>(NotificationConstant::PrioritySourceResult::PARAM_IN));
+    EXPECT_TRUE(result);
+}
+
+/**
+ * @tc.number    : MatchPriorityStrategy_00900
+ * @tc.name      : MatchPriorityStrategy_00900
+ * @tc.desc      : test MatchPriorityStrategy STATUS_SYSTEM_DEFAULT matches KEYWORD
+ */
+HWTEST_F(NotificationSubscriberManagerBranchTest, MatchPriorityStrategy_00900, Function | SmallTest | Level1)
+{
+    auto manager = std::make_shared<NotificationSubscriberManager>();
+    auto result = manager->MatchPriorityStrategy(
+        NotificationConstant::PriorityStrategyStatus::STATUS_SYSTEM_DEFAULT,
+        static_cast<int32_t>(NotificationConstant::PrioritySourceResult::KEYWORD));
+    EXPECT_TRUE(result);
+}
+
+/**
+ * @tc.number    : MatchPriorityStrategy_01000
+ * @tc.name      : MatchPriorityStrategy_01000
+ * @tc.desc      : test MatchPriorityStrategy STATUS_SYSTEM_DEFAULT matches AI
+ */
+HWTEST_F(NotificationSubscriberManagerBranchTest, MatchPriorityStrategy_01000, Function | SmallTest | Level1)
+{
+    auto manager = std::make_shared<NotificationSubscriberManager>();
+    auto result = manager->MatchPriorityStrategy(
+        NotificationConstant::PriorityStrategyStatus::STATUS_SYSTEM_DEFAULT,
+        static_cast<int32_t>(NotificationConstant::PrioritySourceResult::AI));
+    EXPECT_TRUE(result);
+}
+
+/**
+ * @tc.number    : MatchPriorityStrategy_01100
+ * @tc.name      : MatchPriorityStrategy_01100
+ * @tc.desc      : test MatchPriorityStrategy STATUS_SYSTEM_DEFAULT matches PUSH_RULE
+ */
+HWTEST_F(NotificationSubscriberManagerBranchTest, MatchPriorityStrategy_01100, Function | SmallTest | Level1)
+{
+    auto manager = std::make_shared<NotificationSubscriberManager>();
+    auto result = manager->MatchPriorityStrategy(
+        NotificationConstant::PriorityStrategyStatus::STATUS_SYSTEM_DEFAULT,
+        static_cast<int32_t>(NotificationConstant::PrioritySourceResult::PUSH_RULE));
+    EXPECT_TRUE(result);
+}
+
+namespace {
+constexpr int32_t PRIORITY_TEST_USER_ID = 100;
+constexpr int32_t PRIORITY_TEST_UID = 101;
+constexpr int32_t STRATEGY_SYSTEM_RULE_AND_INTELLIGENT =
+    NotificationConstant::PriorityStrategyStatus::STATUS_SYSTEM_RULE |
+    NotificationConstant::PriorityStrategyStatus::STATUS_INTELLIGENT;
+
+sptr<NotificationRequest> BuildPriorityRequest(int32_t classifyType, const std::string &priorityConclusion,
+    bool withClassifyKey = true)
+{
+    sptr<NotificationRequest> request = new (std::nothrow) NotificationRequest();
+    if (request == nullptr) {
+        return nullptr;
+    }
+    request->SetCreatorBundleName("test.priority.creator");
+    request->SetCreatorUid(PRIORITY_TEST_USER_ID);
+    request->SetOwnerBundleName("test.priority.owner");
+    request->SetReceiverUserId(PRIORITY_TEST_USER_ID);
+    request->SetInnerPriorityNotificationType(priorityConclusion);
+    if (!withClassifyKey) {
+        return request;
+    }
+    AAFwk::WantParams classify;
+    classify.SetParam("type", AAFwk::Integer::Box(classifyType));
+    AAFwk::WantParams extendInfo;
+    extendInfo.SetParam("notificationClassify", AAFwk::WantParamWrapper::Box(classify));
+    request->SetExtendInfo(std::make_shared<AAFwk::WantParams>(extendInfo));
+    return request;
+}
+
+std::shared_ptr<NotificationSubscriberManager::SubscriberRecord> BuildPriorityRecord(int32_t strategy)
+{
+    auto record = std::make_shared<NotificationSubscriberManager::SubscriberRecord>();
+    record->userId = PRIORITY_TEST_USER_ID;
+    record->priorityStrategy_ = strategy;
+    record->subscriberBundleName_ = "subscriber.bundle";
+    record->subscriberUid = PRIORITY_TEST_UID;
+    return record;
+}
+} // namespace
+
+/**
+ * @tc.number    : IsSubscribedByPriority_0100
+ * @tc.name      : IsSubscribedByPriority_0100
+ * @tc.desc      : test classify source without priority conclusion is rejected
+ */
+HWTEST_F(NotificationSubscriberManagerBranchTest, IsSubscribedByPriority_0100, Function | SmallTest | Level1)
+{
+    auto manager = std::make_shared<NotificationSubscriberManager>();
+    auto record = BuildPriorityRecord(STRATEGY_SYSTEM_RULE_AND_INTELLIGENT);
+    sptr<NotificationRequest> request = BuildPriorityRequest(
+        static_cast<int32_t>(NotificationConstant::PrioritySourceResult::AI),
+        NotificationConstant::PriorityNotificationType::OTHER);
+    sptr<Notification> notification = new Notification(request);
+    EXPECT_FALSE(manager->IsSubscribedByPriority(record, notification, 0));
+}
+
+/**
+ * @tc.number    : IsSubscribedByPriority_0200
+ * @tc.name      : IsSubscribedByPriority_0200
+ * @tc.desc      : test notification without classify key is rejected
+ */
+HWTEST_F(NotificationSubscriberManagerBranchTest, IsSubscribedByPriority_0200, Function | SmallTest | Level1)
+{
+    auto manager = std::make_shared<NotificationSubscriberManager>();
+    auto record = BuildPriorityRecord(STRATEGY_SYSTEM_RULE_AND_INTELLIGENT);
+    sptr<NotificationRequest> request = BuildPriorityRequest(
+        static_cast<int32_t>(NotificationConstant::PrioritySourceResult::AI),
+        NotificationConstant::PriorityNotificationType::OTHER, false);
+    sptr<Notification> notification = new Notification(request);
+    EXPECT_FALSE(manager->IsSubscribedByPriority(record, notification, 0));
+}
+
+/**
+ * @tc.number    : IsSubscribedByPriority_0300
+ * @tc.name      : IsSubscribedByPriority_0300
+ * @tc.desc      : test invalid classify type is rejected
+ */
+HWTEST_F(NotificationSubscriberManagerBranchTest, IsSubscribedByPriority_0300, Function | SmallTest | Level1)
+{
+    auto manager = std::make_shared<NotificationSubscriberManager>();
+    auto record = BuildPriorityRecord(STRATEGY_SYSTEM_RULE_AND_INTELLIGENT);
+    sptr<NotificationRequest> request = BuildPriorityRequest(99,
+        NotificationConstant::PriorityNotificationType::OTHER);
+    sptr<Notification> notification = new Notification(request);
+    EXPECT_FALSE(manager->IsSubscribedByPriority(record, notification, 0));
+}
+
+/**
+ * @tc.number    : IsSubscribedByPriority_0400
+ * @tc.name      : IsSubscribedByPriority_0400
+ * @tc.desc      : test userId mismatch is rejected
+ */
+HWTEST_F(NotificationSubscriberManagerBranchTest, IsSubscribedByPriority_0400, Function | SmallTest | Level1)
+{
+    auto manager = std::make_shared<NotificationSubscriberManager>();
+    auto record = BuildPriorityRecord(STRATEGY_SYSTEM_RULE_AND_INTELLIGENT);
+    sptr<NotificationRequest> request = BuildPriorityRequest(
+        static_cast<int32_t>(NotificationConstant::PrioritySourceResult::AI),
+        NotificationConstant::PriorityNotificationType::OTHER);
+    request->SetReceiverUserId(PRIORITY_TEST_USER_ID + 1);
+    sptr<Notification> notification = new Notification(request);
+    EXPECT_FALSE(manager->IsSubscribedByPriority(record, notification, 0));
+}
+
+/**
+ * @tc.number    : IsSubscribedByPriority_0500
+ * @tc.name      : IsSubscribedByPriority_0500
+ * @tc.desc      : test distributed collaborate notification is rejected
+ */
+HWTEST_F(NotificationSubscriberManagerBranchTest, IsSubscribedByPriority_0500, Function | SmallTest | Level1)
+{
+    auto manager = std::make_shared<NotificationSubscriberManager>();
+    auto record = BuildPriorityRecord(STRATEGY_SYSTEM_RULE_AND_INTELLIGENT);
+    sptr<NotificationRequest> request = BuildPriorityRequest(
+        static_cast<int32_t>(NotificationConstant::PrioritySourceResult::AI),
+        NotificationConstant::PriorityNotificationType::OTHER);
+    request->SetDistributedCollaborate(true);
+    sptr<Notification> notification = new Notification(request);
+    EXPECT_FALSE(manager->IsSubscribedByPriority(record, notification, 0));
+}
+
+/**
+ * @tc.number    : IsSubscribedByPriority_0600
+ * @tc.name      : IsSubscribedByPriority_0600
+ * @tc.desc      : test all priority strategy is not affected by classify source
+ */
+HWTEST_F(NotificationSubscriberManagerBranchTest, IsSubscribedByPriority_0600, Function | SmallTest | Level1)
+{
+    auto manager = std::make_shared<NotificationSubscriberManager>();
+    auto record = BuildPriorityRecord(NotificationConstant::PriorityStrategyStatus::STATUS_ALL_PRIORITY);
+    sptr<NotificationRequest> request = BuildPriorityRequest(
+        static_cast<int32_t>(NotificationConstant::PrioritySourceResult::AI),
+        NotificationConstant::PriorityNotificationType::OTHER);
+    sptr<Notification> notification = new Notification(request);
+    EXPECT_TRUE(manager->IsSubscribedByPriority(record, notification,
+        NotificationConstant::PriorityStrategyStatus::STATUS_ALL_PRIORITY));
+}
+
+/**
+ * @tc.number    : IsSubscribedByPriority_0700
+ * @tc.name      : IsSubscribedByPriority_0700
+ * @tc.desc      : test priority conclusion written into extendInfo is accepted
+ */
+HWTEST_F(NotificationSubscriberManagerBranchTest, IsSubscribedByPriority_0700, Function | SmallTest | Level1)
+{
+    auto manager = std::make_shared<NotificationSubscriberManager>();
+    auto record = BuildPriorityRecord(STRATEGY_SYSTEM_RULE_AND_INTELLIGENT);
+    sptr<NotificationRequest> request = BuildPriorityRequest(
+        static_cast<int32_t>(NotificationConstant::PrioritySourceResult::AI),
+        NotificationConstant::PriorityNotificationType::OTHER);
+    auto extendInfo = request->GetExtendInfo();
+    ASSERT_NE(extendInfo, nullptr);
+    extendInfo->SetParam(EXTENDINFO_PRIORITY_TYPE,
+        AAFwk::String::Box(NotificationConstant::PriorityNotificationType::URGENT_MESSAGE));
+    sptr<Notification> notification = new Notification(request);
+    EXPECT_TRUE(manager->IsSubscribedByPriority(record, notification, 0));
+}
+
+#ifdef ANS_FEATURE_PRIORITY_NOTIFICATION
+/**
+ * @tc.number    : IsSubscribedByPriority_0800
+ * @tc.name      : IsSubscribedByPriority_0800
+ * @tc.desc      : test AI priority notification matches intelligent strategy
+ */
+HWTEST_F(NotificationSubscriberManagerBranchTest, IsSubscribedByPriority_0800, Function | SmallTest | Level1)
+{
+    auto manager = std::make_shared<NotificationSubscriberManager>();
+    auto record = BuildPriorityRecord(STRATEGY_SYSTEM_RULE_AND_INTELLIGENT);
+    sptr<NotificationRequest> request = BuildPriorityRequest(
+        static_cast<int32_t>(NotificationConstant::PrioritySourceResult::AI),
+        NotificationConstant::PriorityNotificationType::URGENT_MESSAGE);
+    sptr<Notification> notification = new Notification(request);
+    EXPECT_TRUE(manager->IsSubscribedByPriority(record, notification, 0));
+}
+
+/**
+ * @tc.number    : IsSubscribedByPriority_0900
+ * @tc.name      : IsSubscribedByPriority_0900
+ * @tc.desc      : test AI priority notification does not match system rule only strategy
+ */
+HWTEST_F(NotificationSubscriberManagerBranchTest, IsSubscribedByPriority_0900, Function | SmallTest | Level1)
+{
+    auto manager = std::make_shared<NotificationSubscriberManager>();
+    auto record = BuildPriorityRecord(NotificationConstant::PriorityStrategyStatus::STATUS_SYSTEM_RULE);
+    sptr<NotificationRequest> request = BuildPriorityRequest(
+        static_cast<int32_t>(NotificationConstant::PrioritySourceResult::AI),
+        NotificationConstant::PriorityNotificationType::URGENT_MESSAGE);
+    sptr<Notification> notification = new Notification(request);
+    EXPECT_FALSE(manager->IsSubscribedByPriority(record, notification, 0));
+}
+
+/**
+ * @tc.number    : IsSubscribedByPriority_1000
+ * @tc.name      : IsSubscribedByPriority_1000
+ * @tc.desc      : test push rule source matches system rule bit in combined strategy
+ */
+HWTEST_F(NotificationSubscriberManagerBranchTest, IsSubscribedByPriority_1000, Function | SmallTest | Level1)
+{
+    auto manager = std::make_shared<NotificationSubscriberManager>();
+    auto record = BuildPriorityRecord(STRATEGY_SYSTEM_RULE_AND_INTELLIGENT);
+    sptr<NotificationRequest> request = BuildPriorityRequest(
+        static_cast<int32_t>(NotificationConstant::PrioritySourceResult::PUSH_RULE),
+        NotificationConstant::PriorityNotificationType::URGENT_MESSAGE);
+    sptr<Notification> notification = new Notification(request);
+    EXPECT_TRUE(manager->IsSubscribedByPriority(record, notification, 0));
+}
+
+/**
+ * @tc.number    : IsSubscribedByPriority_1100
+ * @tc.name      : IsSubscribedByPriority_1100
+ * @tc.desc      : test application defined source matches application defined strategy
+ */
+HWTEST_F(NotificationSubscriberManagerBranchTest, IsSubscribedByPriority_1100, Function | SmallTest | Level1)
+{
+    auto manager = std::make_shared<NotificationSubscriberManager>();
+    auto record = BuildPriorityRecord(NotificationConstant::PriorityStrategyStatus::STATUS_APPLICATION_DEFINED);
+    sptr<NotificationRequest> request = BuildPriorityRequest(
+        static_cast<int32_t>(NotificationConstant::PrioritySourceResult::PARAM_IN),
+        NotificationConstant::PriorityNotificationType::URGENT_MESSAGE);
+    sptr<Notification> notification = new Notification(request);
+    EXPECT_TRUE(manager->IsSubscribedByPriority(record, notification, 0));
+}
+
+/**
+ * @tc.number    : IsSubscribedByPriority_1200
+ * @tc.name      : IsSubscribedByPriority_1200
+ * @tc.desc      : test application defined source does not match intelligent strategy
+ */
+HWTEST_F(NotificationSubscriberManagerBranchTest, IsSubscribedByPriority_1200, Function | SmallTest | Level1)
+{
+    auto manager = std::make_shared<NotificationSubscriberManager>();
+    auto record = BuildPriorityRecord(STRATEGY_SYSTEM_RULE_AND_INTELLIGENT);
+    sptr<NotificationRequest> request = BuildPriorityRequest(
+        static_cast<int32_t>(NotificationConstant::PrioritySourceResult::PARAM_IN),
+        NotificationConstant::PriorityNotificationType::URGENT_MESSAGE);
+    sptr<Notification> notification = new Notification(request);
+    EXPECT_FALSE(manager->IsSubscribedByPriority(record, notification, 0));
+}
+#endif
+
+/**
+ * @tc.number    : MarkConsumedBySubscriber_00100
+ * @tc.name      : MarkConsumedBySubscriber_00100
+ * @tc.desc      : test MarkConsumedBySubscriber marks record and IsConsumedBySubscriber returns true
+ */
+HWTEST_F(NotificationSubscriberManagerBranchTest, MarkConsumedBySubscriber_00100, Function | SmallTest | Level1)
+{
+    auto manager = std::make_shared<NotificationSubscriberManager>();
+    sptr<NotificationRequest> req = new NotificationRequest();
+    req->SetCreatorBundleName("test.bundle");
+    req->SetCreatorUid(100);
+    req->SetOwnerBundleName("test.owner");
+    req->SetReceiverUserId(100);
+    sptr<Notification> notification = new Notification(req);
+    auto record = std::make_shared<NotificationSubscriberManager::SubscriberRecord>();
+    record->userId = 100;
+    record->subscriberBundleName_ = "subscriber.bundle";
+    record->subscriberUid = 101;
+    manager->MarkConsumedBySubscriber(record, notification);
+    EXPECT_TRUE(manager->IsConsumedBySubscriber(record, notification));
+}
+
+/**
+ * @tc.number    : MarkConsumedBySubscriber_00200
+ * @tc.name      : MarkConsumedBySubscriber_00200
+ * @tc.desc      : test MarkConsumedBySubscriber with nullptr notification skipped
+ */
+HWTEST_F(NotificationSubscriberManagerBranchTest, MarkConsumedBySubscriber_00200, Function | SmallTest | Level1)
+{
+    auto manager = std::make_shared<NotificationSubscriberManager>();
+    sptr<Notification> nullNotification = nullptr;
+    auto record = std::make_shared<NotificationSubscriberManager::SubscriberRecord>();
+    record->subscriberBundleName_ = "subscriber.bundle";
+    record->subscriberUid = 101;
+    manager->MarkConsumedBySubscriber(record, nullNotification);
+    EXPECT_TRUE(manager->consumedRecords_.empty());
+}
+
+/**
+ * @tc.number    : MarkConsumedBySubscriber_00300
+ * @tc.name      : MarkConsumedBySubscriber_00300
+ * @tc.desc      : test MarkConsumedBySubscriber deduplicates same hashCode and subscriber
+ */
+HWTEST_F(NotificationSubscriberManagerBranchTest, MarkConsumedBySubscriber_00300, Function | SmallTest | Level1)
+{
+    auto manager = std::make_shared<NotificationSubscriberManager>();
+    sptr<NotificationRequest> req = new NotificationRequest();
+    req->SetCreatorBundleName("test.bundle");
+    req->SetCreatorUid(100);
+    req->SetOwnerBundleName("test.owner");
+    req->SetReceiverUserId(100);
+    sptr<Notification> notification = new Notification(req);
+    auto record = std::make_shared<NotificationSubscriberManager::SubscriberRecord>();
+    record->userId = 100;
+    record->subscriberBundleName_ = "subscriber.bundle";
+    record->subscriberUid = 101;
+    manager->MarkConsumedBySubscriber(record, notification);
+    manager->MarkConsumedBySubscriber(record, notification);
+    EXPECT_EQ(manager->consumedRecords_.size(), 1);
+    EXPECT_EQ(manager->consumedRecords_[req->GetNotificationHashCode()].size(), 1);
+}
+
+/**
+ * @tc.number    : MarkConsumedBySubscriber_00400
+ * @tc.name      : MarkConsumedBySubscriber_00400
+ * @tc.desc      : test MarkConsumedBySubscriber with multiple different notifications
+ */
+HWTEST_F(NotificationSubscriberManagerBranchTest, MarkConsumedBySubscriber_00400, Function | SmallTest | Level1)
+{
+    auto manager = std::make_shared<NotificationSubscriberManager>();
+    sptr<NotificationRequest> req1 = new NotificationRequest();
+    req1->SetNotificationId(1);
+    req1->SetCreatorBundleName("bundle1");
+    req1->SetCreatorUid(100);
+    req1->SetOwnerBundleName("owner1");
+    req1->SetReceiverUserId(100);
+    sptr<NotificationRequest> req2 = new NotificationRequest();
+    req2->SetNotificationId(2);
+    req2->SetCreatorBundleName("bundle2");
+    req2->SetCreatorUid(200);
+    req2->SetOwnerBundleName("owner2");
+    req2->SetReceiverUserId(100);
+    sptr<Notification> notification1 = new Notification(req1);
+    sptr<Notification> notification2 = new Notification(req2);
+    auto record = std::make_shared<NotificationSubscriberManager::SubscriberRecord>();
+    record->userId = 100;
+    record->subscriberBundleName_ = "subscriber.bundle";
+    record->subscriberUid = 101;
+    manager->MarkConsumedBySubscriber(record, notification1);
+    manager->MarkConsumedBySubscriber(record, notification2);
+    EXPECT_EQ(manager->consumedRecords_.size(), 2);
+    EXPECT_TRUE(manager->IsConsumedBySubscriber(record, notification1));
+    EXPECT_TRUE(manager->IsConsumedBySubscriber(record, notification2));
+}
+
+/**
+ * @tc.number    : MarkConsumedBySubscriber_00500
+ * @tc.name      : MarkConsumedBySubscriber_00500
+ * @tc.desc      : test consumed record is per-subscriber, unconsumed subscriber gets no cancel
+ */
+HWTEST_F(NotificationSubscriberManagerBranchTest, MarkConsumedBySubscriber_00500, Function | SmallTest | Level1)
+{
+    auto manager = std::make_shared<NotificationSubscriberManager>();
+    sptr<NotificationRequest> req = new NotificationRequest();
+    req->SetCreatorBundleName("test.bundle");
+    req->SetCreatorUid(100);
+    req->SetOwnerBundleName("test.owner");
+    req->SetReceiverUserId(100);
+    sptr<Notification> notification = new Notification(req);
+    auto recordA = std::make_shared<NotificationSubscriberManager::SubscriberRecord>();
+    recordA->userId = 100;
+    recordA->subscriberBundleName_ = "subscriber.a";
+    recordA->subscriberUid = 101;
+    auto recordB = std::make_shared<NotificationSubscriberManager::SubscriberRecord>();
+    recordB->userId = 100;
+    recordB->subscriberBundleName_ = "subscriber.b";
+    recordB->subscriberUid = 102;
+    manager->MarkConsumedBySubscriber(recordA, notification);
+    EXPECT_TRUE(manager->IsConsumedBySubscriber(recordA, notification));
+    EXPECT_FALSE(manager->IsConsumedBySubscriber(recordB, notification));
+}
+
+/**
+ * @tc.number    : MarkConsumedBySubscriber_00600
+ * @tc.name      : MarkConsumedBySubscriber_00600
+ * @tc.desc      : test consumed record survives subscriber record recreation with same identity
+ */
+HWTEST_F(NotificationSubscriberManagerBranchTest, MarkConsumedBySubscriber_00600, Function | SmallTest | Level1)
+{
+    auto manager = std::make_shared<NotificationSubscriberManager>();
+    sptr<NotificationRequest> req = new NotificationRequest();
+    req->SetCreatorBundleName("test.bundle");
+    req->SetCreatorUid(100);
+    req->SetOwnerBundleName("test.owner");
+    req->SetReceiverUserId(100);
+    sptr<Notification> notification = new Notification(req);
+    auto record = std::make_shared<NotificationSubscriberManager::SubscriberRecord>();
+    record->userId = 100;
+    record->subscriberBundleName_ = "subscriber.bundle";
+    record->subscriberUid = 101;
+    manager->MarkConsumedBySubscriber(record, notification);
+    auto reconnectedRecord = std::make_shared<NotificationSubscriberManager::SubscriberRecord>();
+    reconnectedRecord->userId = 100;
+    reconnectedRecord->subscriberBundleName_ = "subscriber.bundle";
+    reconnectedRecord->subscriberUid = 101;
+    EXPECT_TRUE(manager->IsConsumedBySubscriber(reconnectedRecord, notification));
+}
+
+/**
+ * @tc.number    : IsConsumedBySubscriber_00100
+ * @tc.name      : IsConsumedBySubscriber_00100
+ * @tc.desc      : test IsConsumedBySubscriber returns false when not consumed
+ */
+HWTEST_F(NotificationSubscriberManagerBranchTest, IsConsumedBySubscriber_00100, Function | SmallTest | Level1)
+{
+    auto manager = std::make_shared<NotificationSubscriberManager>();
+    sptr<NotificationRequest> req = new NotificationRequest();
+    req->SetCreatorBundleName("test.bundle");
+    req->SetCreatorUid(100);
+    req->SetOwnerBundleName("test.owner");
+    req->SetReceiverUserId(100);
+    sptr<Notification> notification = new Notification(req);
+    auto record = std::make_shared<NotificationSubscriberManager::SubscriberRecord>();
+    record->userId = 100;
+    record->subscriberBundleName_ = "subscriber.bundle";
+    record->subscriberUid = 101;
+    EXPECT_FALSE(manager->IsConsumedBySubscriber(record, notification));
+}
+
+/**
+ * @tc.number    : ClearConsumedRecords_00100
+ * @tc.name      : ClearConsumedRecords_00100
+ * @tc.desc      : test ClearConsumedRecords removes hashCode and IsConsumedBySubscriber returns false
+ */
+HWTEST_F(NotificationSubscriberManagerBranchTest, ClearConsumedRecords_00100, Function | SmallTest | Level1)
+{
+    auto manager = std::make_shared<NotificationSubscriberManager>();
+    sptr<NotificationRequest> req = new NotificationRequest();
+    req->SetCreatorBundleName("test.bundle");
+    req->SetCreatorUid(100);
+    req->SetOwnerBundleName("test.owner");
+    req->SetReceiverUserId(100);
+    sptr<Notification> notification = new Notification(req);
+    auto record = std::make_shared<NotificationSubscriberManager::SubscriberRecord>();
+    record->userId = 100;
+    record->subscriberBundleName_ = "subscriber.bundle";
+    record->subscriberUid = 101;
+    manager->MarkConsumedBySubscriber(record, notification);
+    EXPECT_TRUE(manager->IsConsumedBySubscriber(record, notification));
+    manager->ClearConsumedRecords({notification});
+    EXPECT_FALSE(manager->IsConsumedBySubscriber(record, notification));
+}
+
+/**
+ * @tc.number    : ClearConsumedRecords_00200
+ * @tc.name      : ClearConsumedRecords_00200
+ * @tc.desc      : test ClearConsumedRecords with nullptr notification skipped
+ */
+HWTEST_F(NotificationSubscriberManagerBranchTest, ClearConsumedRecords_00200, Function | SmallTest | Level1)
+{
+    auto manager = std::make_shared<NotificationSubscriberManager>();
+    sptr<NotificationRequest> req = new NotificationRequest();
+    req->SetCreatorBundleName("test.bundle");
+    req->SetCreatorUid(100);
+    req->SetOwnerBundleName("test.owner");
+    req->SetReceiverUserId(100);
+    sptr<Notification> notification = new Notification(req);
+    auto record = std::make_shared<NotificationSubscriberManager::SubscriberRecord>();
+    record->userId = 100;
+    record->subscriberBundleName_ = "subscriber.bundle";
+    record->subscriberUid = 101;
+    manager->MarkConsumedBySubscriber(record, notification);
+    EXPECT_EQ(manager->consumedRecords_.size(), 1);
+    sptr<Notification> nullNotification = nullptr;
+    manager->ClearConsumedRecords({nullNotification});
+    EXPECT_EQ(manager->consumedRecords_.size(), 1);
+}
+
+/**
+ * @tc.number    : ClearConsumedRecords_00300
+ * @tc.name      : ClearConsumedRecords_00300
+ * @tc.desc      : test ClearConsumedRecords removes only specified hashCode, others remain
+ */
+HWTEST_F(NotificationSubscriberManagerBranchTest, ClearConsumedRecords_00300, Function | SmallTest | Level1)
+{
+    auto manager = std::make_shared<NotificationSubscriberManager>();
+    sptr<NotificationRequest> req1 = new NotificationRequest();
+    req1->SetNotificationId(1);
+    req1->SetCreatorBundleName("bundle1");
+    req1->SetCreatorUid(100);
+    req1->SetOwnerBundleName("owner1");
+    req1->SetReceiverUserId(100);
+    sptr<NotificationRequest> req2 = new NotificationRequest();
+    req2->SetNotificationId(2);
+    req2->SetCreatorBundleName("bundle2");
+    req2->SetCreatorUid(200);
+    req2->SetOwnerBundleName("owner2");
+    req2->SetReceiverUserId(100);
+    sptr<Notification> notification1 = new Notification(req1);
+    sptr<Notification> notification2 = new Notification(req2);
+    auto record = std::make_shared<NotificationSubscriberManager::SubscriberRecord>();
+    record->userId = 100;
+    record->subscriberBundleName_ = "subscriber.bundle";
+    record->subscriberUid = 101;
+    manager->MarkConsumedBySubscriber(record, notification1);
+    manager->MarkConsumedBySubscriber(record, notification2);
+    EXPECT_EQ(manager->consumedRecords_.size(), 2);
+    manager->ClearConsumedRecords({notification1});
+    EXPECT_EQ(manager->consumedRecords_.size(), 1);
+    EXPECT_FALSE(manager->IsConsumedBySubscriber(record, notification1));
+    EXPECT_TRUE(manager->IsConsumedBySubscriber(record, notification2));
+}
+
+/**
+ * @tc.number    : IsConsumedBySubscriber_00200
+ * @tc.name      : IsConsumedBySubscriber_00200
+ * @tc.desc      : test IsConsumedBySubscriber returns false when notification is nullptr
+ */
+HWTEST_F(NotificationSubscriberManagerBranchTest, IsConsumedBySubscriber_00200, Function | SmallTest | Level1)
+{
+    auto manager = std::make_shared<NotificationSubscriberManager>();
+    auto record = std::make_shared<NotificationSubscriberManager::SubscriberRecord>();
+    record->userId = 100;
+    record->subscriberBundleName_ = "subscriber.bundle";
+    record->subscriberUid = 101;
+    EXPECT_FALSE(manager->IsConsumedBySubscriber(record, nullptr));
+}
+
+/**
+ * @tc.number    : IsConsumedBySubscriber_00300
+ * @tc.name      : IsConsumedBySubscriber_00300
+ * @tc.desc      : test IsConsumedBySubscriber returns false when request is nullptr
+ */
+HWTEST_F(NotificationSubscriberManagerBranchTest, IsConsumedBySubscriber_00300, Function | SmallTest | Level1)
+{
+    auto manager = std::make_shared<NotificationSubscriberManager>();
+    sptr<NotificationRequest> req = nullptr;
+    sptr<Notification> notification = new Notification(req);
+    auto record = std::make_shared<NotificationSubscriberManager::SubscriberRecord>();
+    record->userId = 100;
+    record->subscriberBundleName_ = "subscriber.bundle";
+    record->subscriberUid = 101;
+    EXPECT_FALSE(manager->IsConsumedBySubscriber(record, notification));
+}
+
+/**
+ * @tc.number    : IsConsumedBySubscriber_00400
+ * @tc.name      : IsConsumedBySubscriber_00400
+ * @tc.desc      : test IsConsumedBySubscriber returns false when userId does not match
+ */
+HWTEST_F(NotificationSubscriberManagerBranchTest, IsConsumedBySubscriber_00400, Function | SmallTest | Level1)
+{
+    auto manager = std::make_shared<NotificationSubscriberManager>();
+    sptr<NotificationRequest> req = new NotificationRequest();
+    req->SetCreatorBundleName("test.bundle");
+    req->SetCreatorUid(100);
+    req->SetOwnerBundleName("test.owner");
+    req->SetReceiverUserId(200);
+    sptr<Notification> notification = new Notification(req);
+    auto record = std::make_shared<NotificationSubscriberManager::SubscriberRecord>();
+    record->userId = 100;
+    record->subscriberBundleName_ = "subscriber.bundle";
+    record->subscriberUid = 101;
+    manager->MarkConsumedBySubscriber(record, notification);
+    EXPECT_FALSE(manager->IsConsumedBySubscriber(record, notification));
+}
+
+/**
+ * @tc.number    : IsConsumedBySubscriber_00500
+ * @tc.name      : IsConsumedBySubscriber_00500
+ * @tc.desc      : test IsConsumedBySubscriber returns false when distributed collaborate
+ */
+HWTEST_F(NotificationSubscriberManagerBranchTest, IsConsumedBySubscriber_00500, Function | SmallTest | Level1)
+{
+    auto manager = std::make_shared<NotificationSubscriberManager>();
+    sptr<NotificationRequest> req = new NotificationRequest();
+    req->SetCreatorBundleName("test.bundle");
+    req->SetCreatorUid(100);
+    req->SetOwnerBundleName("test.owner");
+    req->SetReceiverUserId(100);
+    req->SetDistributedCollaborate(true);
+    sptr<Notification> notification = new Notification(req);
+    auto record = std::make_shared<NotificationSubscriberManager::SubscriberRecord>();
+    record->userId = 100;
+    record->subscriberBundleName_ = "subscriber.bundle";
+    record->subscriberUid = 101;
+    manager->MarkConsumedBySubscriber(record, notification);
+    EXPECT_FALSE(manager->IsConsumedBySubscriber(record, notification));
+}
+
+/**
+ * @tc.number    : IsConsumedBySubscriber_00600
+ * @tc.name      : IsConsumedBySubscriber_00600
+ * @tc.desc      : test IsConsumedBySubscriber returns true when all conditions satisfied
+ */
+HWTEST_F(NotificationSubscriberManagerBranchTest, IsConsumedBySubscriber_00600, Function | SmallTest | Level1)
+{
+    auto manager = std::make_shared<NotificationSubscriberManager>();
+    sptr<NotificationRequest> req = new NotificationRequest();
+    req->SetCreatorBundleName("test.bundle");
+    req->SetCreatorUid(100);
+    req->SetOwnerBundleName("test.owner");
+    req->SetReceiverUserId(100);
+    sptr<Notification> notification = new Notification(req);
+    auto record = std::make_shared<NotificationSubscriberManager::SubscriberRecord>();
+    record->userId = 100;
+    record->subscriberBundleName_ = "subscriber.bundle";
+    record->subscriberUid = 101;
+    manager->MarkConsumedBySubscriber(record, notification);
+    EXPECT_TRUE(manager->IsConsumedBySubscriber(record, notification));
 }
 
 /**
@@ -175,7 +1033,8 @@ HWTEST_F(NotificationSubscriberManagerBranchTest, NotificationSubscriberManager_
     NotificationSubscriberManager notificationSubscriberManager;
     sptr<IAnsSubscriber> subscriber = nullptr;
     sptr<NotificationSubscribeInfo> subscribeInfo = nullptr;
-    ASSERT_EQ(ERR_ANS_INVALID_PARAM, notificationSubscriberManager.RemoveSubscriberInner(subscriber, subscribeInfo));
+    ASSERT_EQ(ERR_ANS_INNER_INVALID_PARAM,
+        notificationSubscriberManager.RemoveSubscriberInner(subscriber, subscribeInfo));
 }
 #ifdef ANM_SUPPORT_DUMP
 /**
@@ -465,7 +1324,8 @@ HWTEST_F(NotificationSubscriberManagerBranchTest, AdvancedNotificationService_01
     MockGetTokenTypeFlag(ATokenTypeEnum::TOKEN_HAP);
     MockIsSystemApp(false);
     AdvancedNotificationService advancedNotificationService;
-    ASSERT_EQ(advancedNotificationService.PrepareNotificationRequest(req).GetErrCode(), ERR_ANS_INVALID_BUNDLE);
+    ASSERT_EQ(advancedNotificationService.PrepareNotificationRequest(req).GetErrCode(),
+        (int)ERR_ANS_INNER_INVALID_BUNDLE);
 }
 
 /**
@@ -482,16 +1342,9 @@ HWTEST_F(NotificationSubscriberManagerBranchTest, AdvancedNotificationService_01
     MockGetTokenTypeFlag(ATokenTypeEnum::TOKEN_HAP);
     MockIsSystemApp(false);
     AdvancedNotificationService advancedNotificationService;
-    int32_t result = ERR_ANS_NON_SYSTEM_APP;
-    sptr<AnsResultDataSynchronizerImpl> synchronizer = new (std::nothrow) AnsResultDataSynchronizerImpl();
-    auto ret = advancedNotificationService.CancelAsBundle(notificationId, representativeBundle, userId,
-        iface_cast<IAnsResultDataSynchronizer>(synchronizer->AsObject()));
-    if (ret == ERR_OK) {
-        synchronizer->Wait();
-        ASSERT_EQ(synchronizer->GetResultCode(), result);
-    } else {
-        ASSERT_EQ(ret, result);
-    }
+    InnerErrorCode result = ERR_ANS_INNER_NON_SYSTEM_APP;
+    auto ret = advancedNotificationService.CancelAsBundle(notificationId, representativeBundle, userId);
+    ASSERT_EQ(ret, result);
 }
 
 /**
@@ -509,7 +1362,7 @@ HWTEST_F(NotificationSubscriberManagerBranchTest, AdvancedNotificationService_11
     MockIsSystemApp(false);
     AdvancedNotificationService advancedNotificationService;
     ASSERT_EQ(advancedNotificationService.CancelAsBundle(notificationId, representativeBundle, userId),
-        ERR_ANS_NON_SYSTEM_APP);
+        ERR_ANS_INNER_NON_SYSTEM_APP);
 }
 
 /**
@@ -524,7 +1377,7 @@ HWTEST_F(NotificationSubscriberManagerBranchTest, AdvancedNotificationService_01
     MockGetTokenTypeFlag(ATokenTypeEnum::TOKEN_HAP);
     MockIsSystemApp(false);
     AdvancedNotificationService advancedNotificationService;
-    ASSERT_EQ(advancedNotificationService.AddSlots(slots), ERR_ANS_NON_SYSTEM_APP);
+    ASSERT_EQ(advancedNotificationService.AddSlots(slots), ERR_ANS_INNER_NON_SYSTEM_APP);
 }
 
 /**
@@ -540,7 +1393,7 @@ HWTEST_F(NotificationSubscriberManagerBranchTest, AdvancedNotificationService_01
     MockGetTokenTypeFlag(ATokenTypeEnum::TOKEN_HAP);
     MockIsSystemApp(false);
     AdvancedNotificationService advancedNotificationService;
-    ASSERT_EQ(advancedNotificationService.Delete(key, removeReason), ERR_ANS_NON_SYSTEM_APP);
+    ASSERT_EQ(advancedNotificationService.Delete(key, removeReason), ERR_ANS_INNER_NON_SYSTEM_APP);
 }
 
 /**
@@ -555,7 +1408,7 @@ HWTEST_F(NotificationSubscriberManagerBranchTest, AdvancedNotificationService_01
     MockGetTokenTypeFlag(ATokenTypeEnum::TOKEN_HAP);
     MockIsSystemApp(false);
     AdvancedNotificationService advancedNotificationService;
-    ASSERT_EQ(advancedNotificationService.DeleteByBundle(bundleOption), ERR_ANS_NON_SYSTEM_APP);
+    ASSERT_EQ(advancedNotificationService.DeleteByBundle(bundleOption), ERR_ANS_INNER_NON_SYSTEM_APP);
 }
 
 /**
@@ -568,7 +1421,7 @@ HWTEST_F(NotificationSubscriberManagerBranchTest, AdvancedNotificationService_01
     MockGetTokenTypeFlag(ATokenTypeEnum::TOKEN_HAP);
     MockIsSystemApp(false);
     AdvancedNotificationService advancedNotificationService;
-    ASSERT_EQ(advancedNotificationService.DeleteAll(), ERR_ANS_NON_SYSTEM_APP);
+    ASSERT_EQ(advancedNotificationService.DeleteAll(), ERR_ANS_INNER_NON_SYSTEM_APP);
 }
 
 /**
@@ -586,7 +1439,7 @@ HWTEST_F(NotificationSubscriberManagerBranchTest, AdvancedNotificationService_02
     MockGetTokenTypeFlag(ATokenTypeEnum::TOKEN_HAP);
     MockIsSystemApp(false);
     AdvancedNotificationService advancedNotificationService;
-    ASSERT_EQ(advancedNotificationService.GetSlotsByBundle(bundleOption, slots), ERR_ANS_NON_SYSTEM_APP);
+    ASSERT_EQ(advancedNotificationService.GetSlotsByBundle(bundleOption, slots), ERR_ANS_INNER_NON_SYSTEM_APP);
 }
 
 /**
@@ -604,7 +1457,7 @@ HWTEST_F(NotificationSubscriberManagerBranchTest, AdvancedNotificationService_02
     MockGetTokenTypeFlag(ATokenTypeEnum::TOKEN_HAP);
     MockIsSystemApp(false);
     AdvancedNotificationService advancedNotificationService;
-    ASSERT_EQ(advancedNotificationService.UpdateSlots(bundleOption, slots), ERR_ANS_NON_SYSTEM_APP);
+    ASSERT_EQ(advancedNotificationService.UpdateSlots(bundleOption, slots), ERR_ANS_INNER_NON_SYSTEM_APP);
 }
 
 /**
@@ -623,7 +1476,7 @@ HWTEST_F(NotificationSubscriberManagerBranchTest, AdvancedNotificationService_02
     MockIsSystemApp(false);
     AdvancedNotificationService advancedNotificationService;
     ASSERT_EQ(advancedNotificationService.SetShowBadgeEnabledForBundle(bundleOption, enabled),
-        ERR_ANS_NON_SYSTEM_APP);
+        ERR_ANS_INNER_NON_SYSTEM_APP);
 }
 
 /**
@@ -640,16 +1493,10 @@ HWTEST_F(NotificationSubscriberManagerBranchTest, AdvancedNotificationService_02
     MockGetTokenTypeFlag(ATokenTypeEnum::TOKEN_HAP);
     MockIsSystemApp(false);
     AdvancedNotificationService advancedNotificationService;
-    int32_t result = ERR_ANS_NON_SYSTEM_APP;
-    sptr<AnsResultDataSynchronizerImpl> synchronizer = new (std::nothrow) AnsResultDataSynchronizerImpl();
-    auto ret = advancedNotificationService.GetShowBadgeEnabledForBundle(bundleOption,
-        iface_cast<IAnsResultDataSynchronizer>(synchronizer->AsObject()));
-    if (ret == ERR_OK) {
-        synchronizer->Wait();
-        ASSERT_EQ(synchronizer->GetResultCode(), result);
-    } else {
-        ASSERT_EQ(ret, result);
-    }
+    InnerErrorCode result = ERR_ANS_INNER_NON_SYSTEM_APP;
+    bool enabled = true;
+    auto ret = advancedNotificationService.GetShowBadgeEnabledForBundle(bundleOption, enabled);
+    ASSERT_EQ(ret, result);
 }
 
 /**
@@ -668,7 +1515,7 @@ HWTEST_F(NotificationSubscriberManagerBranchTest, AdvancedNotificationService_02
     MockIsSystemApp(false);
     AdvancedNotificationService advancedNotificationService;
     ASSERT_EQ(advancedNotificationService.GetShowBadgeEnabledForBundle(bundleOption, enabled),
-        ERR_ANS_NON_SYSTEM_APP);
+        ERR_ANS_INNER_NON_SYSTEM_APP);
 }
 
 /**
@@ -684,7 +1531,7 @@ HWTEST_F(NotificationSubscriberManagerBranchTest, AdvancedNotificationService_02
     MockGetTokenTypeFlag(ATokenTypeEnum::TOKEN_HAP);
     MockIsSystemApp(false);
     AdvancedNotificationService advancedNotificationService;
-    ASSERT_EQ(advancedNotificationService.Unsubscribe(subscriber, info), ERR_ANS_NON_SYSTEM_APP);
+    ASSERT_EQ(advancedNotificationService.Unsubscribe(subscriber, info), ERR_ANS_INNER_NON_SYSTEM_APP);
 }
 
 /**
@@ -699,17 +1546,7 @@ HWTEST_F(NotificationSubscriberManagerBranchTest, AdvancedNotificationService_02
     MockGetTokenTypeFlag(ATokenTypeEnum::TOKEN_HAP);
     MockIsSystemApp(false);
     AdvancedNotificationService advancedNotificationService;
-    ASSERT_EQ(advancedNotificationService.GetAllActiveNotifications(notifications), ERR_ANS_NON_SYSTEM_APP);
-    int32_t result = ERR_ANS_NON_SYSTEM_APP;
-    sptr<AnsResultDataSynchronizerImpl> synchronizer = new (std::nothrow) AnsResultDataSynchronizerImpl();
-    auto ret = advancedNotificationService.GetAllActiveNotifications(
-        iface_cast<IAnsResultDataSynchronizer>(synchronizer->AsObject()));
-    if (ret == ERR_OK) {
-        synchronizer->Wait();
-        ASSERT_EQ(synchronizer->GetResultCode(), result);
-    } else {
-        ASSERT_EQ(ret, result);
-    }
+    ASSERT_EQ(advancedNotificationService.GetAllActiveNotifications(notifications), ERR_ANS_INNER_NON_SYSTEM_APP);
 }
 
 /**
@@ -726,7 +1563,7 @@ HWTEST_F(NotificationSubscriberManagerBranchTest, AdvancedNotificationService_02
     MockIsSystemApp(false);
     AdvancedNotificationService advancedNotificationService;
     ASSERT_EQ(
-        advancedNotificationService.GetSpecialActiveNotifications(key, notifications), ERR_ANS_NON_SYSTEM_APP);
+        advancedNotificationService.GetSpecialActiveNotifications(key, notifications), ERR_ANS_INNER_NON_SYSTEM_APP);
 }
 
 /**
@@ -743,7 +1580,7 @@ HWTEST_F(NotificationSubscriberManagerBranchTest, AdvancedNotificationService_02
     MockIsSystemApp(false);
     AdvancedNotificationService advancedNotificationService;
     ASSERT_EQ(advancedNotificationService.SetNotificationsEnabledForAllBundles(deviceId, enabled),
-        ERR_ANS_NON_SYSTEM_APP);
+        ERR_ANS_INNER_NON_SYSTEM_APP);
 }
 
 /**
@@ -760,7 +1597,7 @@ HWTEST_F(NotificationSubscriberManagerBranchTest, AdvancedNotificationService_02
 
     AdvancedNotificationService advancedNotificationService;
     ASSERT_EQ(advancedNotificationService.SetNotificationsEnabledForAllBundles(deviceId, enabled),
-        ERR_ANS_GET_ACTIVE_USER_FAILED);
+        ERR_ANS_INNER_GET_ACTIVE_USER_FAILED);
 }
 
 /**
@@ -778,7 +1615,7 @@ HWTEST_F(NotificationSubscriberManagerBranchTest, AdvancedNotificationService_02
     MockIsSystemApp(false);
     AdvancedNotificationService advancedNotificationService;
     ASSERT_EQ(advancedNotificationService.SetNotificationsEnabledForSpecialBundle(deviceId, bundleOption, enabled),
-        ERR_ANS_NON_SYSTEM_APP);
+        ERR_ANS_INNER_NON_SYSTEM_APP);
 }
 
 /**
@@ -793,7 +1630,7 @@ HWTEST_F(NotificationSubscriberManagerBranchTest, AdvancedNotificationService_03
     MockGetTokenTypeFlag(ATokenTypeEnum::TOKEN_HAP);
     MockIsSystemApp(false);
     AdvancedNotificationService advancedNotificationService;
-    ASSERT_EQ(advancedNotificationService.IsAllowedNotify(enabled), ERR_ANS_NON_SYSTEM_APP);
+    ASSERT_EQ(advancedNotificationService.IsAllowedNotify(enabled), ERR_ANS_INNER_NON_SYSTEM_APP);
 }
 
 /**
@@ -825,7 +1662,7 @@ HWTEST_F(NotificationSubscriberManagerBranchTest, AdvancedNotificationService_03
     MockIsSystemApp(false);
     AdvancedNotificationService advancedNotificationService;
     ASSERT_EQ(
-        advancedNotificationService.IsSpecialBundleAllowedNotify(bundleOption, allowed), ERR_ANS_NON_SYSTEM_APP);
+        advancedNotificationService.IsSpecialBundleAllowedNotify(bundleOption, allowed), ERR_ANS_INNER_NON_SYSTEM_APP);
 }
 
 /**
@@ -841,7 +1678,7 @@ HWTEST_F(NotificationSubscriberManagerBranchTest, AdvancedNotificationService_03
     MockGetTokenTypeFlag(ATokenTypeEnum::TOKEN_NATIVE);
     AdvancedNotificationService advancedNotificationService;
     ASSERT_EQ(
-        advancedNotificationService.IsSpecialBundleAllowedNotify(bundleOption, allowed), ERR_ANS_INVALID_BUNDLE);
+        advancedNotificationService.IsSpecialBundleAllowedNotify(bundleOption, allowed), ERR_ANS_INNER_INVALID_BUNDLE);
 }
 
 /**
@@ -861,7 +1698,7 @@ HWTEST_F(NotificationSubscriberManagerBranchTest, AdvancedNotificationService_03
     MockGetTokenTypeFlag(ATokenTypeEnum::TOKEN_NATIVE);
     AdvancedNotificationService advancedNotificationService;
     ASSERT_EQ(advancedNotificationService.IsSpecialBundleAllowedNotify(bundleOption, allowed),
-        ERR_ANS_GET_ACTIVE_USER_FAILED);
+        ERR_ANS_INNER_GET_ACTIVE_USER_FAILED);
 }
 
 /**
@@ -880,7 +1717,7 @@ HWTEST_F(NotificationSubscriberManagerBranchTest, AdvancedNotificationService_03
     MockIsSystemApp(false);
     AdvancedNotificationService advancedNotificationService;
     ASSERT_EQ(advancedNotificationService.RemoveNotification(bundleOption, notificationId, label, removeReason),
-        ERR_ANS_NON_SYSTEM_APP);
+        ERR_ANS_INNER_NON_SYSTEM_APP);
 }
 
 /**
@@ -900,7 +1737,7 @@ HWTEST_F(NotificationSubscriberManagerBranchTest, AdvancedNotificationService_03
 
     AdvancedNotificationService advancedNotificationService;
     ASSERT_EQ(advancedNotificationService.RemoveNotification(bundleOption, notificationId, label, removeReason),
-        ERR_ANS_INVALID_BUNDLE);
+        ERR_ANS_INNER_INVALID_BUNDLE);
 }
 
 /**
@@ -915,7 +1752,7 @@ HWTEST_F(NotificationSubscriberManagerBranchTest, AdvancedNotificationService_03
     MockGetTokenTypeFlag(ATokenTypeEnum::TOKEN_HAP);
     MockIsSystemApp(false);
     AdvancedNotificationService advancedNotificationService;
-    ASSERT_EQ(advancedNotificationService.RemoveAllNotifications(bundleOption), ERR_ANS_NON_SYSTEM_APP);
+    ASSERT_EQ(advancedNotificationService.RemoveAllNotifications(bundleOption), ERR_ANS_INNER_NON_SYSTEM_APP);
 }
 
 /**
@@ -932,7 +1769,7 @@ HWTEST_F(NotificationSubscriberManagerBranchTest, AdvancedNotificationService_03
     bundleOption->SetUid(notificationId);
 
     AdvancedNotificationService advancedNotificationService;
-    ASSERT_EQ(advancedNotificationService.RemoveAllNotifications(bundleOption), ERR_ANS_INVALID_BUNDLE);
+    ASSERT_EQ(advancedNotificationService.RemoveAllNotifications(bundleOption), ERR_ANS_INNER_INVALID_BUNDLE);
 }
 
 /**
@@ -948,7 +1785,7 @@ HWTEST_F(NotificationSubscriberManagerBranchTest, AdvancedNotificationService_03
     MockGetTokenTypeFlag(ATokenTypeEnum::TOKEN_HAP);
     MockIsSystemApp(false);
     AdvancedNotificationService advancedNotificationService;
-    ASSERT_EQ(advancedNotificationService.GetSlotNumAsBundle(bundleOption, num), ERR_ANS_NON_SYSTEM_APP);
+    ASSERT_EQ(advancedNotificationService.GetSlotNumAsBundle(bundleOption, num), ERR_ANS_INNER_NON_SYSTEM_APP);
 }
 
 /**
@@ -966,7 +1803,7 @@ HWTEST_F(NotificationSubscriberManagerBranchTest, AdvancedNotificationService_04
     bundleOption->SetUid(notificationId);
 
     AdvancedNotificationService advancedNotificationService;
-    ASSERT_EQ(advancedNotificationService.GetSlotNumAsBundle(bundleOption, num), ERR_ANS_INVALID_BUNDLE);
+    ASSERT_EQ(advancedNotificationService.GetSlotNumAsBundle(bundleOption, num), ERR_ANS_INNER_INVALID_BUNDLE);
 }
 
 /**
@@ -982,7 +1819,7 @@ HWTEST_F(NotificationSubscriberManagerBranchTest, AdvancedNotificationService_04
     MockGetTokenTypeFlag(ATokenTypeEnum::TOKEN_HAP);
     MockIsSystemApp(false);
     AdvancedNotificationService advancedNotificationService;
-    ASSERT_EQ(advancedNotificationService.RemoveGroupByBundle(bundleOption, groupName), ERR_ANS_NON_SYSTEM_APP);
+    ASSERT_EQ(advancedNotificationService.RemoveGroupByBundle(bundleOption, groupName), ERR_ANS_INNER_NON_SYSTEM_APP);
 }
 
 /**
@@ -997,7 +1834,7 @@ HWTEST_F(NotificationSubscriberManagerBranchTest, AdvancedNotificationService_04
 
     MockGetTokenTypeFlag(ATokenTypeEnum::TOKEN_NATIVE);
     AdvancedNotificationService advancedNotificationService;
-    ASSERT_EQ(advancedNotificationService.RemoveGroupByBundle(bundleOption, groupName), ERR_ANS_INVALID_PARAM);
+    ASSERT_EQ(advancedNotificationService.RemoveGroupByBundle(bundleOption, groupName), ERR_ANS_INNER_INVALID_PARAM);
 }
 
 /**
@@ -1014,7 +1851,7 @@ HWTEST_F(NotificationSubscriberManagerBranchTest, AdvancedNotificationService_04
     int32_t notificationId = 0;
     bundleOption->SetUid(notificationId);
     AdvancedNotificationService advancedNotificationService;
-    ASSERT_EQ(advancedNotificationService.RemoveGroupByBundle(bundleOption, groupName), ERR_ANS_INVALID_BUNDLE);
+    ASSERT_EQ(advancedNotificationService.RemoveGroupByBundle(bundleOption, groupName), ERR_ANS_INNER_INVALID_BUNDLE);
 }
 
 /**
@@ -1031,9 +1868,9 @@ HWTEST_F(NotificationSubscriberManagerBranchTest, AdvancedNotificationService_04
     AdvancedNotificationService advancedNotificationService;
     int32_t ret = advancedNotificationService.EnableDistributed(enabled);
 #ifdef ANS_FEATURE_ORIGINAL_DISTRIBUTED
-    ASSERT_EQ(ret, ERR_ANS_NON_SYSTEM_APP);
+    ASSERT_EQ(ret, ERR_ANS_INNER_NON_SYSTEM_APP);
 #else
-    EXPECT_EQ(ret, ERR_INVALID_OPERATION);
+    EXPECT_EQ(ret, ERR_ANS_INNER_INVALID_OPERATION);
 #endif
 }
 
@@ -1052,9 +1889,9 @@ HWTEST_F(NotificationSubscriberManagerBranchTest, AdvancedNotificationService_05
     AdvancedNotificationService advancedNotificationService;
     int32_t ret = advancedNotificationService.EnableDistributedByBundle(bundleOption, enabled);
 #ifdef ANS_FEATURE_ORIGINAL_DISTRIBUTED
-    ASSERT_EQ(ret, ERR_ANS_NON_SYSTEM_APP);
+    ASSERT_EQ(ret, ERR_ANS_INNER_NON_SYSTEM_APP);
 #else
-    EXPECT_EQ(ret, ERR_INVALID_OPERATION);
+    EXPECT_EQ(ret, ERR_ANS_INNER_INVALID_OPERATION);
 #endif
 }
 
@@ -1074,9 +1911,9 @@ HWTEST_F(NotificationSubscriberManagerBranchTest, AdvancedNotificationService_05
     AdvancedNotificationService advancedNotificationService;
     int32_t ret = advancedNotificationService.EnableDistributedByBundle(bundleOption, enabled);
 #ifdef ANS_FEATURE_ORIGINAL_DISTRIBUTED
-    ASSERT_EQ(ret, ERR_ANS_INVALID_BUNDLE);
+    ASSERT_EQ(ret, ERR_ANS_INNER_INVALID_BUNDLE);
 #else
-    EXPECT_EQ(ret, ERR_INVALID_OPERATION);
+    EXPECT_EQ(ret, ERR_ANS_INNER_INVALID_OPERATION);
 #endif
 }
 
@@ -1095,9 +1932,9 @@ HWTEST_F(NotificationSubscriberManagerBranchTest, AdvancedNotificationService_05
     AdvancedNotificationService advancedNotificationService;
     int32_t ret = advancedNotificationService.IsDistributedEnableByBundle(bundleOption, enabled);
 #ifdef ANS_FEATURE_ORIGINAL_DISTRIBUTED
-    ASSERT_EQ(ret, ERR_ANS_NON_SYSTEM_APP);
+    ASSERT_EQ(ret, ERR_ANS_INNER_NON_SYSTEM_APP);
 #else
-    EXPECT_EQ(ret, ERR_INVALID_OPERATION);
+    EXPECT_EQ(ret, ERR_ANS_INNER_INVALID_OPERATION);
 #endif
 }
 
@@ -1117,9 +1954,9 @@ HWTEST_F(NotificationSubscriberManagerBranchTest, AdvancedNotificationService_05
     AdvancedNotificationService advancedNotificationService;
     int32_t ret = advancedNotificationService.IsDistributedEnableByBundle(bundleOption, enabled);
 #ifdef ANS_FEATURE_ORIGINAL_DISTRIBUTED
-    ASSERT_EQ(ret, ERR_ANS_INVALID_BUNDLE);
+    ASSERT_EQ(ret, ERR_ANS_INNER_INVALID_BUNDLE);
 #else
-    EXPECT_EQ(ret, ERR_INVALID_OPERATION);
+    EXPECT_EQ(ret, ERR_ANS_INNER_INVALID_OPERATION);
 #endif
 }
 
@@ -1134,7 +1971,7 @@ HWTEST_F(NotificationSubscriberManagerBranchTest, AdvancedNotificationService_05
     MockGetTokenTypeFlag(ATokenTypeEnum::TOKEN_HAP);
     MockIsSystemApp(false);
     AdvancedNotificationService advancedNotificationService;
-    ASSERT_EQ(advancedNotificationService.GetDeviceRemindType(remindType), ERR_ANS_NON_SYSTEM_APP);
+    ASSERT_EQ(advancedNotificationService.GetDeviceRemindType(remindType), ERR_ANS_INNER_NON_SYSTEM_APP);
 }
 
 /**
@@ -1150,7 +1987,7 @@ HWTEST_F(NotificationSubscriberManagerBranchTest, AdvancedNotificationService_05
     MockGetTokenTypeFlag(ATokenTypeEnum::TOKEN_HAP);
     MockIsSystemApp(false);
     AdvancedNotificationService advancedNotificationService;
-    ASSERT_EQ(advancedNotificationService.IsSpecialUserAllowedNotify(userId, allowed), ERR_ANS_NON_SYSTEM_APP);
+    ASSERT_EQ(advancedNotificationService.IsSpecialUserAllowedNotify(userId, allowed), ERR_ANS_INNER_NON_SYSTEM_APP);
 }
 
 /**
@@ -1166,7 +2003,7 @@ HWTEST_F(NotificationSubscriberManagerBranchTest, AdvancedNotificationService_05
     MockGetTokenTypeFlag(ATokenTypeEnum::TOKEN_HAP);
     MockIsSystemApp(false);
     AdvancedNotificationService advancedNotificationService;
-    ASSERT_EQ(advancedNotificationService.SetNotificationsEnabledByUser(userId, allowed), ERR_ANS_NON_SYSTEM_APP);
+    ASSERT_EQ(advancedNotificationService.SetNotificationsEnabledByUser(userId, allowed), ERR_ANS_INNER_NON_SYSTEM_APP);
 }
 
 /**
@@ -1185,7 +2022,7 @@ HWTEST_F(NotificationSubscriberManagerBranchTest, AdvancedNotificationService_05
     MockIsSystemApp(false);
     AdvancedNotificationService advancedNotificationService;
     ASSERT_EQ(advancedNotificationService.SetEnabledForBundleSlot(bundleOption, slotType, enabled, isForceControl),
-        ERR_ANS_NON_SYSTEM_APP);
+        ERR_ANS_INNER_NON_SYSTEM_APP);
 }
 
 /**
@@ -1205,7 +2042,7 @@ HWTEST_F(NotificationSubscriberManagerBranchTest, AdvancedNotificationService_06
     bundleOption->SetUid(notificationId);
     AdvancedNotificationService advancedNotificationService;
     ASSERT_EQ(advancedNotificationService.SetEnabledForBundleSlot(bundleOption, slotType, enabled, isForceControl),
-        ERR_ANS_INVALID_BUNDLE);
+        ERR_ANS_INNER_INVALID_BUNDLE);
 }
 
 /**
@@ -1223,7 +2060,7 @@ HWTEST_F(NotificationSubscriberManagerBranchTest, AdvancedNotificationService_06
     MockIsSystemApp(false);
     AdvancedNotificationService advancedNotificationService;
     ASSERT_EQ(advancedNotificationService.GetEnabledForBundleSlot(bundleOption, slotType, enabled),
-        ERR_ANS_NON_SYSTEM_APP);
+        ERR_ANS_INNER_NON_SYSTEM_APP);
 }
 
 /**
@@ -1242,13 +2079,13 @@ HWTEST_F(NotificationSubscriberManagerBranchTest, AdvancedNotificationService_06
     bundleOption->SetUid(notificationId);
     AdvancedNotificationService advancedNotificationService;
     ASSERT_EQ(advancedNotificationService.GetEnabledForBundleSlot(bundleOption, slotType, enabled),
-        ERR_ANS_INVALID_BUNDLE);
+        ERR_ANS_INNER_INVALID_BUNDLE);
 }
 
 /**
  * @tc.number  : AdvancedNotificationService_06300
  * @tc.name    : AdvancedNotificationService_06300
- * @tc.desc    : Test GetEnabledForBundleSlot function and result != ERR_OK
+ * @tc.desc    : Test GetEnabledForBundleSlot function and DB query failed
  */
 HWTEST_F(NotificationSubscriberManagerBranchTest, AdvancedNotificationService_06300, Function | SmallTest | Level1)
 {
@@ -1259,16 +2096,16 @@ HWTEST_F(NotificationSubscriberManagerBranchTest, AdvancedNotificationService_06
     MockGetTokenTypeFlag(ATokenTypeEnum::TOKEN_NATIVE);
     int32_t notificationId = 1;
     bundleOption->SetUid(notificationId);
-    MockGetNotificationSlotRet(false);
+    MockGetEnabledForBundleSlotsRet(false);
     AdvancedNotificationService advancedNotificationService;
     ASSERT_EQ(advancedNotificationService.GetEnabledForBundleSlot(bundleOption, slotType, enabled),
-        ERR_ANS_INVALID_PARAM);
+        ERR_ANS_INNER_PREFERENCES_NOTIFICATION_DB_OPERATION_FAILED);
 }
 
 /**
  * @tc.number  : AdvancedNotificationService_06400
  * @tc.name    : AdvancedNotificationService_06400
- * @tc.desc    : Test GetEnabledForBundleSlot function and slot == nullptr
+ * @tc.desc    : Test GetEnabledForBundleSlot function and slot not found in DB
  */
 HWTEST_F(NotificationSubscriberManagerBranchTest, AdvancedNotificationService_06400, Function | SmallTest | Level1)
 {
@@ -1279,9 +2116,10 @@ HWTEST_F(NotificationSubscriberManagerBranchTest, AdvancedNotificationService_06
     MockGetTokenTypeFlag(ATokenTypeEnum::TOKEN_NATIVE);
     int32_t notificationId = 1;
     bundleOption->SetUid(notificationId);
-    MockGetNotificationSlotRet(true);
+    MockGetEnabledForBundleSlotsRet(true);
     AdvancedNotificationService advancedNotificationService;
-    ASSERT_EQ(advancedNotificationService.GetEnabledForBundleSlot(bundleOption, slotType, enabled), ERR_OK);
+    ASSERT_EQ(advancedNotificationService.GetEnabledForBundleSlot(bundleOption, slotType, enabled),
+        ERR_ANS_INNER_PREFERENCES_NOTIFICATION_SLOT_TYPE_NOT_EXIST);
 }
 
 /**
@@ -1299,9 +2137,9 @@ HWTEST_F(NotificationSubscriberManagerBranchTest, AdvancedNotificationService_06
     AdvancedNotificationService advancedNotificationService;
     int32_t ret = advancedNotificationService.SetSyncNotificationEnabledWithoutApp(userId, enabled);
 #ifdef ANS_FEATURE_ORIGINAL_DISTRIBUTED
-    ASSERT_EQ(ret, ERR_ANS_NON_SYSTEM_APP);
+    ASSERT_EQ(ret, ERR_ANS_INNER_NON_SYSTEM_APP);
 #else
-    EXPECT_EQ(ret, ERR_INVALID_OPERATION);
+    EXPECT_EQ(ret, ERR_ANS_INNER_INVALID_OPERATION);
 #endif
 }
 
@@ -1320,9 +2158,9 @@ HWTEST_F(NotificationSubscriberManagerBranchTest, AdvancedNotificationService_06
     AdvancedNotificationService advancedNotificationService;
     int32_t ret = advancedNotificationService.GetSyncNotificationEnabledWithoutApp(userId, enabled);
 #ifdef ANS_FEATURE_ORIGINAL_DISTRIBUTED
-    ASSERT_EQ(ret, ERR_ANS_NON_SYSTEM_APP);
+    ASSERT_EQ(ret, ERR_ANS_INNER_NON_SYSTEM_APP);
 #else
-    EXPECT_EQ(ret, ERR_INVALID_OPERATION);
+    EXPECT_EQ(ret, ERR_ANS_INNER_INVALID_OPERATION);
 #endif
 }
 
@@ -1354,7 +2192,7 @@ HWTEST_F(NotificationSubscriberManagerBranchTest, AdvancedNotificationService_06
 
     MockGetNotificationSlotRet(false);
     AdvancedNotificationService advancedNotificationService;
-    ASSERT_EQ(advancedNotificationService.GetEnabledForBundleSlotSelf(slotType, enabled), ERR_ANS_INVALID_BUNDLE);
+    ASSERT_EQ(advancedNotificationService.GetEnabledForBundleSlotSelf(slotType, enabled), ERR_ANS_INNER_INVALID_BUNDLE);
 }
 
 /**
@@ -1371,7 +2209,7 @@ HWTEST_F(NotificationSubscriberManagerBranchTest, AdvancedNotificationService_06
     MockIsSystemApp(false);
     AdvancedNotificationService advancedNotificationService;
     ASSERT_EQ(advancedNotificationService.IsNeedSilentInDoNotDisturbMode(
-        phoneNumber, callerType), ERR_ANS_GET_ACTIVE_USER_FAILED);
+        phoneNumber, callerType), ERR_ANS_INNER_GET_ACTIVE_USER_FAILED);
 }
 
 /**
@@ -1382,6 +2220,7 @@ HWTEST_F(NotificationSubscriberManagerBranchTest, AdvancedNotificationService_06
 HWTEST_F(NotificationSubscriberManagerBranchTest, AdvancedNotificationService_07000, Function | SmallTest | Level1)
 {
     MockIsSystemApp(true);
+    MockQueryForgroundOsAccountId(true, 0); // reset to default for GetCurrentActiveUserId
     AdvancedNotificationService advancedNotificationService;
     auto result = advancedNotificationService.SetGeofenceEnabled(true);
     EXPECT_EQ(result, ERR_OK);
@@ -1399,13 +2238,14 @@ HWTEST_F(NotificationSubscriberManagerBranchTest, AdvancedNotificationService_07
     AdvancedNotificationService advancedNotificationService;
     AdvancedNotificationService::PublishNotificationParameter parameter;
     parameter.request = nullptr;
-    EXPECT_EQ(advancedNotificationService.OnNotifyDelayedNotificationInner(parameter, nullptr), ERR_ANS_INVALID_PARAM);
+    EXPECT_EQ(advancedNotificationService.OnNotifyDelayedNotificationInner(parameter, nullptr),
+        ERR_ANS_INNER_INVALID_PARAM);
     sptr<NotificationRequest> req(new (std::nothrow) NotificationRequest());
     ASSERT_NE(req, nullptr);
     parameter.request = req;
     req->notificationTrigger_ = nullptr;
     auto result = advancedNotificationService.OnNotifyDelayedNotificationInner(parameter, nullptr);
-    EXPECT_EQ(result, ERR_ANS_INVALID_PARAM);
+    EXPECT_EQ(result, ERR_ANS_INNER_INVALID_PARAM);
 }
 
 /**
@@ -1427,7 +2267,7 @@ HWTEST_F(NotificationSubscriberManagerBranchTest, AdvancedNotificationService_07
 /**
  * @tc.number  : AdvancedNotificationService_07300
  * @tc.name    : AdvancedNotificationService_07300
- * @tc.desc    : Test ClearDelayNotification function and ERR_ANS_INVALID_PARAM == ERR_OK
+ * @tc.desc    : Test ClearDelayNotification function and ERR_ANS_INNER_INVALID_PARAM == ERR_OK
  */
 HWTEST_F(NotificationSubscriberManagerBranchTest, AdvancedNotificationService_07300, Function | SmallTest | Level1)
 {
@@ -1445,9 +2285,9 @@ HWTEST_F(NotificationSubscriberManagerBranchTest, AdvancedNotificationService_07
     req->SetDistributedHashCode("hashCodeTest");
     record->request = req;
     advancedNotificationService.triggerNotificationList_.push_back(record);
-    MockDeleteKvFromDb(ERR_ANS_SERVICE_NOT_READY);
+    MockDeleteKvFromDb(ERR_ANS_INNER_SERVICE_NOT_READY);
     auto result = advancedNotificationService.PublishDelayedNotification(triggerKey, userId);
-    EXPECT_EQ(result, ERR_ANS_SERVICE_NOT_READY);
+    EXPECT_EQ(result, ERR_ANS_INNER_SERVICE_NOT_READY);
     MockDeleteKvFromDb(ERR_OK);
     result = advancedNotificationService.PublishDelayedNotification(triggerKey, userId);
     EXPECT_EQ(result, ERR_OK);
@@ -1503,9 +2343,12 @@ HWTEST_F(NotificationSubscriberManagerBranchTest, AdvancedNotificationService_07
     request->slotType_ = NotificationConstant::SlotType::LIVE_VIEW;
     advancedNotificationService.UpdateTriggerRequest(request);
     EXPECT_EQ(request->GetDeliveryTime(), 0);
-    std::shared_ptr<NotificationMediaContent> mediaContent = std::make_shared<NotificationMediaContent>();
-    ASSERT_NE(mediaContent, nullptr);
-    std::shared_ptr<NotificationContent> content = std::make_shared<NotificationContent>(mediaContent);
+    // UpdateTriggerRequest casts the inner content to NotificationLiveViewContent;
+    // feed a real LiveViewContent instead of a MediaContent miscast, otherwise the
+    // virtual calls on the miscast object trip CFI (cfi-vcall) and abort the binary.
+    std::shared_ptr<NotificationLiveViewContent> liveContent = std::make_shared<NotificationLiveViewContent>();
+    ASSERT_NE(liveContent, nullptr);
+    std::shared_ptr<NotificationContent> content = std::make_shared<NotificationContent>(liveContent);
     ASSERT_NE(content, nullptr);
     request->SetContent(content);
     request->notificationTrigger_ = nullptr;
@@ -1570,6 +2413,472 @@ HWTEST_F(NotificationSubscriberManagerBranchTest, AdvancedNotificationService_07
     requestDb.request->notificationContentType_ = NotificationContent::Type::LIVE_VIEW;
     auto result = advancedNotificationService.SetTriggerNotificationRequestToDb(requestDb);
     EXPECT_EQ(result, ERR_OK);
+}
+
+/**
+ * @tc.number    : ClearLiveViewContent_00100
+ * @tc.name      : ClearLiveViewContent
+ * @tc.desc      : test ClearLiveViewContent with nullptr notification
+ */
+HWTEST_F(NotificationSubscriberManagerBranchTest, ClearLiveViewContent_00100, Function | SmallTest | Level1)
+{
+    auto manager = std::make_shared<NotificationSubscriberManager>();
+    sptr<Notification> notification = nullptr;
+    manager->ClearLiveViewContent(notification);
+    EXPECT_EQ(notification, nullptr);
+}
+
+/**
+ * @tc.number    : ClearLiveViewContent_00200
+ * @tc.name      : ClearLiveViewContent
+ * @tc.desc      : test ClearLiveViewContent with CommonLiveView notification clears picture map
+ */
+HWTEST_F(NotificationSubscriberManagerBranchTest, ClearLiveViewContent_00200, Function | SmallTest | Level1)
+{
+    auto manager = std::make_shared<NotificationSubscriberManager>();
+    sptr<NotificationRequest> req = new NotificationRequest();
+    req->SetSlotType(NotificationConstant::SlotType::LIVE_VIEW);
+    auto liveViewContent = std::make_shared<NotificationLiveViewContent>();
+    PictureMap pictureMap;
+    pictureMap["key"] = { std::make_shared<Media::PixelMap>() };
+    liveViewContent->SetPicture(pictureMap);
+    auto content = std::make_shared<NotificationContent>(liveViewContent);
+    req->SetContent(content);
+    sptr<Notification> notification = new Notification(req);
+    auto beforeContent = notification->GetNotificationRequest().GetContent();
+    auto beforeLiveView = std::static_pointer_cast<NotificationLiveViewContent>(
+        beforeContent->GetNotificationContent());
+    EXPECT_FALSE(beforeLiveView->GetPicture().empty());
+    manager->ClearLiveViewContent(notification);
+    auto afterContent = notification->GetNotificationRequest().GetContent();
+    auto afterLiveView = std::static_pointer_cast<NotificationLiveViewContent>(
+        afterContent->GetNotificationContent());
+    EXPECT_TRUE(afterLiveView->GetPicture().empty());
+}
+
+/**
+ * @tc.number    : ClearLiveViewContent_00300
+ * @tc.name      : ClearLiveViewContent
+ * @tc.desc      : test ClearLiveViewContent with SystemLiveView notification clears button and capsule icon
+ */
+HWTEST_F(NotificationSubscriberManagerBranchTest, ClearLiveViewContent_00300, Function | SmallTest | Level1)
+{
+    auto manager = std::make_shared<NotificationSubscriberManager>();
+    sptr<NotificationRequest> req = new NotificationRequest();
+    req->SetSlotType(NotificationConstant::SlotType::LIVE_VIEW);
+    auto localLiveViewContent = std::make_shared<NotificationLocalLiveViewContent>();
+    auto icon = std::make_shared<Media::PixelMap>();
+    NotificationCapsule capsule;
+    capsule.SetIcon(icon);
+    localLiveViewContent->SetCapsule(capsule);
+    EXPECT_NE(localLiveViewContent->GetCapsule().GetIcon(), nullptr);
+    auto content = std::make_shared<NotificationContent>(localLiveViewContent);
+    req->SetContent(content);
+    sptr<Notification> notification = new Notification(req);
+    manager->ClearLiveViewContent(notification);
+    auto afterContent = notification->GetNotificationRequest().GetContent();
+    auto afterLocalLiveView = std::static_pointer_cast<NotificationLocalLiveViewContent>(
+        afterContent->GetNotificationContent());
+    EXPECT_EQ(afterLocalLiveView->GetCapsule().GetIcon(), nullptr);
+    EXPECT_TRUE(afterLocalLiveView->GetButton().GetAllButtonIcons().empty());
+}
+
+/**
+ * @tc.number    : GetBundlePriorityStrategy_00200
+ * @tc.name      : GetBundlePriorityStrategy
+ * @tc.desc      : test GetBundlePriorityStrategy with priority subscriber but null request
+ */
+HWTEST_F(NotificationSubscriberManagerBranchTest, GetBundlePriorityStrategy_00200, Function | SmallTest | Level1)
+{
+    auto manager = std::make_shared<NotificationSubscriberManager>();
+    auto record = std::make_shared<NotificationSubscriberManager::SubscriberRecord>();
+    record->priorityStrategy_ = NotificationConstant::PriorityStrategyStatus::STATUS_ALL_PRIORITY;
+    manager->subscriberRecordList_.push_back(record);
+    sptr<Notification> notification = new Notification();
+    auto result = manager->GetBundlePriorityStrategy(notification);
+    EXPECT_EQ(result, 0);
+}
+
+/**
+ * @tc.number    : IsSubscribedByPriority_00500
+ * @tc.name      : IsSubscribedByPriority
+ * @tc.desc      : test IsSubscribedByPriority returns false when userId does not match
+ */
+HWTEST_F(NotificationSubscriberManagerBranchTest, IsSubscribedByPriority_00500, Function | SmallTest | Level1)
+{
+    auto manager = std::make_shared<NotificationSubscriberManager>();
+    auto record = std::make_shared<NotificationSubscriberManager::SubscriberRecord>();
+    record->priorityStrategy_ = NotificationConstant::PriorityStrategyStatus::STATUS_ALL_PRIORITY;
+    record->userId = 100;
+    sptr<NotificationRequest> req = new NotificationRequest();
+    req->SetReceiverUserId(200);
+    sptr<Notification> notification = new Notification(req);
+    int64_t bundlePriorityStrategy = 0;
+    auto result = manager->IsSubscribedByPriority(record, notification, bundlePriorityStrategy);
+    EXPECT_FALSE(result);
+}
+
+/**
+ * @tc.number    : IsSubscribedByPriority_00600
+ * @tc.name      : IsSubscribedByPriority
+ * @tc.desc      : test IsSubscribedByPriority returns false when distributed collaborate
+ */
+HWTEST_F(NotificationSubscriberManagerBranchTest, IsSubscribedByPriority_00600, Function | SmallTest | Level1)
+{
+    auto manager = std::make_shared<NotificationSubscriberManager>();
+    auto record = std::make_shared<NotificationSubscriberManager::SubscriberRecord>();
+    record->priorityStrategy_ = NotificationConstant::PriorityStrategyStatus::STATUS_ALL_PRIORITY;
+    record->userId = 100;
+    sptr<NotificationRequest> req = new NotificationRequest();
+    req->SetReceiverUserId(100);
+    req->SetDistributedCollaborate(true);
+    sptr<Notification> notification = new Notification(req);
+    int64_t bundlePriorityStrategy = 0;
+    auto result = manager->IsSubscribedByPriority(record, notification, bundlePriorityStrategy);
+    EXPECT_FALSE(result);
+}
+
+/**
+ * @tc.number    : IsSubscribedByPriority_00700
+ * @tc.name      : IsSubscribedByPriority
+ * @tc.desc      : test IsSubscribedByPriority returns true when STATUS_ALL_PRIORITY matches bundlePriorityStrategy
+ */
+HWTEST_F(NotificationSubscriberManagerBranchTest, IsSubscribedByPriority_00700, Function | SmallTest | Level1)
+{
+    auto manager = std::make_shared<NotificationSubscriberManager>();
+    auto record = std::make_shared<NotificationSubscriberManager::SubscriberRecord>();
+    record->priorityStrategy_ = NotificationConstant::PriorityStrategyStatus::STATUS_ALL_PRIORITY;
+    record->userId = 100;
+    sptr<NotificationRequest> req = new NotificationRequest();
+    req->SetReceiverUserId(100);
+    sptr<Notification> notification = new Notification(req);
+    int64_t bundlePriorityStrategy = NotificationConstant::PriorityStrategyStatus::STATUS_ALL_PRIORITY;
+    auto result = manager->IsSubscribedByPriority(record, notification, bundlePriorityStrategy);
+    EXPECT_TRUE(result);
+}
+
+/**
+ * @tc.number    : NotifyConsumedSubscribers_00100
+ * @tc.name      : NotifyConsumedSubscribers
+ * @tc.desc      : test NotifyConsumedSubscribers with null notification returns early
+ */
+HWTEST_F(NotificationSubscriberManagerBranchTest, NotifyConsumedSubscribers_00100, Function | SmallTest | Level1)
+{
+    auto manager = std::make_shared<NotificationSubscriberManager>();
+    sptr<Notification> notification = nullptr;
+    sptr<NotificationSortingMap> notificationMap = nullptr;
+    manager->NotifyConsumedSubscribers(notification, notificationMap, 0);
+    EXPECT_EQ(notification, nullptr);
+}
+
+/**
+ * @tc.number    : NotifyConsumedSubscribers_00200
+ * @tc.name      : NotifyConsumedSubscribers
+ * @tc.desc      : test NotifyConsumedSubscribers with null request returns early
+ */
+HWTEST_F(NotificationSubscriberManagerBranchTest, NotifyConsumedSubscribers_00200, Function | SmallTest | Level1)
+{
+    auto manager = std::make_shared<NotificationSubscriberManager>();
+    sptr<Notification> notification = new Notification();
+    sptr<NotificationSortingMap> notificationMap = nullptr;
+    manager->NotifyConsumedSubscribers(notification, notificationMap, 0);
+    EXPECT_NE(notification, nullptr);
+}
+
+/**
+ * @tc.number    : NotifyConsumedSubscribers_00300
+ * @tc.name      : NotifyConsumedSubscribers
+ * @tc.desc      : test NotifyConsumedSubscribers skips priority subscriber when not consumed
+ */
+HWTEST_F(NotificationSubscriberManagerBranchTest, NotifyConsumedSubscribers_00300, Function | SmallTest | Level1)
+{
+    auto manager = std::make_shared<NotificationSubscriberManager>();
+    sptr<NotificationRequest> req = new NotificationRequest();
+    req->SetCreatorBundleName("test.bundle");
+    req->SetCreatorUid(100);
+    req->SetOwnerBundleName("test.owner");
+    req->SetReceiverUserId(100);
+    sptr<Notification> notification = new Notification(req);
+    auto record = std::make_shared<NotificationSubscriberManager::SubscriberRecord>();
+    record->priorityStrategy_ = NotificationConstant::PriorityStrategyStatus::STATUS_ALL_PRIORITY;
+    record->userId = 100;
+    record->subscriberBundleName_ = "subscriber.bundle";
+    record->subscriberUid = 101;
+    manager->subscriberRecordList_.push_back(record);
+    sptr<NotificationSortingMap> notificationMap = nullptr;
+    manager->NotifyConsumedSubscribers(notification, notificationMap, 0);
+    EXPECT_FALSE(manager->IsConsumedBySubscriber(record, notification));
+}
+
+/**
+ * @tc.number    : GetSubscriberKey_00100
+ * @tc.name      : GetSubscriberKey
+ * @tc.desc      : test GetSubscriberKey with null record and normal record
+ */
+HWTEST_F(NotificationSubscriberManagerBranchTest, GetSubscriberKey_00100, Function | SmallTest | Level1)
+{
+    EXPECT_EQ(NotificationSubscriberManager::GetSubscriberKey(nullptr), "");
+    auto record = std::make_shared<NotificationSubscriberManager::SubscriberRecord>();
+    record->subscriberBundleName_ = "subscriber.bundle";
+    record->subscriberUid = 101;
+    EXPECT_EQ(NotificationSubscriberManager::GetSubscriberKey(record), "subscriber.bundle_101");
+}
+
+/**
+ * @tc.number    : ShouldDispatchToRecord_00100
+ * @tc.name      : ShouldDispatchToRecord
+ * @tc.desc      : test ShouldDispatchToRecord returns false when record is nullptr
+ */
+HWTEST_F(NotificationSubscriberManagerBranchTest, ShouldDispatchToRecord_00100, Function | SmallTest | Level1)
+{
+    auto manager = std::make_shared<NotificationSubscriberManager>();
+    sptr<NotificationRequest> req = new NotificationRequest();
+    sptr<Notification> notification = new Notification(req);
+    EXPECT_FALSE(manager->ShouldDispatchToRecord(nullptr, notification));
+}
+
+/**
+ * @tc.number    : ShouldDispatchToRecord_00200
+ * @tc.name      : ShouldDispatchToRecord
+ * @tc.desc      : test ShouldDispatchToRecord returns false when notification is nullptr
+ */
+HWTEST_F(NotificationSubscriberManagerBranchTest, ShouldDispatchToRecord_00200, Function | SmallTest | Level1)
+{
+    auto manager = std::make_shared<NotificationSubscriberManager>();
+    auto record = std::make_shared<NotificationSubscriberManager::SubscriberRecord>();
+    EXPECT_FALSE(manager->ShouldDispatchToRecord(record, nullptr));
+}
+
+/**
+ * @tc.number    : ShouldDispatchToRecord_00300
+ * @tc.name      : ShouldDispatchToRecord
+ * @tc.desc      : test ShouldDispatchToRecord returns false when priority subscriber has not consumed
+ */
+HWTEST_F(NotificationSubscriberManagerBranchTest, ShouldDispatchToRecord_00300, Function | SmallTest | Level1)
+{
+    auto manager = std::make_shared<NotificationSubscriberManager>();
+    sptr<NotificationRequest> req = new NotificationRequest();
+    req->SetCreatorBundleName("test.bundle");
+    req->SetCreatorUid(100);
+    req->SetOwnerBundleName("test.owner");
+    req->SetReceiverUserId(100);
+    sptr<Notification> notification = new Notification(req);
+    auto record = std::make_shared<NotificationSubscriberManager::SubscriberRecord>();
+    record->priorityStrategy_ = NotificationConstant::PriorityStrategyStatus::STATUS_ALL_PRIORITY;
+    record->userId = 100;
+    record->subscriberBundleName_ = "subscriber.bundle";
+    record->subscriberUid = 101;
+    EXPECT_FALSE(manager->ShouldDispatchToRecord(record, notification));
+}
+
+/**
+ * @tc.number    : ShouldDispatchToRecord_00400
+ * @tc.name      : ShouldDispatchToRecord
+ * @tc.desc      : test ShouldDispatchToRecord returns true for consumed priority subscriber
+ */
+HWTEST_F(NotificationSubscriberManagerBranchTest, ShouldDispatchToRecord_00400, Function | SmallTest | Level1)
+{
+    auto manager = std::make_shared<NotificationSubscriberManager>();
+    sptr<NotificationRequest> req = new NotificationRequest();
+    req->SetCreatorBundleName("test.bundle");
+    req->SetCreatorUid(100);
+    req->SetOwnerBundleName("test.owner");
+    req->SetReceiverUserId(100);
+    sptr<Notification> notification = new Notification(req);
+    auto record = std::make_shared<NotificationSubscriberManager::SubscriberRecord>();
+    record->priorityStrategy_ = NotificationConstant::PriorityStrategyStatus::STATUS_ALL_PRIORITY;
+    record->userId = 100;
+    record->subscribedAll = true;
+    record->subscriberBundleName_ = "subscriber.bundle";
+    record->subscriberUid = 101;
+    manager->MarkConsumedBySubscriber(record, notification);
+    EXPECT_TRUE(manager->ShouldDispatchToRecord(record, notification));
+}
+
+/**
+ * @tc.number    : ShouldDispatchToRecord_00500
+ * @tc.name      : ShouldDispatchToRecord
+ * @tc.desc      : test ShouldDispatchToRecord returns false when normal subscriber not subscribed
+ */
+HWTEST_F(NotificationSubscriberManagerBranchTest, ShouldDispatchToRecord_00500, Function | SmallTest | Level1)
+{
+    auto manager = std::make_shared<NotificationSubscriberManager>();
+    sptr<NotificationRequest> req = new NotificationRequest();
+    req->SetCreatorBundleName("test.bundle");
+    req->SetCreatorUid(100);
+    req->SetOwnerBundleName("test.owner");
+    req->SetReceiverUserId(100);
+    sptr<Notification> notification = new Notification(req);
+    auto record = std::make_shared<NotificationSubscriberManager::SubscriberRecord>();
+    record->userId = 100;
+    record->subscribedAll = false;
+    record->bundleList_.insert("other.bundle");
+    record->subscriberBundleName_ = "subscriber.bundle";
+    record->subscriberUid = 101;
+    EXPECT_FALSE(manager->ShouldDispatchToRecord(record, notification));
+}
+
+/**
+ * @tc.number    : ShouldDispatchToRecord_00600
+ * @tc.name      : ShouldDispatchToRecord
+ * @tc.desc      : test ShouldDispatchToRecord returns true for subscribed normal subscriber
+ */
+HWTEST_F(NotificationSubscriberManagerBranchTest, ShouldDispatchToRecord_00600, Function | SmallTest | Level1)
+{
+    auto manager = std::make_shared<NotificationSubscriberManager>();
+    sptr<NotificationRequest> req = new NotificationRequest();
+    req->SetCreatorBundleName("test.bundle");
+    req->SetCreatorUid(100);
+    req->SetOwnerBundleName("test.owner");
+    req->SetReceiverUserId(100);
+    sptr<Notification> notification = new Notification(req);
+    auto record = std::make_shared<NotificationSubscriberManager::SubscriberRecord>();
+    record->userId = 100;
+    record->subscribedAll = true;
+    record->subscriberBundleName_ = "subscriber.bundle";
+    record->subscriberUid = 101;
+    EXPECT_TRUE(manager->ShouldDispatchToRecord(record, notification));
+}
+
+/**
+ * @tc.number    : IsConsumedBySubscriber_00700
+ * @tc.name      : IsConsumedBySubscriber
+ * @tc.desc      : test IsConsumedBySubscriber returns false when record is nullptr
+ */
+HWTEST_F(NotificationSubscriberManagerBranchTest, IsConsumedBySubscriber_00700, Function | SmallTest | Level1)
+{
+    auto manager = std::make_shared<NotificationSubscriberManager>();
+    sptr<NotificationRequest> req = new NotificationRequest();
+    sptr<Notification> notification = new Notification(req);
+    EXPECT_FALSE(manager->IsConsumedBySubscriber(nullptr, notification));
+}
+
+/**
+ * @tc.number    : MarkConsumedBySubscriber_00700
+ * @tc.name      : MarkConsumedBySubscriber
+ * @tc.desc      : test MarkConsumedBySubscriber with nullptr record skipped
+ */
+HWTEST_F(NotificationSubscriberManagerBranchTest, MarkConsumedBySubscriber_00700, Function | SmallTest | Level1)
+{
+    auto manager = std::make_shared<NotificationSubscriberManager>();
+    sptr<NotificationRequest> req = new NotificationRequest();
+    req->SetCreatorBundleName("test.bundle");
+    req->SetCreatorUid(100);
+    req->SetOwnerBundleName("test.owner");
+    sptr<Notification> notification = new Notification(req);
+    manager->MarkConsumedBySubscriber(nullptr, notification);
+    EXPECT_TRUE(manager->consumedRecords_.empty());
+}
+
+/**
+ * @tc.number    : MarkConsumedBySubscriber_00800
+ * @tc.name      : MarkConsumedBySubscriber
+ * @tc.desc      : test MarkConsumedBySubscriber with null request skipped
+ */
+HWTEST_F(NotificationSubscriberManagerBranchTest, MarkConsumedBySubscriber_00800, Function | SmallTest | Level1)
+{
+    auto manager = std::make_shared<NotificationSubscriberManager>();
+    sptr<NotificationRequest> req = nullptr;
+    sptr<Notification> notification = new Notification(req);
+    auto record = std::make_shared<NotificationSubscriberManager::SubscriberRecord>();
+    record->subscriberBundleName_ = "subscriber.bundle";
+    record->subscriberUid = 101;
+    manager->MarkConsumedBySubscriber(record, notification);
+    EXPECT_TRUE(manager->consumedRecords_.empty());
+}
+
+/**
+ * @tc.number    : MarkConsumedBySubscriber_00900
+ * @tc.name      : MarkConsumedBySubscriber
+ * @tc.desc      : test MarkConsumedBySubscriber with empty hashCode skipped
+ */
+HWTEST_F(NotificationSubscriberManagerBranchTest, MarkConsumedBySubscriber_00900, Function | SmallTest | Level1)
+{
+    auto manager = std::make_shared<NotificationSubscriberManager>();
+    sptr<NotificationRequest> req = new NotificationRequest();
+    sptr<Notification> notification = new Notification(req);
+    auto record = std::make_shared<NotificationSubscriberManager::SubscriberRecord>();
+    record->subscriberBundleName_ = "subscriber.bundle";
+    record->subscriberUid = 101;
+    manager->MarkConsumedBySubscriber(record, notification);
+    EXPECT_TRUE(manager->consumedRecords_.empty());
+}
+
+/**
+ * @tc.number    : ClearConsumedRecords_00400
+ * @tc.name      : ClearConsumedRecords
+ * @tc.desc      : test ClearConsumedRecords with null request skipped
+ */
+HWTEST_F(NotificationSubscriberManagerBranchTest, ClearConsumedRecords_00400, Function | SmallTest | Level1)
+{
+    auto manager = std::make_shared<NotificationSubscriberManager>();
+    sptr<NotificationRequest> req = new NotificationRequest();
+    req->SetCreatorBundleName("test.bundle");
+    req->SetCreatorUid(100);
+    req->SetOwnerBundleName("test.owner");
+    req->SetReceiverUserId(100);
+    sptr<Notification> notification = new Notification(req);
+    auto record = std::make_shared<NotificationSubscriberManager::SubscriberRecord>();
+    record->userId = 100;
+    record->subscriberBundleName_ = "subscriber.bundle";
+    record->subscriberUid = 101;
+    manager->MarkConsumedBySubscriber(record, notification);
+    EXPECT_EQ(manager->consumedRecords_.size(), 1);
+    sptr<NotificationRequest> nullReq = nullptr;
+    sptr<Notification> nullRequestNotification = new Notification(nullReq);
+    manager->ClearConsumedRecords({nullRequestNotification});
+    EXPECT_EQ(manager->consumedRecords_.size(), 1);
+}
+
+/**
+ * @tc.name: RemoveSubscriberInner_NullRecipient_00001
+ * @tc.desc: Test RemoveSubscriberInner when recipient_ is nullptr (no crash)
+ * @tc.type: FUNC
+ */
+HWTEST_F(NotificationSubscriberManagerBranchTest, RemoveSubscriberInner_NullRecipient_00001,
+    Function | SmallTest | Level1)
+{
+    NotificationSubscriberManager::GetInstance()->recipient_ = nullptr;
+    NotificationSubscriberManager::GetInstance()->RemoveSubscriberInner(nullptr, nullptr);
+    EXPECT_EQ(NotificationSubscriberManager::GetInstance()->recipient_, nullptr);
+}
+
+/**
+ * @tc.number    : IsSubscribedBysubscriber_NullRequest_00100
+ * @tc.name      : IsSubscribedBysubscriber with null GetNotificationRequestPoint
+ * @tc.desc      : Test IsSubscribedBysubscriber returns false when notification request is nullptr.
+ */
+HWTEST_F(NotificationSubscriberManagerBranchTest, IsSubscribedBysubscriber_NullRequest_00100,
+    Function | SmallTest | Level1)
+{
+    std::shared_ptr<NotificationSubscriberManager> notificationSubscriberManager =
+        std::make_shared<NotificationSubscriberManager>();
+    ASSERT_NE(nullptr, notificationSubscriberManager);
+    auto record = std::make_shared<NotificationSubscriberManager::SubscriberRecord>();
+    ASSERT_NE(nullptr, record);
+    sptr<Notification> notification = new Notification();
+    ASSERT_NE(nullptr, notification);
+    bool result = notificationSubscriberManager->IsSubscribedBysubscriber(record, notification);
+    EXPECT_FALSE(result);
+}
+
+/**
+ * @tc.number    : NotifyCanceledInner_NullRequest_00100
+ * @tc.name      : NotifyCanceledInner with null GetNotificationRequestPoint
+ * @tc.desc      : Test NotifyCanceledInner does not crash when notification request is nullptr.
+ */
+HWTEST_F(NotificationSubscriberManagerBranchTest, NotifyCanceledInner_NullRequest_00100,
+    Function | SmallTest | Level1)
+{
+    std::shared_ptr<NotificationSubscriberManager> notificationSubscriberManager =
+        std::make_shared<NotificationSubscriberManager>();
+    ASSERT_NE(nullptr, notificationSubscriberManager);
+    sptr<Notification> notification = new Notification();
+    ASSERT_NE(nullptr, notification);
+    sptr<NotificationSortingMap> notificationMap = nullptr;
+    int32_t deleteReason = 1;
+    notificationSubscriberManager->NotifyCanceledInner(notification, notificationMap, deleteReason);
+    EXPECT_NE(notification, nullptr);
 }
 }  // namespace Notification
 }  // namespace OHOS

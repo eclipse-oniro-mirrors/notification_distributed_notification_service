@@ -14,17 +14,20 @@
  */
 
 #include "advanced_notification_flow_control_service.h"
+#include "singleton.h"
 
 #include <tuple>
 #include <vector>
 
-#include "ans_inner_errors.h"
+#include "ans_service_errors.h"
 #include "notification_config_parse.h"
 
 namespace OHOS {
 namespace Notification {
 using TimePoint = std::chrono::system_clock::time_point;
 constexpr int32_t TIME_GAP_FOR_SECOND = 1;
+constexpr uint32_t FLOW_CTRL_THRESHOLD_MIN = 1;
+constexpr uint32_t FLOW_CTRL_THRESHOLD_MAX = 10000;
 
 void RemoveExpiredTimestamp(std::list<TimePoint> &list, const TimePoint &now)
 {
@@ -109,17 +112,34 @@ FlowControlService::FlowControlService()
     InitCallerFlowControl();
 }
 
+void FlowControlService::InitDefaultThresholdIfNeeded()
+{
+    auto clampThreshold = [](uint32_t &value, uint32_t defaultValue, const char *name) {
+        if (value < FLOW_CTRL_THRESHOLD_MIN || value > FLOW_CTRL_THRESHOLD_MAX) {
+            ANS_LOGW("%{public}s is invalid value %{public}u from CCM, using default", name, value);
+            value = defaultValue;
+        }
+    };
+    clampThreshold(threshold_.maxCreateNumPerSecond, MAX_CREATE_NUM_PERSECOND, "maxCreateNumPerSecond");
+    clampThreshold(threshold_.maxUpdateNumPerSecond, MAX_UPDATE_NUM_PERSECOND, "maxUpdateNumPerSecond");
+    clampThreshold(threshold_.maxCreateNumPerSecondPerApp, MAX_CREATE_NUM_PERSECOND_PERAPP,
+        "maxCreateNumPerSecondPerApp");
+    clampThreshold(threshold_.maxUpdateNumPerSecondPerApp, MAX_UPDATE_NUM_PERSECOND_PERAPP,
+        "maxUpdateNumPerSecondPerApp");
+}
+
 void FlowControlService::InitGlobalFlowControl()
 {
+    InitDefaultThresholdIfNeeded();
     std::vector<std::tuple<FlowControlSceneType, uint32_t, FlowControlErrMsg>> configs = {
         {
             FlowControlSceneType::GLOBAL_SYSTEM_NORMAL_CREATE,
             threshold_.maxCreateNumPerSecond,
             {
-                .msg = "GLOBAL_SYSTEM_NORMAL_CREATE flow control", 
+                .msg = "GLOBAL_SYSTEM_NORMAL_CREATE flow control",
                 .sceneId = EventSceneId::SCENE_4,
                 .EventBranchId = EventBranchId::BRANCH_0,
-                .errCode = ERR_ANS_OVER_MAX_ACTIVE_PERSECOND
+                .errCode = ERR_ANS_INNER_OVER_MAX_ACTIVE_PERSECOND
             }
         },
         {
@@ -129,17 +149,17 @@ void FlowControlService::InitGlobalFlowControl()
                 .msg = "GLOBAL_SYSTEM_NORMAL_UPDATE flow control",
                 .sceneId = EventSceneId::SCENE_4,
                 .EventBranchId = EventBranchId::BRANCH_1,
-                .errCode = ERR_ANS_OVER_MAX_UPDATE_PERSECOND
+                .errCode = ERR_ANS_INNER_OVER_MAX_UPDATE_PERSECOND
             }
         },
         {
             FlowControlSceneType::GLOBAL_SYSTEM_LIVEVIEW_CREATE,
             threshold_.maxCreateNumPerSecond,
             {
-                .msg = "GLOBAL_SYSTEM_LIVEVIEW_CREATE flow control", 
+                .msg = "GLOBAL_SYSTEM_LIVEVIEW_CREATE flow control",
                 .sceneId = EventSceneId::SCENE_4,
                 .EventBranchId = EventBranchId::BRANCH_2,
-                .errCode = ERR_ANS_OVER_MAX_ACTIVE_PERSECOND
+                .errCode = ERR_ANS_INNER_OVER_MAX_ACTIVE_PERSECOND
             }
         },
         {
@@ -149,17 +169,17 @@ void FlowControlService::InitGlobalFlowControl()
                 .msg = "GLOBAL_SYSTEM_LIVEVIEW_UPDATE flow control",
                 .sceneId = EventSceneId::SCENE_4,
                 .EventBranchId = EventBranchId::BRANCH_3,
-                .errCode = ERR_ANS_OVER_MAX_UPDATE_PERSECOND
+                .errCode = ERR_ANS_INNER_OVER_MAX_UPDATE_PERSECOND
             }
         },
         {
             FlowControlSceneType::GLOBAL_THIRD_PART_NORMAL_CREATE,
             threshold_.maxCreateNumPerSecond,
             {
-                .msg = "GLOBAL_THIRD_PART_NORMAL_CREATE flow control", 
+                .msg = "GLOBAL_THIRD_PART_NORMAL_CREATE flow control",
                 .sceneId = EventSceneId::SCENE_4,
                 .EventBranchId = EventBranchId::BRANCH_4,
-                .errCode = ERR_ANS_OVER_MAX_ACTIVE_PERSECOND
+                .errCode = ERR_ANS_INNER_OVER_MAX_ACTIVE_PERSECOND
             }
         },
         {
@@ -169,17 +189,17 @@ void FlowControlService::InitGlobalFlowControl()
                 .msg = "GLOBAL_THIRD_PART_NORMAL_UPDATE flow control",
                 .sceneId = EventSceneId::SCENE_4,
                 .EventBranchId = EventBranchId::BRANCH_5,
-                .errCode = ERR_ANS_OVER_MAX_UPDATE_PERSECOND
+                .errCode = ERR_ANS_INNER_OVER_MAX_UPDATE_PERSECOND
             }
         },
         {
             FlowControlSceneType::GLOBAL_THIRD_PART_LIVEVIEW_CREATE,
             threshold_.maxCreateNumPerSecond,
             {
-                .msg = "GLOBAL_THIRD_PART_LIVEVIEW_CREATE flow control", 
+                .msg = "GLOBAL_THIRD_PART_LIVEVIEW_CREATE flow control",
                 .sceneId = EventSceneId::SCENE_4,
                 .EventBranchId = EventBranchId::BRANCH_6,
-                .errCode = ERR_ANS_OVER_MAX_ACTIVE_PERSECOND
+                .errCode = ERR_ANS_INNER_OVER_MAX_ACTIVE_PERSECOND
             }
         },
         {
@@ -189,7 +209,7 @@ void FlowControlService::InitGlobalFlowControl()
                 .msg = "GLOBAL_THIRD_PART_LIVEVIEW_UPDATE flow control",
                 .sceneId = EventSceneId::SCENE_4,
                 .EventBranchId = EventBranchId::BRANCH_7,
-                .errCode = ERR_ANS_OVER_MAX_UPDATE_PERSECOND
+                .errCode = ERR_ANS_INNER_OVER_MAX_UPDATE_PERSECOND
             }
         },
     };
@@ -208,10 +228,10 @@ void FlowControlService::InitCallerFlowControl()
             FlowControlSceneType::CALLER_SYSTEM_NORMAL_CREATE,
             threshold_.maxCreateNumPerSecondPerApp,
             {
-                .msg = "CALLER_SYSTEM_NORMAL_CREATE flow control", 
+                .msg = "CALLER_SYSTEM_NORMAL_CREATE flow control",
                 .sceneId = EventSceneId::SCENE_4,
                 .EventBranchId = EventBranchId::BRANCH_8,
-                .errCode = ERR_ANS_OVER_MAX_ACTIVE_PERSECOND
+                .errCode = ERR_ANS_INNER_OVER_MAX_ACTIVE_PERSECOND
             }
         },
         {
@@ -221,17 +241,17 @@ void FlowControlService::InitCallerFlowControl()
                 .msg = "CALLER_SYSTEM_NORMAL_UPDATE flow control",
                 .sceneId = EventSceneId::SCENE_4,
                 .EventBranchId = EventBranchId::BRANCH_9,
-                .errCode = ERR_ANS_OVER_MAX_UPDATE_PERSECOND
+                .errCode = ERR_ANS_INNER_OVER_MAX_UPDATE_PERSECOND
             }
         },
         {
             FlowControlSceneType::CALLER_SYSTEM_LIVEVIEW_CREATE,
             threshold_.maxCreateNumPerSecondPerApp,
             {
-                .msg = "CALLER_SYSTEM_LIVEVIEW_CREATE flow control", 
+                .msg = "CALLER_SYSTEM_LIVEVIEW_CREATE flow control",
                 .sceneId = EventSceneId::SCENE_4,
                 .EventBranchId = EventBranchId::BRANCH_10,
-                .errCode = ERR_ANS_OVER_MAX_ACTIVE_PERSECOND
+                .errCode = ERR_ANS_INNER_OVER_MAX_ACTIVE_PERSECOND
             }
         },
         {
@@ -241,17 +261,17 @@ void FlowControlService::InitCallerFlowControl()
                 .msg = "CALLER_SYSTEM_LIVEVIEW_UPDATE flow control",
                 .sceneId = EventSceneId::SCENE_4,
                 .EventBranchId = EventBranchId::BRANCH_11,
-                .errCode = ERR_ANS_OVER_MAX_UPDATE_PERSECOND
+                .errCode = ERR_ANS_INNER_OVER_MAX_UPDATE_PERSECOND
             }
         },
         {
             FlowControlSceneType::CALLER_THIRD_PART_NORMAL_CREATE,
             threshold_.maxCreateNumPerSecondPerApp,
             {
-                .msg = "CALLER_THIRD_PART_NORMAL_CREATE flow control", 
+                .msg = "CALLER_THIRD_PART_NORMAL_CREATE flow control",
                 .sceneId = EventSceneId::SCENE_4,
                 .EventBranchId = EventBranchId::BRANCH_12,
-                .errCode = ERR_ANS_OVER_MAX_ACTIVE_PERSECOND
+                .errCode = ERR_ANS_INNER_OVER_MAX_ACTIVE_PERSECOND
             }
         },
         {
@@ -261,17 +281,17 @@ void FlowControlService::InitCallerFlowControl()
                 .msg = "CALLER_THIRD_PART_NORMAL_UPDATE flow control",
                 .sceneId = EventSceneId::SCENE_4,
                 .EventBranchId = EventBranchId::BRANCH_13,
-                .errCode = ERR_ANS_OVER_MAX_UPDATE_PERSECOND
+                .errCode = ERR_ANS_INNER_OVER_MAX_UPDATE_PERSECOND
             }
         },
         {
             FlowControlSceneType::CALLER_THIRD_PART_LIVEVIEW_CREATE,
             threshold_.maxCreateNumPerSecondPerApp,
             {
-                .msg = "CALLER_THIRD_PART_LIVEVIEW_CREATE flow control", 
+                .msg = "CALLER_THIRD_PART_LIVEVIEW_CREATE flow control",
                 .sceneId = EventSceneId::SCENE_4,
                 .EventBranchId = EventBranchId::BRANCH_14,
-                .errCode = ERR_ANS_OVER_MAX_ACTIVE_PERSECOND
+                .errCode = ERR_ANS_INNER_OVER_MAX_ACTIVE_PERSECOND
             }
         },
         {
@@ -281,7 +301,7 @@ void FlowControlService::InitCallerFlowControl()
                 .msg = "CALLER_THIRD_PART_LIVEVIEW_UPDATE flow control",
                 .sceneId = EventSceneId::SCENE_4,
                 .EventBranchId = EventBranchId::BRANCH_15,
-                .errCode = ERR_ANS_OVER_MAX_UPDATE_PERSECOND
+                .errCode = ERR_ANS_INNER_OVER_MAX_UPDATE_PERSECOND
             }
         },
     };

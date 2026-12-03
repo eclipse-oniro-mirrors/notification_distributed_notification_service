@@ -18,15 +18,19 @@
 
 #include "ans_dialog_host_client.h"
 #include "notification_bundle_option.h"
+#include "notification_bundle_icon_info.h"
 #include "distributed_bundle_option.h"
 #include "notification_button_option.h"
+#include "notification_constant.h"
 #include "notification_do_not_disturb_date.h"
 #include "notification_do_not_disturb_profile.h"
 #include "enabled_notification_callback_data.h"
+#include "notification_classification.h"
 #include "notification_extension_subscription_info.h"
 #include "notification_live_view_content.h"
 #include "notification_parameters.h"
 #include "notification_request.h"
+#include "notification_silent_auth.h"
 #include "notification_slot.h"
 #include "notification_sorting_map.h"
 #include "notification_subscriber.h"
@@ -180,13 +184,16 @@ public:
     static ErrCode GetEnabledForBundleSlotSelf(const NotificationConstant::SlotType &slotType, bool &enabled);
 
     /**
-     * @brief Obtains slotflags of bundle.
+     * @brief Obtains slotflags of bundle for a specified notification type.
      *
      * @param bundleOption Indicates the bundle name and uid of the application.
-     * @param slotFlags Indicates slotFlags of bundle.
+     * @param slotFlags Indicates slotFlags of bundle obtained.
+     * @param notificationType Indicates the notification type the slotFlags apply to.
      * @return Returns get slotFlags by bundle result.
      */
-    static ErrCode GetNotificationSlotFlagsAsBundle(const NotificationBundleOption &bundleOption, uint32_t &slotFlags);
+    static ErrCode GetNotificationSlotFlagsAsBundle(const NotificationBundleOption &bundleOption,
+        uint32_t &slotFlags,
+        int32_t notificationType = static_cast<int32_t>(NotificationConstant::SlotFlagsNotificationType::NOTIFICATION));
 
     /**
      * @brief Obtains slotFlags of bundle.
@@ -197,13 +204,15 @@ public:
     static ErrCode GetNotificationSettings(uint32_t &slotFlags);
 
     /**
-     * @brief set slotflags of bundle.
+     * @brief set slotflags of bundle for a specified notification type.
      *
      * @param bundleOption Indicates the bundle name and uid of the application.
      * @param slotFlags Indicates slotFlags of bundle.
+     * @param notificationType Indicates the notification type the slotFlags apply to.
      * @return Returns get slotFlags by bundle result.
      */
-    static ErrCode SetNotificationSlotFlagsAsBundle(const NotificationBundleOption &bundleOption, uint32_t slotFlags);
+    static ErrCode SetNotificationSlotFlagsAsBundle(const NotificationBundleOption &bundleOption, uint32_t slotFlags,
+        int32_t notificationType = static_cast<int32_t>(NotificationConstant::SlotFlagsNotificationType::NOTIFICATION));
 
     /**
      * @brief Publishes a notification.
@@ -665,6 +674,29 @@ public:
      * @return Returns remove notification result.
      */
     static ErrCode RemoveAllNotifications(const NotificationBundleOption &bundleOption);
+
+    /**
+     * @brief Removes a specified notification as admin (MDM) by hash code. System live view notifications and
+     * user-deletable-only notifications are protected and cannot be removed by this method.
+     * @note This method can be called only by a native process holding both
+     * ohos.permission.MANAGE_EDM_POLICY and ohos.permission.NOTIFICATION_CONTROLLER.
+     *
+     * @param hashCode Indicates the hash code of the notification to remove, which is the key of the
+     * notification obtained from notification query or subscription interfaces.
+     * @return Returns remove notification result.
+     */
+    static ErrCode RemoveNotificationAsAdmin(const std::string &hashCode);
+
+    /**
+     * @brief Removes all notifications of a specified user as admin (MDM).
+     * System live view notifications and user-deletable-only notifications are kept.
+     * @note This method can be called only by a native process holding both
+     * ohos.permission.MANAGE_EDM_POLICY and ohos.permission.NOTIFICATION_CONTROLLER.
+     *
+     * @param userId Indicates the user whose notifications are to be removed.
+     * @return Returns remove notification result.
+     */
+    static ErrCode RemoveAllNotificationsAsAdmin(int32_t userId);
 
     static ErrCode RemoveNotifications(const std::vector<std::string> hashcodes, int32_t removeReason);
 
@@ -1320,6 +1352,16 @@ public:
     static ErrCode SetAdditionConfig(const std::string &key, const std::string &value);
 
     /**
+     * @brief Update inner config.
+     *        Requires caller to be native process and have OHOS_PERMISSION_NOTIFICATION_AGENT_CONTROLLER permission.
+     *
+     * @param configKey Indicates the config key.
+     * @param configValue Indicates the config value.
+     * @return Returns update result.
+     */
+    static ErrCode UpdateInnerConfig(const std::string &configKey, const std::string &configValue);
+
+    /**
      * @brief Set priority config of bundle for intelligent identification.
      *
      * @param bundleOption Indicates the bundle name and uid of the application.
@@ -1433,6 +1475,21 @@ public:
      * @return Returns update priority type of notification result.
      */
     static ErrCode TriggerUpdatePriorityType(const NotificationRequest &request);
+
+    /**
+     * @brief Triggers asynchronous update of AI extension notification result.
+     *
+     * This method is called by the closed-source AI library when the classification
+     * result is ready after timeout. It asynchronously updates the notification with
+     * the extension result and notifies subscribers.
+     *
+     * @param request Indicates the NotificationRequest object for setting the notification content.
+     *                This parameter must be specified.
+     * @param notificationClassification Indicates the AI extension result containing aggregation type.
+     * @return Returns ERR_OK on success, others on failure.
+     */
+    static ErrCode TriggerUpdateAiExtNotification(const sptr<NotificationRequest> &request,
+        const sptr<NotificationClassification> &notificationClassification);
 
     /**
      * @brief Cancels a published agent notification.
@@ -1571,6 +1628,38 @@ public:
      * @return Returns set result.
      */
     static ErrCode DisableNotificationFeature(const NotificationDisable &notificationDisable);
+
+    /**
+     * @brief Set silent auth info of notification feature.
+     *
+     * @param bundleList Bundle name list of silent auth management, empty list means cancel the management.
+     * @param userId Indicates the user id, SUBSCRIBE_USER_INIT means current active user.
+     * @return Returns set result.
+     */
+    static ErrCode SetSilentAuthNotificationInfo(
+        const std::vector<std::string> &bundleList, int32_t userId);
+
+    /**
+     * @brief Obtains the notification switch limited bundles of the specified user.
+     *
+     * @param userId Indicates the user id.
+     * @param switchLimited Indicates the bundle name and switch state map.
+     * @return Returns ERR_OK on success, others on failure.
+     */
+    static ErrCode GetNotificationSwitchLimitedBundles(
+        int32_t userId, std::map<std::string, bool> &switchLimited);
+
+    /**
+     * @brief Obtains the silent auth managed bundle name list of the specified user.
+     *
+     * Only the silent auth control list is returned.
+     *
+     * @param userId Indicates the user id.
+     * @param bundleList Indicates the silent auth managed bundle name list.
+     * @return Returns ERR_OK on success, others on failure.
+     */
+    static ErrCode GetSilentAuthNotificationBundles(
+        int32_t userId, std::vector<std::string> &bundleList);
 
     /**
      * @brief Whether reminders are allowed.
@@ -1831,6 +1920,22 @@ public:
         const std::vector<sptr<NotificationBundleOption>>& enabledBundles, bool enabled);
 
     /**
+     * @brief Obtains the current icon of the specified bundle which is granted by self.
+     * @param bundleName The bundle name to be queried.
+     * @param bundleIcon The returned bundle icon information.
+     * @return Returns get result.
+     */
+    static ErrCode GetUserGrantedBundleIcon(
+        const std::string& bundleName, sptr<NotificationBundleIconInfo>& bundleIcon);
+
+    /**
+     * @brief Disables the notification cooperation switch of the specified bundle granted by self.
+     * @param bundle The bundle option to be disabled.
+     * @return Returns set result.
+     */
+    static ErrCode DisableUserGrantedByBundle(const NotificationBundleOption& bundle);
+
+    /**
      * @brief Obtains the list of bundleOption which granted by user.
      * @param bundles The returned list.
      * @return Returns get result.
@@ -1904,6 +2009,32 @@ public:
      */
     static ErrCode GetStatisticsByBundle(const std::vector<NotificationBundleOption> &bundleOptions,
         std::vector<NotificationStatistics> &statistics);
+    
+    /**
+     * @brief Delays a notification to remind again after a specified time interval
+     *
+     * @param hashCode The hashCode of the notification to snooze.
+     * @param delayTime  The time interval in seconds to delay the reminder.
+     * @return Returns set result.
+     */
+    static ErrCode SnoozeNotification(const std::string &hashCode, const int64_t delayTime);
+
+    static ErrCode SetNotificationSwitch(const std::string &switchName, bool switchState, int32_t userId);
+
+    static ErrCode GetNotificationSwitch(
+        const std::string &switchName, int32_t userId, NotificationConstant::SWITCH_STATE &switchState);
+
+    /**
+     * @brief Batch query whether the notification slot is enabled for multiple bundles.
+     *
+     * @param bundleOptions Indicates the list of bundle name and uid of the applications.
+     * @param slotType Indicates the slot type.
+     * @param slotEnabled Indicates the output map from bundle option to enabled state.
+     * @return Returns get result.
+     */
+    static ErrCode GetEnabledForBundleSlots(const std::vector<NotificationBundleOption> &bundleOptions,
+        const NotificationConstant::SlotType &slotType,
+        std::map<sptr<NotificationBundleOption>, bool> &slotEnabled);
 };
 }  // namespace Notification
 }  // namespace OHOS

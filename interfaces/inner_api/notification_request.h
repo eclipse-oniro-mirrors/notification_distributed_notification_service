@@ -19,7 +19,6 @@
 #include "ans_const_define.h"
 #include "message_user.h"
 #include "notification_action_button.h"
-#include "notification_constant.h"
 #include "notification_content.h"
 #include "notification_distributed_options.h"
 #include "notification_flags.h"
@@ -1193,6 +1192,7 @@ public:
      * @return Returns true if succeed; returns false otherwise.
      */
     bool ToJson(nlohmann::json &jsonObject) const override;
+    void ToJsonExt(nlohmann::json &jsonObject) const;
 
     /**
      * @brief Creates a NotificationRequest object from a Json.
@@ -1261,6 +1261,29 @@ public:
     std::shared_ptr<std::map<std::string, std::shared_ptr<NotificationFlags>>> GetDeviceFlags() const;
 
     /**
+     * @brief Sets the priority notification flags of this notification and device.
+     *
+     * @param mapFlags Indicates the priority notification flags of this notification and device.
+     */
+    void SetPriorityDeviceFlags(
+        const std::shared_ptr<std::map<std::string, std::shared_ptr<NotificationFlags>>> &mapFlags);
+
+    /**
+     * @brief Obtains the priority notification flags of the notification and device.
+     *
+     * @return Returns the priority notification flags of the notification and device.
+     */
+    std::shared_ptr<std::map<std::string, std::shared_ptr<NotificationFlags>>> GetPriorityDeviceFlags() const;
+
+    /**
+     * @brief Obtains the reminder flags of the current device for priority notifications.
+     *
+     * @return Returns the reminder flags of the current device for priority notifications,
+     * 0 when the priority device flags are not initialized.
+     */
+    uint32_t GetPriorityCurrentReminderFlags() const;
+
+    /**
      * @brief Sets the userId of the notification receiver.
      *
      * @param userId Indicates the userId of the notification receiver.
@@ -1277,6 +1300,10 @@ public:
     bool IsRemoveAllowed() const;
 
     void SetRemoveAllowed(bool isRemoveAllowed);
+
+    bool IsUserDeletableOnly() const;
+
+    void SetUserDeletableOnly(bool isUserDeletableOnly);
 
     bool IsForceDistributed() const;
 
@@ -1295,6 +1322,8 @@ public:
     void SetIsDoNotDisturbByPassed(bool isDoNotDisturbByPassed);
 
     bool IsCommonLiveView() const;
+
+    bool IsSharedThirdpartyLiveView() const;
 
     bool IsSystemLiveView() const;
 
@@ -1582,7 +1611,13 @@ public:
 
     bool IsAtomicServiceNotification();
 
+    bool GetAtomicServiceInstallStatus(int32_t &installedStatus);
+
     void SetDistributedFlagBit(
+        const NotificationConstant::ReminderFlag &bit,
+        const bool status,
+        const std::set<std::string> &unaffectDevice = {});
+    void SetPriorityDistributedFlagBit(
         const NotificationConstant::ReminderFlag &bit,
         const bool status,
         const std::set<std::string> &unaffectDevice = {});
@@ -1599,6 +1634,12 @@ public:
 
     std::string GetPriorityNotificationType() const;
 
+    bool IsPriorityNotification() const;
+
+    void SetAllPriorityByBundle(bool isAllPriorityByBundle);
+
+    bool IsAllPriorityByBundle() const;
+
     void SetPriorityNotificationSign(uint32_t priorityNotificationSign);
 
     uint32_t GetPriorityNotificationSign() const;
@@ -1607,6 +1648,7 @@ public:
 
     bool SetLiveViewStatus(NotificationLiveViewContent::LiveViewStatus status);
 
+    uint32_t GetConsumedDeviceFlag();
 private:
     /**
      * Indicates the color mask, used for calculation with the ARGB value set by setColor(int32_t).
@@ -1647,6 +1689,7 @@ private:
     void CopyBase(const NotificationRequest &other);
     void CopyOther(const NotificationRequest &other);
 
+    void ConvertObjectsToJsonOhters(nlohmann::json &jsonObject) const;
     bool ConvertGroupInfoToJson(nlohmann::json &jsonObject) const;
     bool ConvertObjectsToJson(nlohmann::json &jsonObject) const;
     ErrCode CheckVersion(const sptr<NotificationRequest> &oldRequest) const;
@@ -1659,6 +1702,7 @@ private:
     static void ConvertJsonToBool(NotificationRequest *target, const nlohmann::json &jsonObject);
     static void ConvertJsonToBoolExt(NotificationRequest *target, const nlohmann::json &jsonObject);
     static void ConvertJsonToPixelMap(NotificationRequest *target, const nlohmann::json &jsonObject);
+    static void ConvertJsonToWantAgent(NotificationRequest *target, const nlohmann::json &jsonObject);
     static bool ConvertJsonToNotificationContent(NotificationRequest *target, const nlohmann::json &jsonObject);
     static bool ConvertJsonToNotificationActionButton(NotificationRequest *target, const nlohmann::json &jsonObject);
     static bool ConvertJsonToNotificationDistributedOptions(
@@ -1676,9 +1720,21 @@ private:
         const NotificationConstant::ReminderFlag &bit,
         const bool status,
         std::shared_ptr<NotificationFlags> &flag);
+    void SetFlagBitOnDevices(
+        const NotificationConstant::ReminderFlag &bit,
+        const bool status,
+        const std::set<std::string> &unaffectDevice,
+        const std::shared_ptr<std::map<std::string, std::shared_ptr<NotificationFlags>>> &flagsOfDevices,
+        bool skipCurrentDevice);
+    bool MarshallingPriorityNotificationFields(Parcel &parcel) const;
+    bool ReadPriorityNotificationFieldsFromParcel(Parcel &parcel);
     std::string GetLiveViewStatusKey();
     void AddConsumedDevices(const std::string &deviceType);
     bool IsConsumedDevices(const std::string &deviceType);
+    void SetSnoozeDelayTime(const int64_t snoozeDelayTime);
+    int64_t GetSnoozeDelayTime();
+    void SetIsSnoozeTrigger(bool isSnoozeTrigger);
+    bool GetIsSnoozeTrigger();
 
 private:
     int32_t notificationId_ {0};
@@ -1689,6 +1745,7 @@ private:
     int32_t progressMax_ {0};
     int64_t createTime_ {0};
     int64_t deliveryTime_ {0};
+    int64_t snoozeDelayTime_ {0};
 
     int64_t autoDeletedTime_ {NotificationConstant::INVALID_AUTO_DELETE_TIME};
     int64_t updateDeadLine_ {0};
@@ -1744,6 +1801,7 @@ private:
     bool permitted_ {true};
     bool isAgent_ {false};
     bool isRemoveAllowed_ {true};
+    bool isUserDeletableOnly_ {false};
     bool isCoverActionButtons_ {false};
     bool isUpdateByOwnerAllowed_ {false};
     bool distributedCollaborate_ {false};
@@ -1752,6 +1810,7 @@ private:
     bool notDistributed_ {false};
     bool isSystemApp_ {false};
     bool isDoNotDisturbByPassed_ {false};
+    bool isSnoozeTrigger_ {false};
 
     std::shared_ptr<AbilityRuntime::WantAgent::WantAgent> wantAgent_ {};
     std::shared_ptr<AbilityRuntime::WantAgent::WantAgent> removalWantAgent_ {};
@@ -1776,12 +1835,19 @@ private:
     std::shared_ptr<NotificationBundleOption> agentBundle_ {};
     std::shared_ptr<NotificationTrigger> notificationTrigger_ {};
     std::shared_ptr<NotificationUnifiedGroupInfo> unifiedGroupInfo_ {};
-    std::shared_ptr<std::map<std::string, std::shared_ptr<NotificationFlags>>> notificationFlagsOfDevices_ {};
     std::shared_ptr<NotificationGroupInfo> groupInfo_ {};
 
     uint32_t publishDelayTime_ {0};
     std::string priorityNotificationType_ {NotificationConstant::PriorityNotificationType::OTHER};
+
+    // The following variables are used only at the services.
+    bool isAllPriorityByBundle_ {false};
+    std::shared_ptr<std::map<std::string, std::shared_ptr<NotificationFlags>>> notificationFlagsOfDevices_ {};
+    std::shared_ptr<std::map<std::string, std::shared_ptr<NotificationFlags>>> priorityNotificationFlagsOfDevices_ {};
+
     friend class NotificationSubscriberManager;
+    friend class AdvancedNotificationService;
+    friend class SnoozeTimerHelper;
 };
 }  // namespace Notification
 }  // namespace OHOS

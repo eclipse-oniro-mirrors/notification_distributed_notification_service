@@ -15,6 +15,7 @@
 #include "advanced_notification_priority_helper.h"
 
 #include "advanced_notification_service.h"
+#include "ans_common_utils.h"
 #include "ans_permission_def.h"
 #include "bool_wrapper.h"
 #include "string_wrapper.h"
@@ -30,8 +31,8 @@ void AdvancedNotificationPriorityHelper::UpdatePriorityType(const sptr<Notificat
         ANS_LOGE("UpdatePriorityType request is nullptr");
         return;
     }
-    ANS_LOGI("priorityNotificationType: %{public}s", request->GetPriorityNotificationType().c_str());
-    if (request->GetSlotType() == NotificationConstant::SlotType::LIVE_VIEW || IsCollaborationNotification(request)) {
+    if (request->GetSlotType() == NotificationConstant::SlotType::LIVE_VIEW ||
+        AnsCommonUtils::IsCollaborationNotification(request)) {
         return;
     }
     std::vector<int32_t> results;
@@ -40,7 +41,7 @@ void AdvancedNotificationPriorityHelper::UpdatePriorityType(const sptr<Notificat
     RefreshPriorityType(cmd, { request }, results);
     HaMetaMessage message = HaMetaMessage(EventSceneId::SCENE_30, EventBranchId::BRANCH_27);
     for (int32_t result : results) {
-        ANS_LOGI("UpdateNotification cmd: %{public}s, code: %{public}d, priorityType: %{public}s",
+        ANS_LOGI("prioUpdate cmd=%{public}s code=%{public}d type=%{public}s",
             cmd.c_str(), result, request->GetPriorityNotificationType().c_str());
         if (result == NOTIFICATION_AI_EXTENSION_WRAPPER->ErrorCode::ERR_OK) {
             continue;
@@ -49,16 +50,6 @@ void AdvancedNotificationPriorityHelper::UpdatePriorityType(const sptr<Notificat
         message.Message("cmd: " + cmd);
         NotificationAnalyticsUtil::ReportModifyEvent(message);
     }
-}
-
-bool AdvancedNotificationPriorityHelper::IsCollaborationNotification(const sptr<NotificationRequest> &request)
-{
-    auto extendInfo = request->GetExtendInfo();
-    AAFwk::IBoolean* ao = nullptr;
-    if (extendInfo != nullptr) {
-        ao = AAFwk::IBoolean::Query(extendInfo->GetParam(ANS_EXTENDINFO_INFO_PRE + EXTENDINFO_FLAG));
-    }
-    return ao != nullptr && AAFwk::Boolean::Unbox(ao);
 }
 
 void AdvancedNotificationPriorityHelper::SetPriorityTypeToExtendInfo(const sptr<NotificationRequest> &request)
@@ -76,48 +67,9 @@ void AdvancedNotificationPriorityHelper::SetPriorityTypeToExtendInfo(const sptr<
     request->SetExtendInfo(extendInfo);
 }
 
-ErrCode AdvancedNotificationPriorityHelper::RefreshPriorityType(const std::string &command,
+ErrCode AdvancedNotificationPriorityHelper::RefreshPriorityType(const std::string &cmdType,
     const std::vector<sptr<NotificationRequest>> originRequests, std::vector<int32_t> &results)
 {
-    std::vector<int64_t> strategies;
-    std::vector<sptr<NotificationRequest>> requests;
-    for (auto &request : originRequests) {
-        sptr<NotificationBundleOption> bundleOption = new (std::nothrow) NotificationBundleOption();
-        if (bundleOption == nullptr) {
-            ANS_LOGW("RefreshPriorityType bundleOption null");
-            continue;
-        }
-        if (request->GetOwnerBundleName().empty()) {
-            bundleOption->SetBundleName(request->GetCreatorBundleName());
-            bundleOption->SetUid(request->GetCreatorUid());
-        } else {
-            bundleOption->SetBundleName(request->GetOwnerBundleName());
-            bundleOption->SetUid(request->GetOwnerUid());
-        }
-        NotificationConstant::SWITCH_STATE priorityStatus = NotificationConstant::SWITCH_STATE::SYSTEM_DEFAULT_ON;
-        ErrCode dbResult =
-            NotificationPreferences::GetInstance()->GetPriorityEnabledByBundleV2(bundleOption, priorityStatus);
-        if (dbResult != ERR_OK || priorityStatus == NotificationConstant::SWITCH_STATE::SYSTEM_DEFAULT_OFF ||
-            priorityStatus == NotificationConstant::SWITCH_STATE::USER_MODIFIED_OFF) {
-            ANS_LOGI("PriorityEnabledV2 close %{public}s_%{public}d or db fail",
-                bundleOption->GetBundleName().c_str(), bundleOption->GetUid());
-            continue;
-        }
-        int64_t strategy = PRIORITY_STRATEGY_DEFAULT;
-        dbResult = NotificationPreferences::GetInstance()->GetPriorityStrategyByBundle(bundleOption, strategy);
-        if (dbResult != ERR_OK ||
-            strategy & static_cast<int64_t>(NotificationConstant::PriorityStrategyStatus::STATUS_ALL_PRIORITY)) {
-            ANS_LOGI("StatusAllPriority %{public}s_%{public}d or db fail",
-                bundleOption->GetBundleName().c_str(), bundleOption->GetUid());
-            continue;
-        }
-        strategies.emplace_back(strategy);
-        requests.emplace_back(request);
-    }
-    if (requests.size() <= 0) {
-        ANS_LOGI("RefreshPriorityType requests empty, originRequests size: %{public}lu", originRequests.size());
-        return ERR_OK;
-    }
     NotificationConstant::SWITCH_STATE enableStatus = NotificationConstant::SWITCH_STATE::SYSTEM_DEFAULT_ON;
     ErrCode result = NotificationPreferences::GetInstance()->GetPriorityIntelligentEnabled(enableStatus);
     if (result != ERR_OK) {
@@ -125,8 +77,100 @@ ErrCode AdvancedNotificationPriorityHelper::RefreshPriorityType(const std::strin
     }
     uint32_t aiStatus = static_cast<uint32_t>(enableStatus == NotificationConstant::SWITCH_STATE::SYSTEM_DEFAULT_ON ||
         enableStatus == NotificationConstant::SWITCH_STATE::USER_MODIFIED_ON);
-    NOTIFICATION_AI_EXTENSION_WRAPPER->UpdateNotification(requests, command, results, aiStatus, strategies);
+
+    PriorityFilterOutputs outputs;
+    FilterRequestsByStrategy(cmdType, aiStatus, originRequests, outputs, results);
+    if (outputs.requests.empty()) {
+        ANS_LOGI("RefreshPriorityType requests empty, originRequests size: %{public}zu", originRequests.size());
+        return ERR_OK;
+    }
+    NOTIFICATION_AI_EXTENSION_WRAPPER->UpdateNotification(outputs.requests, outputs.commands,
+        outputs.notificationClassifications, results);
     return ERR_OK;
+}
+
+bool AdvancedNotificationPriorityHelper::ShouldSkipPriorityTagging(
+    const sptr<NotificationRequest> &request, int64_t &strategy)
+{
+    strategy = PRIORITY_STRATEGY_DEFAULT;
+    if (request == nullptr) {
+        ANS_LOGW("ShouldSkipPriorityTagging request null");
+        return true;
+    }
+    request->SetAllPriorityByBundle(false);
+    if (request->GetSlotType() == NotificationConstant::SlotType::LIVE_VIEW ||
+        AnsCommonUtils::IsCollaborationNotification(request)) {
+        return true;
+    }
+    sptr<NotificationBundleOption> bundleOption = new (std::nothrow) NotificationBundleOption();
+    if (bundleOption == nullptr) {
+        ANS_LOGW("ShouldSkipPriorityTagging bundleOption null");
+        return true;
+    }
+    if (request->GetOwnerBundleName().empty()) {
+        bundleOption->SetBundleName(request->GetCreatorBundleName());
+        bundleOption->SetUid(request->GetCreatorUid());
+    } else {
+        bundleOption->SetBundleName(request->GetOwnerBundleName());
+        bundleOption->SetUid(request->GetOwnerUid());
+    }
+    NotificationConstant::SWITCH_STATE priorityStatus = NotificationConstant::SWITCH_STATE::SYSTEM_DEFAULT_ON;
+    ErrCode dbResult =
+        NotificationPreferences::GetInstance()->GetPriorityEnabledByBundleV2(bundleOption, priorityStatus);
+    if (dbResult != ERR_OK || priorityStatus == NotificationConstant::SWITCH_STATE::SYSTEM_DEFAULT_OFF ||
+        priorityStatus == NotificationConstant::SWITCH_STATE::USER_MODIFIED_OFF) {
+        ANS_LOGI("PriorityEnabledV2 close %{public}s_%{public}d or db fail",
+            bundleOption->GetBundleName().c_str(), bundleOption->GetUid());
+        return true;
+    }
+    dbResult = NotificationPreferences::GetInstance()->GetPriorityStrategyByBundle(bundleOption, strategy);
+    if (dbResult != ERR_OK) {
+        ANS_LOGI("GetPriorityStrategyByBundle fail %{public}s_%{public}d",
+            bundleOption->GetBundleName().c_str(), bundleOption->GetUid());
+        return true;
+    }
+    if (strategy & static_cast<int64_t>(NotificationConstant::PriorityStrategyStatus::STATUS_ALL_PRIORITY)) {
+        ANS_LOGI("StatusAllPriority %{public}s_%{public}d",
+            bundleOption->GetBundleName().c_str(), bundleOption->GetUid());
+        request->SetAllPriorityByBundle(true);
+        return true;
+    }
+    return false;
+}
+
+void AdvancedNotificationPriorityHelper::FilterRequestsByStrategy(const std::string &cmdType,
+    uint32_t aiStatus, const std::vector<sptr<NotificationRequest>> &originRequests,
+    PriorityFilterOutputs &outputs, std::vector<int32_t> &results)
+{
+    for (auto &request : originRequests) {
+        int64_t strategy = PRIORITY_STRATEGY_DEFAULT;
+        if (ShouldSkipPriorityTagging(request, strategy)) {
+            continue;
+        }
+        nlohmann::json singleCommand = nlohmann::json::object();
+        nlohmann::json priorityParams = nlohmann::json::object();
+        priorityParams["strategy"] = strategy;
+        singleCommand[cmdType] = priorityParams;
+        singleCommand["aiStatus"] = aiStatus;
+
+        outputs.commands.emplace_back(singleCommand);
+        outputs.requests.emplace_back(request);
+        results.emplace_back(NotificationAiExtensionWrapper::ErrorCode::ERR_OK);
+        outputs.notificationClassifications.emplace_back(nullptr);
+    }
+}
+
+void AdvancedNotificationPriorityHelper::BuildPriorityCommand(std::string& cmdType,
+    const sptr<NotificationRequest> &request, nlohmann::json &command)
+{
+    int64_t strategy = PRIORITY_STRATEGY_DEFAULT;
+    if (ShouldSkipPriorityTagging(request, strategy)) {
+        return;
+    }
+
+    nlohmann::json priorityParams = nlohmann::json::object();
+    priorityParams["strategy"] = strategy;
+    command[cmdType] = priorityParams;
 }
 #endif
 }  // namespace Notification

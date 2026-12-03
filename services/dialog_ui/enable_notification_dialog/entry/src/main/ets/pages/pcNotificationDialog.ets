@@ -36,17 +36,16 @@ import { MeasureUtils } from '@ohos.arkui.UIContext';
 import common from '@ohos.app.ability.common';
 import uiextension from '@ohos.arkui.uiExtension';
 import DisplayUtils from '../common/displayUtils';
-import uiMaterial from '@ohos.arkui.uiMaterial';
 
 const TAG = 'NotificationDialog_Service ';
 const MASK_COLOR = '#33000000';
 const TRANSPARANT_COLOR = '#00000000';
 const EMPTY_PAGE_PATH = 'emptyPage';
-const defaultUiMaterial = new uiMaterial.ImmersiveMaterial({style: 0});
 
 const permission: Record<string, Resource> = {
   'label': $r('app.string.group_label_notification'),
-  'icon': $r('app.media.ic_public_ring'),
+  'icon': $r('app.media.ic_public_bell'),
+  'iconBackground': $r('sys.color.font_emphasize'),
   'reason': $r('app.string.reason_simple'),
 };
 
@@ -91,7 +90,6 @@ struct NotificationDialogPage {
     alignment: DialogAlignment.Center,
     customStyle: true,
     cornerRadius: Constants.PC_RDIUS_12,
-    systemMaterial: defaultUiMaterial,
     maskColor: $r('sys.color.ohos_id_color_mask_thin'),
     onWillDismiss: (dismissDialogAction: DismissDialogAction) => {
       console.info(TAG, `dialog onWillDismiss reason= : ${JSON.stringify(dismissDialogAction.reason)}`);
@@ -102,6 +100,7 @@ struct NotificationDialogPage {
 
   aboutToAppear() {
     this.privacyDialogController.open();
+    this.getUIContext().setPixelRoundMode(PixelRoundMode.PIXEL_ROUND_AFTER_MEASURE);
   }
 
   onPageShow() {
@@ -127,6 +126,25 @@ struct PermissionDialog {
   dialog?: EnableNotificationDialog;
   session?: UIExtensionContentSession;
   controller?: CustomDialogController;
+  foldStatusCallback: Callback<display.FoldStatus> = async (data: display.FoldStatus) => {
+    try {
+      console.info(TAG, `foldStatusChange waterFallMode = ${this.waterFallMode}`);
+      let dis = DisplayUtils.getCurWindowDisplay(this.dialog?.subWindow);
+      let windowRect = this.dialog?.extensionWindow.properties?.uiExtensionHostWindowProxyRect;
+      if (this.waterFallMode || data === display.FoldStatus.FOLD_STATUS_EXPANDED ||
+        (windowRect && windowRect.height > dis.height)) {
+        this.updateContentCompoment();
+      }
+    } catch (err) {
+      console.error(TAG, `Failed to touch foldStatusChange callback. code=${err?.code} msg=${err?.message}`);
+    }
+  };
+  avoidAreaCallback: Callback<window.AvoidAreaOptions> = (data: window.AvoidAreaOptions): void => {
+    if (data.type == window.AvoidAreaType.TYPE_SYSTEM) {
+      console.info(TAG, `avoidAreaChange: ${JSON.stringify(data)}`);
+      this.naviHeight = data.area.bottomRect.height;
+    }
+  };
   @State titleContainerWidth: string | number = 'auto';
   @State contentWidth: number = Constants.PC_DIALOG_WIDTH;
   @State initContentWidth: number = Constants.PC_DIALOG_WIDTH;
@@ -138,13 +156,19 @@ struct PermissionDialog {
           Scroll() {
             Column() {
               Row() {
-                Image(permission.icon)
-                .width(Constants.DIALOG_ICON_WIDTH)
-                .height(Constants.DIALOG_ICON_HEIGHT)
+                Stack() {
+                  Circle()
+                    .fill(permission.iconBackground)
+                    .width(Constants.DIALOG_ICON_WIDTH)
+                    .height(Constants.DIALOG_ICON_HEIGHT)
+                  Image(permission.icon)
+                  .width(Constants.DIALOG_ICON_WIDTH)
+                  .height(Constants.DIALOG_ICON_HEIGHT)
+                  .draggable(false)
+                }
                 .margin({
                   top: Constants.PC_ICON_MARGIN_TOP
                 })
-                .draggable(false)
               }
               Row() {
                 Flex({ justifyContent: FlexAlign.Center }) {
@@ -211,7 +235,6 @@ struct PermissionDialog {
                     await this.enableNotification(false);
                     })
                     .customizeButton()
-                    .systemMaterial(defaultUiMaterial)
                     .fontColor($r('sys.color.ohos_id_color_warning'))
                   Divider()
                     .color(Color.Transparent)
@@ -223,7 +246,6 @@ struct PermissionDialog {
                       await this.enableNotification(true);
                     })
                     .customizeButton()
-                    .systemMaterial(defaultUiMaterial)
                     .fontColor($r('sys.color.font_emphasize'))
                 }
                 .margin({ 
@@ -236,7 +258,6 @@ struct PermissionDialog {
             }
           }
         }
-        .systemMaterial(defaultUiMaterial)
         .borderRadius(Constants.PC_RDIUS_12)
         .backgroundBlurStyle(BlurStyle.COMPONENT_ULTRA_THICK)
         .width(this.contentWidth)
@@ -288,7 +309,21 @@ struct PermissionDialog {
 
   async aboutToDisappear(): Promise<void> {
     console.info(TAG, `aboutToDisappear`);
+    this.unregisterListeners();
     this.session?.terminateSelf();
+  }
+
+  unregisterListeners(): void {
+    try {
+      display.off('foldStatusChange', this.foldStatusCallback);
+    } catch (err) {
+      console.error(TAG, `Failed to unregister foldStatusChange event. code=${err?.code}`);
+    }
+    try {
+      this.dialog?.extensionWindow.off('avoidAreaChange', this.avoidAreaCallback);
+    } catch (err) {
+      console.error(TAG, `Failed to unregister avoidAreaChange event. code=${err?.code}`);
+    }
   }
 
   async updateOnPageShow(): Promise<void> {
@@ -339,12 +374,7 @@ struct PermissionDialog {
   updateAvoidWindow(): void {
     let type = window.AvoidAreaType.TYPE_SYSTEM;
     try {
-      this.dialog?.extensionWindow.on('avoidAreaChange', (data): void => {
-        if (data.type == window.AvoidAreaType.TYPE_SYSTEM) {
-          console.info(TAG, `avoidAreaChange: ${JSON.stringify(data)}`);
-          this.naviHeight = data.area.bottomRect.height;
-        }
-      });
+      this.dialog?.extensionWindow.on('avoidAreaChange', this.avoidAreaCallback);
       let avoidArea = this.dialog?.extensionWindow.getWindowAvoidArea(type);
       if (avoidArea != undefined) {
         console.info(TAG, `avoidArea: ${JSON.stringify(avoidArea)}`);
@@ -442,21 +472,8 @@ struct PermissionDialog {
   }
 
   async registerFoldStatusChange(): Promise<void> {
-    let callback: Callback<display.FoldStatus> = async (data: display.FoldStatus) => {
-      try {
-        console.info(TAG, `foldStatusChange waterFallMode = ${this.waterFallMode}`);
-        let dis = DisplayUtils.getCurWindowDisplay(this.dialog?.subWindow);
-        let windowRect = this.dialog?.extensionWindow.properties?.uiExtensionHostWindowProxyRect;
-        if (this.waterFallMode || data === display.FoldStatus.FOLD_STATUS_EXPANDED ||
-          (windowRect && windowRect.height > dis.height)) {
-          this.updateContentCompoment();
-        }
-      } catch (err) {
-        console.error(TAG, `Failed to touch foldStatusChange callback. code=${err?.code} msg=${err?.message}`);
-      }
-    };
     try {
-      display.on('foldStatusChange', callback);
+      display.on('foldStatusChange', this.foldStatusCallback);
     } catch (err) {
       console.error(TAG, `Failed to register foldStatusChange event. code=${err?.code} msg=${err?.message}`);
     }

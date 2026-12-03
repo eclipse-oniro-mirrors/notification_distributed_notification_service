@@ -14,7 +14,7 @@
  */
 #include "ani_local_live_view.h"
 
-#include "notification_helper.h"
+#include "ans_notification.h"
 #include "ans_log_wrapper.h"
 #include "sts_throw_erro.h"
 #include "sts_common.h"
@@ -22,6 +22,8 @@
 namespace OHOS {
 namespace NotificationManagerSts {
 using namespace arkts::concurrency_helpers;
+using namespace OHOS::Notification;
+using OHOS::Notification::AnsNotification;
 void DeleteCallBackInfoWithoutPromise(ani_env* env, AsyncCallbackLiveViewInfo* asyncCallbackInfo)
 {
     ANS_LOGD("Delete AsyncCallbackLiveViewInfo Without Promise");
@@ -30,7 +32,10 @@ void DeleteCallBackInfoWithoutPromise(ani_env* env, AsyncCallbackLiveViewInfo* a
     }
     if (asyncCallbackInfo->info.callback != nullptr) {
         ANS_LOGD("Delete callback reference");
-        env->GlobalReference_Delete(asyncCallbackInfo->info.callback);
+        ani_status status = env->GlobalReference_Delete(asyncCallbackInfo->info.callback);
+        if (status != ANI_OK) {
+            ANS_LOGW("GlobalReference_Delete failed, status: %{public}d", status);
+        }
     }
     if (asyncCallbackInfo->asyncWork != nullptr) {
         ANS_LOGD("DeleteAsyncWork");
@@ -49,7 +54,10 @@ void DeleteCallBackInfo(ani_env* env, AsyncCallbackLiveViewInfo* asyncCallbackIn
     }
     if (asyncCallbackInfo->info.resolve != nullptr) {
         ANS_LOGD("Delete resolve reference");
-        env->GlobalReference_Delete(reinterpret_cast<ani_ref>(asyncCallbackInfo->info.resolve));
+        ani_status status = env->GlobalReference_Delete(reinterpret_cast<ani_ref>(asyncCallbackInfo->info.resolve));
+        if (status != ANI_OK) {
+            ANS_LOGW("GlobalReference_Delete failed, status: %{public}d", status);
+        }
     }
     DeleteCallBackInfoWithoutPromise(env, asyncCallbackInfo);
 }
@@ -69,8 +77,10 @@ bool SetCallbackObject(ani_env* env, ani_object callback, AsyncCallbackLiveViewI
 
 bool CheckCompleteEnvironment(ani_env **envCurr, AsyncCallbackLiveViewInfo* asyncCallbackInfo)
 {
-    if (asyncCallbackInfo->vm->GetEnv(ANI_VERSION_1, envCurr) != ANI_OK || envCurr == nullptr) {
+    if (asyncCallbackInfo->vm->GetEnv(ANI_VERSION_1, envCurr) != ANI_OK || *envCurr == nullptr) {
         ANS_LOGE("GetEnv failed");
+        delete asyncCallbackInfo;
+        asyncCallbackInfo = nullptr;
         return false;
     }
     if (asyncCallbackInfo->info.returnCode != ERR_OK) {
@@ -122,21 +132,29 @@ ani_object AniTriggerSystemLiveView(ani_env *env, ani_object bundleOptionObj, an
         DeleteCallBackInfo(env, asyncCallbackInfo);
         return nullptr;
     }
-    ani_object promise;
+    ani_object promise = nullptr;
     NotificationSts::PaddingCallbackPromiseInfo(env, asyncCallbackInfo->info.callback,
         asyncCallbackInfo->info, promise);
-    env->GetVM(&asyncCallbackInfo->vm);
-    WorkStatus status = CreateAsyncWork(env,
+    ani_status status = env->GetVM(&asyncCallbackInfo->vm);
+    if (status != ANI_OK) {
+        ANS_LOGE("GetVM failed, status: %{public}d", status);
+        NotificationSts::ThrowInternerErrorWithLogE(env, "GetVM failed");
+        DeleteCallBackInfo(env, asyncCallbackInfo);
+        return nullptr;
+    }
+    WorkStatus workStatus = CreateAsyncWork(env,
         [](ani_env* env, void* data) {
             auto asyncCallbackInfo = static_cast<AsyncCallbackLiveViewInfo*>(data);
             if (asyncCallbackInfo) {
-                asyncCallbackInfo->info.returnCode = Notification::NotificationHelper::TriggerLocalLiveView(
-                    asyncCallbackInfo->bundleOption,
-                    static_cast<int32_t>(asyncCallbackInfo->notificationId), asyncCallbackInfo->buttonOption);
+                asyncCallbackInfo->info.returnCode =
+                    AnsNotification::GetInstance()->TriggerLocalLiveView(
+                        asyncCallbackInfo->bundleOption,
+                        static_cast<int32_t>(asyncCallbackInfo->notificationId),
+                        asyncCallbackInfo->buttonOption);
             }
         },
         HandleLiveViewFunctionCallbackComplete, (void*)asyncCallbackInfo, &(asyncCallbackInfo->asyncWork));
-    if (status != WorkStatus::OK || WorkStatus::OK != QueueAsyncWork(env, asyncCallbackInfo->asyncWork)) {
+    if (workStatus != WorkStatus::OK || WorkStatus::OK != QueueAsyncWork(env, asyncCallbackInfo->asyncWork)) {
         NotificationSts::ThrowInternerErrorWithLogE(env, "CreateAsyncWork or QueueAsyncWork failed");
         DeleteCallBackInfo(env, asyncCallbackInfo);
         return nullptr;
@@ -164,29 +182,40 @@ ani_object AniSubscribeSystemLiveView(ani_env *env, ani_object subscriberObj, an
     }
     asyncCallbackInfo->localLiveViewSubscriber->SetStsNotificationLocalLiveViewSubscriber(env, subscriberObj);
     if (!SetCallbackObject(env, callback, asyncCallbackInfo)) {
-        if (asyncCallbackInfo->localLiveViewSubscriber != nullptr) {
-            delete asyncCallbackInfo->localLiveViewSubscriber;
-            asyncCallbackInfo->localLiveViewSubscriber = nullptr;
-        }
+        asyncCallbackInfo->localLiveViewSubscriber = nullptr;
         DeleteCallBackInfo(env, asyncCallbackInfo);
         return nullptr;
     }
-    ani_object promise;
+    ani_object promise = nullptr;
     NotificationSts::PaddingCallbackPromiseInfo(env, asyncCallbackInfo->info.callback,
         asyncCallbackInfo->info, promise);
-    env->GetVM(&asyncCallbackInfo->vm);
+    ani_status status = env->GetVM(&asyncCallbackInfo->vm);
+    if (status != ANI_OK) {
+        ANS_LOGE("GetVM failed, status: %{public}d", status);
+        asyncCallbackInfo->localLiveViewSubscriber = nullptr;
+        NotificationSts::ThrowInternerErrorWithLogE(env, "GetVM failed");
+        DeleteCallBackInfo(env, asyncCallbackInfo);
+        return nullptr;
+    }
 
-    WorkStatus status = CreateAsyncWork(env,
+    WorkStatus workStatus = CreateAsyncWork(env,
         [](ani_env* env, void* data) {
             auto asyncCallbackInfo = static_cast<AsyncCallbackLiveViewInfo*>(data);
-            if (asyncCallbackInfo) {
+            if (asyncCallbackInfo && asyncCallbackInfo->localLiveViewSubscriber != nullptr) {
+                // Keep the subscriber alive in the registry before subscribing: the async
+                // callback info is deleted once the call completes, while the subscriber
+                // must outlive the server side subscription.
+                asyncCallbackInfo->localLiveViewSubscriber->KeepAliveInRegistry();
                 asyncCallbackInfo->info.returnCode =
-                    Notification::NotificationHelper::SubscribeLocalLiveViewNotification(
+                    AnsNotification::GetInstance()->SubscribeLocalLiveViewNotification(
                         *(asyncCallbackInfo->localLiveViewSubscriber), false);
+                if (asyncCallbackInfo->info.returnCode != ERR_OK) {
+                    asyncCallbackInfo->localLiveViewSubscriber->ReleaseFromRegistry();
+                }
             }
         },
         HandleLiveViewFunctionCallbackComplete, (void*)asyncCallbackInfo, &(asyncCallbackInfo->asyncWork));
-    if (status != WorkStatus::OK || WorkStatus::OK != QueueAsyncWork(env, asyncCallbackInfo->asyncWork)) {
+    if (workStatus != WorkStatus::OK || WorkStatus::OK != QueueAsyncWork(env, asyncCallbackInfo->asyncWork)) {
         NotificationSts::ThrowInternerErrorWithLogE(env, "CreateAsyncWork or QueueAsyncWork failed");
         DeleteCallBackInfo(env, asyncCallbackInfo);
         return nullptr;

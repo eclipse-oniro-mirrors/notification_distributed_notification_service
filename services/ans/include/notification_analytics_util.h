@@ -59,6 +59,11 @@ enum EventSceneId {
     SCENE_30 = 30,
     SCENE_31 = 31,
     SCENE_32 = 32,
+    SCENE_33 = 33,
+    SCENE_34 = 34,
+    SCENE_35 = 35,
+    SCENE_36 = 36,
+    SCENE_37 = 37,
 };
 
 enum EventBranchId {
@@ -170,8 +175,8 @@ public:
     std::string agentBundleName_ = "";
     int32_t typeCode_ = -1;
     uint32_t slotType_ = -1;
-    uint32_t sceneId_;
-    uint32_t branchId_;
+    uint32_t sceneId_ = 0;
+    uint32_t branchId_ = 0;
     uint32_t errorCode_ = ERR_OK;
     std::string message_;
     std::string path_;
@@ -260,6 +265,9 @@ public:
     static void ReportCustomizeInfo(const nlohmann::json& data, int32_t subCode);
 
     static void ReportCloneInfo(const NotificationCloneBundleInfo& cloneBundleInfo);
+
+    static void ReportVoiceBroadcastInfo(int32_t errorCode, const std::string& hashCode,
+        const std::string& externInfo);
 private:
     static void ReportNotificationEvent(const sptr<NotificationRequest>& request,
         EventFwk::Want want, int32_t eventCode, const std::string& reason);
@@ -289,6 +297,8 @@ private:
     static std::string BuildExtraInfoWithReq(const HaMetaMessage& message,
         const sptr<NotificationRequest>& request);
 
+    static nlohmann::json BuildCloneReportData(const NotificationCloneBundleInfo& cloneBundleInfo);
+
     static void SetCommonWant(EventFwk::Want& want, const HaMetaMessage& message, std::string& extraInfo);
     
     static void AddListCache(EventFwk::Want& want, int32_t eventCode);
@@ -298,6 +308,8 @@ private:
     static void ExecuteCacheList();
 
     static void ExecuteSuccessCacheList();
+
+    static void StartSuccessReportTimer();
     
     static void ReportCommonEvent(const ReportCache& reportCache);
 

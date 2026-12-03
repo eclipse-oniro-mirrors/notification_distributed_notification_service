@@ -22,7 +22,7 @@
 #include "napi_common_util.h"
 #include "notification_action_button.h"
 #include "notification_capsule.h"
-#include "notification_constant.h"
+#include "ans_const_define.h"
 #include "notification_geofence.h"
 #include "notification_local_live_view_content.h"
 #include "notification_progress.h"
@@ -290,7 +290,29 @@ napi_value Common::SetEnabledSilentReminderCallbackData(const napi_env &env,
 
     return NapiGetBoolean(env, true);
 }
-    
+
+napi_value Common::SetNotificationSwitchChangedCallbackData(const napi_env &env,
+    const NotificationSwitchChangedCallbackData &data, napi_value &result)
+{
+    ANS_LOGD("called");
+    // switchName: string
+    napi_value switchNameNapi = nullptr;
+    napi_create_string_utf8(env, data.GetSwitchName().c_str(), NAPI_AUTO_LENGTH, &switchNameNapi);
+    napi_set_named_property(env, result, "switchName", switchNameNapi);
+
+    // userId: number
+    napi_value userIdNapi = nullptr;
+    napi_create_int32(env, data.GetUserId(), &userIdNapi);
+    napi_set_named_property(env, result, "userId", userIdNapi);
+
+    // enableStatus: number
+    napi_value enableStatusNapi = nullptr;
+    napi_create_int32(env, static_cast<int32_t>(data.GetEnableStatus()), &enableStatusNapi);
+    napi_set_named_property(env, result, "enableStatus", enableStatusNapi);
+
+    return NapiGetBoolean(env, true);
+}
+
 napi_value Common::SetEnabledPriorityNotificationByBundleCallbackData(const napi_env &env,
     const EnabledPriorityNotificationByBundleCallbackData &data, napi_value &result)
 {
@@ -309,6 +331,23 @@ napi_value Common::SetEnabledPriorityNotificationByBundleCallbackData(const napi
     napi_value enableNapi = nullptr;
     napi_create_int32(env, static_cast<int32_t>(data.GetEnableStatus()), &enableNapi);
     napi_set_named_property(env, result, "enableStatus", enableNapi);
+
+    return NapiGetBoolean(env, true);
+}
+
+napi_value Common::SetNotificationClassification(
+    const napi_env &env, const NotificationClassification &data, napi_value &result)
+{
+    ANS_LOGD("called");
+    // classification: string
+    napi_value classificationNapi = nullptr;
+    napi_create_string_utf8(env, data.GetClassification().c_str(), NAPI_AUTO_LENGTH, &classificationNapi);
+    napi_set_named_property(env, result, "classification", classificationNapi);
+
+    // subClassification: string
+    napi_value subClassificationNapi = nullptr;
+    napi_create_string_utf8(env, data.GetSubClassification().c_str(), NAPI_AUTO_LENGTH, &subClassificationNapi);
+    napi_set_named_property(env, result, "subClassification", subClassificationNapi);
 
     return NapiGetBoolean(env, true);
 }
@@ -385,48 +424,175 @@ napi_value Common::GetSubscriberVoiceContentOption(
     return NapiGetNull(env);
 }
 
+napi_value Common::GetSubscriberPictureOption(
+    const napi_env &env, const napi_value &value, NotificationSubscribeInfo &subscriberInfo)
+{
+    bool hasProperty = false;
+    napi_valuetype valuetype = napi_undefined;
+
+    NAPI_CALL(env, napi_has_named_property(env, value, "pictureOptions", &hasProperty));
+    if (!hasProperty) {
+        return NapiGetNull(env);
+    }
+
+    napi_value nPictureOption = nullptr;
+    NAPI_CALL(env, napi_get_named_property(env, value, "pictureOptions", &nPictureOption));
+    NAPI_CALL(env, napi_typeof(env, nPictureOption, &valuetype));
+    if (valuetype != napi_object) {
+        ANS_LOGE("Wrong argument type. Object expected for pictureOption.");
+        return nullptr;
+    }
+
+    napi_value nPicList = nullptr;
+    bool hasPicList = false;
+    NAPI_CALL(env, napi_has_named_property(env, nPictureOption, "preparseLiveViewPicList", &hasPicList));
+    if (!hasPicList) {
+        return NapiGetNull(env);
+    }
+
+    NAPI_CALL(env, napi_get_named_property(env, nPictureOption, "preparseLiveViewPicList", &nPicList));
+    bool isArray = false;
+    NAPI_CALL(env, napi_is_array(env, nPicList, &isArray));
+    if (!isArray) {
+        ANS_LOGE("Property preparseLiveViewPicList is expected to be an array.");
+        return nullptr;
+    }
+
+    uint32_t length = 0;
+    NAPI_CALL(env, napi_get_array_length(env, nPicList, &length));
+    for (uint32_t i = 0; i < length; ++i) {
+        napi_value nPic = nullptr;
+        char str[STR_MAX_SIZE] = {0};
+        size_t strLen = 0;
+        napi_get_element(env, nPicList, i, &nPic);
+        NAPI_CALL(env, napi_typeof(env, nPic, &valuetype));
+        if (valuetype != napi_string) {
+            ANS_LOGE("Wrong argument type. String expected.");
+            return nullptr;
+        }
+        NAPI_CALL(env, napi_get_value_string_utf8(env, nPic, str, STR_MAX_SIZE - 1, &strLen));
+        subscriberInfo.pictureOption.preparseLiveViewPicList.emplace_back(str);
+    }
+    subscriberInfo.hasSubscribeInfo = true;
+
+    return NapiGetNull(env);
+}
+
+napi_value Common::GetSubscriberBundleNames(
+    const napi_env &env, const napi_value &value, NotificationSubscribeInfo &subscriberInfo)
+{
+    bool hasProperty = false;
+    bool isArray = false;
+    napi_valuetype valuetype = napi_undefined;
+
+    NAPI_CALL(env, napi_has_named_property(env, value, "bundleNames", &hasProperty));
+    if (!hasProperty) {
+        return NapiGetNull(env);
+    }
+
+    napi_value nBundleNames = nullptr;
+    uint32_t length = 0;
+    napi_get_named_property(env, value, "bundleNames", &nBundleNames);
+    napi_is_array(env, nBundleNames, &isArray);
+    if (!isArray) {
+        ANS_LOGE("Property bundleNames is expected to be an array.");
+        return nullptr;
+    }
+    napi_get_array_length(env, nBundleNames, &length);
+    if (length == 0) {
+        ANS_LOGE("The array is empty.");
+        return nullptr;
+    }
+    for (uint32_t i = 0; i < length; ++i) {
+        napi_value nBundleName = nullptr;
+        char str[STR_MAX_SIZE] = {0};
+        size_t strLen = 0;
+        napi_get_element(env, nBundleNames, i, &nBundleName);
+        NAPI_CALL(env, napi_typeof(env, nBundleName, &valuetype));
+        if (valuetype != napi_string) {
+            ANS_LOGE("Wrong argument type. String expected.");
+            return nullptr;
+        }
+        NAPI_CALL(env, napi_get_value_string_utf8(env, nBundleName, str, STR_MAX_SIZE - 1, &strLen));
+        subscriberInfo.bundleNames.emplace_back(str);
+        subscriberInfo.hasSubscribeInfo = true;
+    }
+    return NapiGetNull(env);
+}
+
+napi_value Common::GetSubscriberSlotTypes(
+    const napi_env &env, const napi_value &value, NotificationSubscribeInfo &subscriberInfo)
+{
+    bool hasSlotTypes = false;
+    bool isArray = false;
+    uint32_t length = 0;
+
+    NAPI_CALL(env, napi_has_named_property(env, value, "slotTypes", &hasSlotTypes));
+    if (!hasSlotTypes) {
+        return NapiGetNull(env);
+    }
+
+    napi_value nSlotTypes = nullptr;
+    napi_get_named_property(env, value, "slotTypes", &nSlotTypes);
+    napi_is_array(env, nSlotTypes, &isArray);
+    if (!isArray) {
+        ANS_LOGE("Property slotTypes is expected to be an array.");
+        std::string msg = "Incorrect parameter types.The type of slotTypes must be array.";
+        Common::NapiThrowLegacy(env, ERROR_PARAM_INVALID, msg);
+        return nullptr;
+    }
+    napi_get_array_length(env, nSlotTypes, &length);
+    if (length == 0) {
+        ANS_LOGE("The array is empty.");
+        std::string msg = "Incorrect parameters are left unspecified. The slotTypes list length is zero.";
+        Common::NapiThrowLegacy(env, ERROR_PARAM_INVALID, msg);
+        return nullptr;
+    }
+    for (uint32_t i = 0; i < length; ++i) {
+        napi_value nSlotType = nullptr;
+        napi_get_element(env, nSlotTypes, i, &nSlotType);
+        if (GetSubscriberSlotTypeElement(env, nSlotType, subscriberInfo) == nullptr) {
+            return nullptr;
+        }
+    }
+    return NapiGetNull(env);
+}
+
+napi_value Common::GetSubscriberSlotTypeElement(
+    const napi_env &env, const napi_value &nSlotType, NotificationSubscribeInfo &subscriberInfo)
+{
+    napi_valuetype valuetype = napi_undefined;
+    NAPI_CALL(env, napi_typeof(env, nSlotType, &valuetype));
+    if (valuetype != napi_number) {
+        ANS_LOGE("Wrong argument type. Number expected, function: %{public}s, field: %{public}s",
+            __FUNCTION__, "slotType");
+        std::string msg = "Incorrect parameter types.The type of slotType must be number.";
+        Common::NapiThrowLegacy(env, ERROR_PARAM_INVALID, msg);
+        return nullptr;
+    }
+    int32_t slotType = 0;
+    napi_get_value_int32(env, nSlotType, &slotType);
+    NotificationConstant::SlotType outType = NotificationConstant::SlotType::OTHER;
+    if (!AnsEnumUtil::SlotTypeJSToC(SlotType(slotType), outType)) {
+        std::string msg = "Incorrect parameter types.slotType name must be in enum.";
+        Common::NapiThrowLegacy(env, ERROR_PARAM_INVALID, msg);
+        return nullptr;
+    }
+    subscriberInfo.slotTypes.emplace_back(outType);
+    subscriberInfo.hasSubscribeInfo = true;
+    return NapiGetNull(env);
+}
+
 napi_value Common::GetNotificationSubscriberInfo(
     const napi_env &env, const napi_value &value, NotificationSubscribeInfo &subscriberInfo)
 {
     ANS_LOGD("called");
-    uint32_t length = 0;
-    size_t strLen = 0;
     bool hasProperty = false;
-    bool isArray = false;
-    bool hasSlotTypes = false;
     napi_valuetype valuetype = napi_undefined;
 
-    // bundleNames?: Array<string>
-    NAPI_CALL(env, napi_has_named_property(env, value, "bundleNames", &hasProperty));
-    if (hasProperty) {
-        napi_value nBundleNames = nullptr;
-        napi_get_named_property(env, value, "bundleNames", &nBundleNames);
-        napi_is_array(env, nBundleNames, &isArray);
-        if (!isArray) {
-            ANS_LOGE("Property bundleNames is expected to be an array.");
-            return nullptr;
-        }
-        napi_get_array_length(env, nBundleNames, &length);
-        if (length == 0) {
-            ANS_LOGE("The array is empty.");
-            return nullptr;
-        }
-        for (uint32_t i = 0; i < length; ++i) {
-            napi_value nBundleName = nullptr;
-            char str[STR_MAX_SIZE] = {0};
-            napi_get_element(env, nBundleNames, i, &nBundleName);
-            NAPI_CALL(env, napi_typeof(env, nBundleName, &valuetype));
-            if (valuetype != napi_string) {
-                ANS_LOGE("Wrong argument type. String expected.");
-                return nullptr;
-            }
-            NAPI_CALL(env, napi_get_value_string_utf8(env, nBundleName, str, STR_MAX_SIZE - 1, &strLen));
-            subscriberInfo.bundleNames.emplace_back(str);
-            subscriberInfo.hasSubscribeInfo = true;
-        }
+    if (!GetSubscriberBundleNames(env, value, subscriberInfo)) {
+        return nullptr;
     }
-
-    // userId?: number
     NAPI_CALL(env, napi_has_named_property(env, value, "userId", &hasProperty));
     if (hasProperty) {
         napi_value nUserId = nullptr;
@@ -439,8 +605,6 @@ napi_value Common::GetNotificationSubscriberInfo(
         NAPI_CALL(env, napi_get_value_int32(env, nUserId, &subscriberInfo.userId));
         subscriberInfo.hasSubscribeInfo = true;
     }
-
-    // deviceType?: number
     NAPI_CALL(env, napi_has_named_property(env, value, "deviceType", &hasProperty));
     if (hasProperty) {
         napi_value nDeviceType = nullptr;
@@ -460,8 +624,6 @@ napi_value Common::GetNotificationSubscriberInfo(
         subscriberInfo.deviceType = str;
         subscriberInfo.hasSubscribeInfo = true;
     }
-
-    // filterType?: number
     NAPI_CALL(env, napi_has_named_property(env, value, "filterLimit", &hasProperty));
     if (hasProperty) {
         napi_value nFilterType = nullptr;
@@ -474,53 +636,43 @@ napi_value Common::GetNotificationSubscriberInfo(
         NAPI_CALL(env, napi_get_value_uint32(env, nFilterType, &subscriberInfo.filterType));
         subscriberInfo.hasSubscribeInfo = true;
     }
-
-    NAPI_CALL(env, napi_has_named_property(env, value, "slotTypes", &hasSlotTypes));
-    if (hasSlotTypes) {
-        napi_value nSlotTypes = nullptr;
-        napi_get_named_property(env, value, "slotTypes", &nSlotTypes);
-        napi_is_array(env, nSlotTypes, &isArray);
-        if (!isArray) {
-            ANS_LOGE("Property slotTypes is expected to be an array.");
-            std::string msg = "Incorrect parameter types.The type of slotTypes must be array.";
-            Common::NapiThrow(env, ERROR_PARAM_INVALID, msg);
-            return nullptr;
-        }
-        napi_get_array_length(env, nSlotTypes, &length);
-        if (length == 0) {
-            ANS_LOGE("The array is empty.");
-            std::string msg = "Incorrect parameters are left unspecified. The slotTypes list length is zero.";
-            Common::NapiThrow(env, ERROR_PARAM_INVALID, msg);
-            return nullptr;
-        }
-
-        for (uint32_t i = 0; i < length; ++i) {
-            napi_value nSlotType = nullptr;
-            int32_t slotType = 0;
-            napi_get_element(env, nSlotTypes, i, &nSlotType);
-            NAPI_CALL(env, napi_typeof(env, nSlotType, &valuetype));
-            if (valuetype != napi_number) {
-                ANS_LOGE("Wrong argument type. Number expected.");
-                std::string msg = "Incorrect parameter types.The type of slotType must be number.";
-                Common::NapiThrow(env, ERROR_PARAM_INVALID, msg);
-                return nullptr;
-            }
-            napi_get_value_int32(env, nSlotType, &slotType);
-            NotificationConstant::SlotType outType = NotificationConstant::SlotType::OTHER;
-            if (!AnsEnumUtil::SlotTypeJSToC(SlotType(slotType), outType)) {
-                std::string msg = "Incorrect parameter types.slotType name must be in enum.";
-                Common::NapiThrow(env, ERROR_PARAM_INVALID, msg);
-                return nullptr;
-            }
-            subscriberInfo.slotTypes.emplace_back(outType);
-            subscriberInfo.hasSubscribeInfo = true;
-        }
+    if (!GetSubscriberSlotTypes(env, value, subscriberInfo)) {
+        return nullptr;
     }
-
     if (!GetSubscriberVoiceContentOption(env, value, subscriberInfo)) {
         return nullptr;
     }
-
+    if (!GetSubscriberPictureOption(env, value, subscriberInfo)) {
+        return nullptr;
+    }
+    NAPI_CALL(env, napi_has_named_property(env, value, "enableClassification", &hasProperty));
+    if (hasProperty) {
+        napi_value nEnableClassification = nullptr;
+        napi_get_named_property(env, value, "enableClassification", &nEnableClassification);
+        NAPI_CALL(env, napi_typeof(env, nEnableClassification, &valuetype));
+        if (valuetype != napi_boolean) {
+            ANS_LOGE("Wrong argument type. Boolean expected.");
+            return nullptr;
+        }
+        bool enableClassification = false;
+        NAPI_CALL(env, napi_get_value_bool(env, nEnableClassification, &enableClassification));
+        subscriberInfo.enableClassification = enableClassification;
+        subscriberInfo.hasSubscribeInfo = true;
+    }
+    NAPI_CALL(env, napi_has_named_property(env, value, "needSilentReplayOnSubscribe", &hasProperty));
+    if (hasProperty) {
+        napi_value nNeedSilentReplayOnSubscribe = nullptr;
+        napi_get_named_property(env, value, "needSilentReplayOnSubscribe", &nNeedSilentReplayOnSubscribe);
+        NAPI_CALL(env, napi_typeof(env, nNeedSilentReplayOnSubscribe, &valuetype));
+        if (valuetype != napi_boolean) {
+            ANS_LOGE("Wrong argument type. Boolean expected.");
+            return nullptr;
+        }
+        bool needSilentReplayOnSubscribe = false;
+        NAPI_CALL(env, napi_get_value_bool(env, nNeedSilentReplayOnSubscribe, &needSilentReplayOnSubscribe));
+        subscriberInfo.needSilentReplayOnSubscribe = needSilentReplayOnSubscribe;
+        subscriberInfo.hasSubscribeInfo = true;
+    }
     return NapiGetNull(env);
 }
 
@@ -735,7 +887,7 @@ napi_value Common::GetNotificationUserInputByEditType(
         if (valuetype != napi_number) {
             ANS_LOGE("Wrong argument type. Number expected.");
             std::string msg = "Incorrect parameter types. The type of editType must be number.";
-            Common::NapiThrow(env, ERROR_PARAM_INVALID, msg);
+            Common::NapiThrowLegacy(env, ERROR_PARAM_INVALID, msg);
             return nullptr;
         }
         napi_get_value_int32(env, value, &editType);
@@ -765,7 +917,7 @@ napi_value Common::GetNotificationUserInputByAdditionalData(
         if (valuetype != napi_object) {
             ANS_LOGE("Wrong argument type. Object expected.");
             std::string msg = "Incorrect parameter types. The type of additionalData must be object.";
-            Common::NapiThrow(env, ERROR_PARAM_INVALID, msg);
+            Common::NapiThrowLegacy(env, ERROR_PARAM_INVALID, msg);
             return nullptr;
         }
         AAFwk::WantParams wantParams;
@@ -794,7 +946,7 @@ napi_value Common::GetNotificationContentType(const napi_env &env, const napi_va
         if (valuetype != napi_number) {
             ANS_LOGE("Wrong argument type. Number expected.");
             std::string msg = "Incorrect parameter types. The type of notificationContentType must be number.";
-            Common::NapiThrow(env, ERROR_PARAM_INVALID, msg);
+            Common::NapiThrowLegacy(env, ERROR_PARAM_INVALID, msg);
             return nullptr;
         }
         napi_get_value_int32(env, contentResult, &type);
@@ -811,7 +963,7 @@ napi_value Common::GetNotificationContentType(const napi_env &env, const napi_va
         if (valuetype != napi_number) {
             ANS_LOGE("Wrong argument type. Number expected.");
             std::string msg = "Incorrect parameter types. The type of contentType must be number.";
-            Common::NapiThrow(env, ERROR_PARAM_INVALID, msg);
+            Common::NapiThrowLegacy(env, ERROR_PARAM_INVALID, msg);
             return nullptr;
         }
         napi_get_value_int32(env, contentResult, &type);
@@ -819,6 +971,8 @@ napi_value Common::GetNotificationContentType(const napi_env &env, const napi_va
         return NapiGetNull(env);
     } else {
         ANS_LOGE("Property contentType expected.");
+        std::string msg = "Mandatory parameters are left unspecified. The contentType parameter is required.";
+        Common::SetParamErrorMsg(msg);
         return nullptr;
     }
 }
@@ -841,7 +995,7 @@ napi_value Common::GetNotificationSlot(const napi_env &env, const napi_value &va
         if (valuetype != napi_number) {
             ANS_LOGE("Wrong argument type. Number expected.");
             std::string msg = "Incorrect parameter types. The type of notificationType must be number.";
-            Common::NapiThrow(env, ERROR_PARAM_INVALID, msg);
+            Common::NapiThrowLegacy(env, ERROR_PARAM_INVALID, msg);
             return nullptr;
         }
     } else if (!hasNotificationType && hasType) {
@@ -850,7 +1004,7 @@ napi_value Common::GetNotificationSlot(const napi_env &env, const napi_value &va
         if (valuetype != napi_number) {
             ANS_LOGE("Wrong argument type. Number expected.");
             std::string msg = "Incorrect parameter types. The type of type must be number.";
-            Common::NapiThrow(env, ERROR_PARAM_INVALID, msg);
+            Common::NapiThrowLegacy(env, ERROR_PARAM_INVALID, msg);
             return nullptr;
         }
     } else {
@@ -902,7 +1056,7 @@ napi_value Common::GetNotificationSlotByString(const napi_env &env, const napi_v
         if (valuetype != napi_string) {
             ANS_LOGE("Wrong argument type. String expected.");
             std::string msg = "Incorrect parameter types. The type of desc must be string.";
-            Common::NapiThrow(env, ERROR_PARAM_INVALID, msg);
+            Common::NapiThrowLegacy(env, ERROR_PARAM_INVALID, msg);
             return nullptr;
         }
         NAPI_CALL(env, napi_get_value_string_utf8(env, nobj, str, STR_MAX_SIZE - 1, &strLen));
@@ -921,7 +1075,7 @@ napi_value Common::GetNotificationSlotByString(const napi_env &env, const napi_v
         if (valuetype != napi_string) {
             ANS_LOGE("Wrong argument type. String expected.");
             std::string msg = "Incorrect parameter types. The type of sound must be string.";
-            Common::NapiThrow(env, ERROR_PARAM_INVALID, msg);
+            Common::NapiThrowLegacy(env, ERROR_PARAM_INVALID, msg);
             return nullptr;
         }
         NAPI_CALL(env, napi_get_value_string_utf8(env, nobj, str, STR_MAX_SIZE - 1, &strLen));
@@ -949,7 +1103,7 @@ napi_value Common::GetNotificationSlotByBool(const napi_env &env, const napi_val
         if (valuetype != napi_boolean) {
             ANS_LOGE("Wrong argument type. Bool expected.");
             std::string msg = "Incorrect parameter types. The type of badgeFlag must be bool.";
-            Common::NapiThrow(env, ERROR_PARAM_INVALID, msg);
+            Common::NapiThrowLegacy(env, ERROR_PARAM_INVALID, msg);
             return nullptr;
         }
         napi_get_value_bool(env, nobj, &badgeFlag);
@@ -966,7 +1120,7 @@ napi_value Common::GetNotificationSlotByBool(const napi_env &env, const napi_val
         if (valuetype != napi_boolean) {
             ANS_LOGE("Wrong argument type. Bool expected.");
             std::string msg = "Incorrect parameter types. The type of bypassDnd must be bool.";
-            Common::NapiThrow(env, ERROR_PARAM_INVALID, msg);
+            Common::NapiThrowLegacy(env, ERROR_PARAM_INVALID, msg);
             return nullptr;
         }
         napi_get_value_bool(env, nobj, &bypassDnd);
@@ -983,7 +1137,7 @@ napi_value Common::GetNotificationSlotByBool(const napi_env &env, const napi_val
         if (valuetype != napi_boolean) {
             ANS_LOGE("Wrong argument type. Bool expected.");
             std::string msg = "Incorrect parameter types. The type of lightEnabled must be bool.";
-            Common::NapiThrow(env, ERROR_PARAM_INVALID, msg);
+            Common::NapiThrowLegacy(env, ERROR_PARAM_INVALID, msg);
             return nullptr;
         }
         napi_get_value_bool(env, nobj, &lightEnabled);
@@ -1011,7 +1165,7 @@ napi_value Common::GetNotificationSlotByNumber(const napi_env &env, const napi_v
         if (valuetype != napi_number) {
             ANS_LOGE("Wrong argument type. Number expected.");
             std::string msg = "Incorrect parameter types. The type of level must be number.";
-            Common::NapiThrow(env, ERROR_PARAM_INVALID, msg);
+            Common::NapiThrowLegacy(env, ERROR_PARAM_INVALID, msg);
             return nullptr;
         }
         napi_get_value_int32(env, nobj, &inLevel);
@@ -1033,7 +1187,7 @@ napi_value Common::GetNotificationSlotByNumber(const napi_env &env, const napi_v
         if (valuetype != napi_number) {
             ANS_LOGE("Wrong argument type. Number expected.");
             std::string msg = "Incorrect parameter types. The type of lockscreenVisibility must be number.";
-            Common::NapiThrow(env, ERROR_PARAM_INVALID, msg);
+            Common::NapiThrowLegacy(env, ERROR_PARAM_INVALID, msg);
             return nullptr;
         }
         napi_get_value_int32(env, nobj, &lockscreenVisibility);
@@ -1050,7 +1204,7 @@ napi_value Common::GetNotificationSlotByNumber(const napi_env &env, const napi_v
         if (valuetype != napi_number) {
             ANS_LOGE("Wrong argument type. Number expected.");
             std::string msg = "Incorrect parameter types. The type of lightColor must be number.";
-            Common::NapiThrow(env, ERROR_PARAM_INVALID, msg);
+            Common::NapiThrowLegacy(env, ERROR_PARAM_INVALID, msg);
             return nullptr;
         }
         napi_get_value_int32(env, nobj, &lightColor);
@@ -1066,7 +1220,6 @@ napi_value Common::GetNotificationSlotByVibration(const napi_env &env, const nap
     napi_value nobj = nullptr;
     napi_valuetype valuetype = napi_undefined;
     bool hasProperty = false;
-    uint32_t length = 0;
 
     // vibrationEnabled?: boolean
     bool vibrationEnabled = false;
@@ -1077,7 +1230,7 @@ napi_value Common::GetNotificationSlotByVibration(const napi_env &env, const nap
         if (valuetype != napi_boolean) {
             ANS_LOGE("Wrong argument type. Bool expected.");
             std::string msg = "Incorrect parameter types. The type of vibrationEnabled must be bool.";
-            Common::NapiThrow(env, ERROR_PARAM_INVALID, msg);
+            Common::NapiThrowLegacy(env, ERROR_PARAM_INVALID, msg);
             return nullptr;
         }
 
@@ -1090,33 +1243,45 @@ napi_value Common::GetNotificationSlotByVibration(const napi_env &env, const nap
     }
 
     // vibrationValues?: Array<number>
-    NAPI_CALL(env, napi_has_named_property(env, value, "vibrationValues", &hasProperty));
-    if (hasProperty) {
-        bool isArray = false;
-        napi_get_named_property(env, value, "vibrationValues", &nobj);
-        napi_is_array(env, nobj, &isArray);
-        if (!isArray) {
-            ANS_LOGE("Property vibrationValues is expected to be an array.");
-            return nullptr;
-        }
+    return GetVibrationValues(env, value, slot);
+}
 
-        napi_get_array_length(env, nobj, &length);
-        std::vector<int64_t> vibrationValues;
-        for (size_t i = 0; i < length; i++) {
-            napi_value nVibrationValue = nullptr;
-            int64_t vibrationValue = 0;
-            napi_get_element(env, nobj, i, &nVibrationValue);
-            NAPI_CALL(env, napi_typeof(env, nVibrationValue, &valuetype));
-            if (valuetype != napi_number) {
-                ANS_LOGE("Wrong argument type. Number expected.");
-                return nullptr;
-            }
-            napi_get_value_int64(env, nVibrationValue, &vibrationValue);
-            vibrationValues.emplace_back(vibrationValue);
-        }
-        slot.SetVibrationStyle(vibrationValues);
+napi_value Common::GetVibrationValues(const napi_env &env, const napi_value &value, NotificationSlot &slot)
+{
+    bool hasProperty = false;
+    NAPI_CALL(env, napi_has_named_property(env, value, "vibrationValues", &hasProperty));
+    if (!hasProperty) {
+        return NapiGetNull(env);
     }
 
+    napi_value nobj = nullptr;
+    bool isArray = false;
+    napi_get_named_property(env, value, "vibrationValues", &nobj);
+    napi_is_array(env, nobj, &isArray);
+    if (!isArray) {
+        ANS_LOGE("Property vibrationValues is expected to be an array.");
+        return nullptr;
+    }
+
+    uint32_t length = 0;
+    napi_get_array_length(env, nobj, &length);
+
+    napi_valuetype valuetype = napi_undefined;
+    std::vector<int64_t> vibrationValues;
+    for (size_t i = 0; i < length; i++) {
+        napi_value nVibrationValue = nullptr;
+        int64_t vibrationValue = 0;
+        napi_get_element(env, nobj, i, &nVibrationValue);
+        NAPI_CALL(env, napi_typeof(env, nVibrationValue, &valuetype));
+        if (valuetype != napi_number) {
+            ANS_LOGE("Wrong argument type. Number expected, function: %{public}s, field: %{public}s",
+                __FUNCTION__, "vibrationStyle");
+            return nullptr;
+        }
+        napi_get_value_int64(env, nVibrationValue, &vibrationValue);
+        vibrationValues.emplace_back(vibrationValue);
+    }
+    slot.SetVibrationStyle(vibrationValues);
     return NapiGetNull(env);
 }
 
@@ -1141,7 +1306,7 @@ napi_value Common::GetBundleOption(const napi_env &env, const napi_value &value,
     if (valuetype != napi_string) {
         ANS_LOGE("Wrong argument type. String expected.");
         std::string msg = "Incorrect parameter types. The type of bundle must be string.";
-        Common::NapiThrow(env, ERROR_PARAM_INVALID, msg);
+        Common::NapiThrowLegacy(env, ERROR_PARAM_INVALID, msg);
         return nullptr;
     }
     NAPI_CALL(env, napi_get_value_string_utf8(env, result, str, STR_MAX_SIZE - 1, &strLen));
@@ -1185,7 +1350,7 @@ napi_value Common::GetButtonOption(const napi_env &env, const napi_value &value,
     if (valuetype != napi_string) {
         ANS_LOGE("Wrong argument type. String expected.");
         std::string msg = "Incorrect parameter types. The type of buttonName must be string.";
-        Common::NapiThrow(env, ERROR_PARAM_INVALID, msg);
+        Common::NapiThrowLegacy(env, ERROR_PARAM_INVALID, msg);
         return nullptr;
     }
     NAPI_CALL(env, napi_get_value_string_utf8(env, result, str, STR_MAX_SIZE - 1, &strLen));
@@ -1218,7 +1383,7 @@ napi_value Common::GetBundleOption(
     if (valuetype != napi_string) {
         ANS_LOGE("Wrong argument type. String expected.");
         std::string msg = "Incorrect parameter types. The type of bundle must be string.";
-        Common::NapiThrow(env, ERROR_PARAM_INVALID, msg);
+        Common::NapiThrowLegacy(env, ERROR_PARAM_INVALID, msg);
         return nullptr;
     }
     NAPI_CALL(env, napi_get_value_string_utf8(env, result, str, STR_MAX_SIZE - 1, &strLen));
@@ -1267,7 +1432,7 @@ napi_value Common::GetDistributedBundleOption(
     if (valuetype != napi_string) {
         ANS_LOGE("Wrong argument type. string expected.");
         std::string msg = "Incorrect parameter bundleName. The type of bundleName must be string.";
-        Common::NapiThrow(env, ERROR_PARAM_INVALID, msg);
+        Common::NapiThrowLegacy(env, ERROR_PARAM_INVALID, msg);
         return nullptr;
     }
     NAPI_CALL(env, napi_get_value_string_utf8(env, result, str, STR_MAX_SIZE - 1, &strLen));
@@ -1280,7 +1445,7 @@ napi_value Common::GetDistributedBundleOption(
     if (valuetype != napi_number) {
         ANS_LOGE("Wrong argument type. number expected.");
         std::string msg = "Incorrect parameter uid. The type of uid must be number.";
-        Common::NapiThrow(env, ERROR_PARAM_INVALID, msg);
+        Common::NapiThrowLegacy(env, ERROR_PARAM_INVALID, msg);
         return nullptr;
     }
     NAPI_CALL(env, napi_get_value_int32(env, result, &uid));
@@ -1323,10 +1488,19 @@ napi_value Common::GetHashCodes(const napi_env &env, const napi_value &value, st
             ANS_LOGE("Wrong argument type. Object expected.");
             return nullptr;
         }
-        char str[STR_MAX_SIZE] = {0};
         size_t strLen = 0;
-        NAPI_CALL(env, napi_get_value_string_utf8(env, hashCode, str, STR_MAX_SIZE - 1, &strLen));
-        hashCodes.emplace_back(str);
+        NAPI_CALL(env, napi_get_value_string_utf8(env, hashCode, nullptr, 0, &strLen));
+        if (strLen >= LONG_STR_MAX_SIZE) {
+            ANS_LOGW("hashCode length exceeds limit, truncated.");
+            strLen = LONG_STR_MAX_SIZE - 1;
+        }
+        if (strLen != 0) {
+            std::string str(strLen, '\0');
+            NAPI_CALL(env, napi_get_value_string_utf8(env, hashCode, str.data(), strLen + 1, &strLen));
+            hashCodes.emplace_back(str);
+        } else {
+            hashCodes.emplace_back("");
+        }
     }
 
     return NapiGetNull(env);
@@ -1351,7 +1525,7 @@ napi_value Common::GetNotificationKey(const napi_env &env, const napi_value &val
     if (valuetype != napi_number) {
         ANS_LOGE("Wrong argument type. Number expected.");
         std::string msg = "Incorrect parameter types. The type of id must be number.";
-        Common::NapiThrow(env, ERROR_PARAM_INVALID, msg);
+        Common::NapiThrowLegacy(env, ERROR_PARAM_INVALID, msg);
         return nullptr;
     }
     napi_get_value_int32(env, result, &key.id);
@@ -1366,7 +1540,7 @@ napi_value Common::GetNotificationKey(const napi_env &env, const napi_value &val
         if (valuetype != napi_string) {
             ANS_LOGE("Wrong argument type. String expected.");
             std::string msg = "Incorrect parameter types. The type of label must be string.";
-            Common::NapiThrow(env, ERROR_PARAM_INVALID, msg);
+            Common::NapiThrowLegacy(env, ERROR_PARAM_INVALID, msg);
             return nullptr;
         }
         NAPI_CALL(env, napi_get_value_string_utf8(env, result, str, STR_MAX_SIZE - 1, &strLen));
@@ -1429,7 +1603,7 @@ napi_value Common::GetNotificationTemplate(const napi_env &env, const napi_value
         if (valuetype != napi_object) {
             ANS_LOGE("Wrong argument type. Object expected.");
             std::string msg = "Incorrect parameter types. The type of template must be object.";
-            Common::NapiThrow(env, ERROR_PARAM_INVALID, msg);
+            Common::NapiThrowLegacy(env, ERROR_PARAM_INVALID, msg);
             return nullptr;
         }
 
@@ -1464,7 +1638,7 @@ napi_value Common::GetNotificationBundleOption(
         if (valuetype != napi_object) {
             ANS_LOGE("Wrong argument type. Object expected.");
             std::string msg = "Incorrect parameter types. The type of representativeBundle must be object.";
-            Common::NapiThrow(env, ERROR_PARAM_INVALID, msg);
+            Common::NapiThrowLegacy(env, ERROR_PARAM_INVALID, msg);
             return nullptr;
         }
 
@@ -1505,7 +1679,7 @@ napi_value Common::GetNotificationTemplateInfo(const napi_env &env, const napi_v
     if (valuetype != napi_string) {
         ANS_LOGE("Wrong argument type. String expected.");
         std::string msg = "Incorrect parameter types. The type of name must be string.";
-        Common::NapiThrow(env, ERROR_PARAM_INVALID, msg);
+        Common::NapiThrowLegacy(env, ERROR_PARAM_INVALID, msg);
         return nullptr;
     }
     NAPI_CALL(env, napi_get_value_string_utf8(env, result, str, STR_MAX_SIZE - 1, &strLen));
@@ -1520,7 +1694,7 @@ napi_value Common::GetNotificationTemplateInfo(const napi_env &env, const napi_v
         if (valuetype != napi_object) {
             ANS_LOGE("Wrong argument type. Object expected.");
             std::string msg = "Incorrect parameter types. The type of data must be object.";
-            Common::NapiThrow(env, ERROR_PARAM_INVALID, msg);
+            Common::NapiThrowLegacy(env, ERROR_PARAM_INVALID, msg);
             return nullptr;
         }
         AAFwk::WantParams wantParams;
@@ -1768,10 +1942,15 @@ napi_value Common::GetRingtoneInfo(
     if (valuetype != napi_number) {
         ANS_LOGE("Wrong argument type. Number expected.");
         std::string msg = "Incorrect parameter types. The type of ringtoneType must be number.";
-        Common::NapiThrow(env, ERROR_PARAM_INVALID, msg);
+        Common::NapiThrowLegacy(env, ERROR_PARAM_INVALID, msg);
         return nullptr;
     }
     napi_get_value_int32(env, result, &ringtoneType);
+    if (ringtoneType < static_cast<int32_t>(NotificationConstant::RingtoneType::RINGTONE_TYPE_SYSTEM) ||
+        ringtoneType >= static_cast<int32_t>(NotificationConstant::RingtoneType::RINGTONE_TYPE_BUTT)) {
+        ANS_LOGE("Invalid ringtoneType: %{public}d", ringtoneType);
+        return nullptr;
+    }
     ringtoneInfo.SetRingtoneType(static_cast<NotificationConstant::RingtoneType>(ringtoneType));
 
     return GetRingtoneStringInfo(env, value, ringtoneInfo);
@@ -1780,53 +1959,52 @@ napi_value Common::GetRingtoneInfo(
 napi_value Common::GetRingtoneStringInfo(
     const napi_env &env, const napi_value &value, NotificationRingtoneInfo &ringtoneInfo)
 {
-    bool hasProperty {false};
+    if (GetRingtoneStringProperty(env, value, "ringtoneTitle", ringtoneInfo,
+        &NotificationRingtoneInfo::SetRingtoneTitle) == nullptr) {
+        return nullptr;
+    }
+    if (GetRingtoneStringProperty(env, value, "ringtoneFileName", ringtoneInfo,
+        &NotificationRingtoneInfo::SetRingtoneFileName) == nullptr) {
+        return nullptr;
+    }
+    if (GetRingtoneStringProperty(env, value, "ringtoneUri", ringtoneInfo,
+        &NotificationRingtoneInfo::SetRingtoneUri) == nullptr) {
+        return nullptr;
+    }
+    return NapiGetNull(env);
+}
+
+napi_value Common::GetRingtoneStringProperty(const napi_env &env, const napi_value &value,
+    const char *propName, NotificationRingtoneInfo &ringtoneInfo,
+    void (NotificationRingtoneInfo::*setter)(const std::string &))
+{
+    bool hasProperty = false;
+    NAPI_CALL(env, napi_has_named_property(env, value, propName, &hasProperty));
+    if (!hasProperty) {
+        return NapiGetNull(env);
+    }
+
     napi_value result = nullptr;
     napi_valuetype valuetype = napi_undefined;
-    char ringtoneTitle[STR_MAX_SIZE] = {0};
+    NAPI_CALL(env, napi_get_named_property(env, value, propName, &result));
+    NAPI_CALL(env, napi_typeof(env, result, &valuetype));
+    if (valuetype != napi_string) {
+        ANS_LOGE("Wrong argument type. String expected, function: %{public}s, field: %{public}s",
+            __FUNCTION__, propName);
+        std::string msg = "Incorrect parameter types. The type of ";
+        msg.append(propName).append(" must be string.");
+        Common::NapiThrowLegacy(env, ERROR_PARAM_INVALID, msg);
+        return nullptr;
+    }
+
+    char str[STR_MAX_SIZE] = {0};
     size_t strLen = 0;
-    NAPI_CALL(env, napi_has_named_property(env, value, "ringtoneTitle", &hasProperty));
-    if (hasProperty) {
-        napi_get_named_property(env, value, "ringtoneTitle", &result);
-        NAPI_CALL(env, napi_typeof(env, result, &valuetype));
-        if (valuetype != napi_string) {
-            ANS_LOGE("Wrong argument type. String expected.");
-            std::string msg = "Incorrect parameter types. The type of ringtoneTitle must be string.";
-            Common::NapiThrow(env, ERROR_PARAM_INVALID, msg);
-            return nullptr;
-        }
-        NAPI_CALL(env, napi_get_value_string_utf8(env, result, ringtoneTitle, STR_MAX_SIZE - 1, &strLen));
-        ringtoneInfo.SetRingtoneTitle(ringtoneTitle);
+    NAPI_CALL(env, napi_get_value_string_utf8(env, result, str, STR_MAX_SIZE - 1, &strLen));
+    if (strLen >= STR_MAX_SIZE) {
+        ANS_LOGE("The %{public}s string length exceeds max size.", propName);
+        return nullptr;
     }
-    char ringtoneFileName[STR_MAX_SIZE] = {0};
-    strLen = 0;
-    NAPI_CALL(env, napi_has_named_property(env, value, "ringtoneFileName", &hasProperty));
-    if (hasProperty) {
-        NAPI_CALL(env, napi_get_named_property(env, value, "ringtoneFileName", &result));
-        NAPI_CALL(env, napi_typeof(env, result, &valuetype));
-        if (valuetype != napi_string) {
-            ANS_LOGE("Wrong argument type. String expected.");
-            std::string msg = "Incorrect parameter types. The type of ringtoneFileName must be string.";
-            Common::NapiThrow(env, ERROR_PARAM_INVALID, msg);
-            return nullptr;
-        }
-        NAPI_CALL(env, napi_get_value_string_utf8(env, result, ringtoneFileName, STR_MAX_SIZE - 1, &strLen));
-        ringtoneInfo.SetRingtoneFileName(ringtoneFileName);
-    }
-    char ringtoneUri[STR_MAX_SIZE] = {0};
-    strLen = 0;
-    NAPI_CALL(env, napi_has_named_property(env, value, "ringtoneUri", &hasProperty));
-    if (hasProperty) {
-        NAPI_CALL(env, napi_get_named_property(env, value, "ringtoneUri", &result));
-        NAPI_CALL(env, napi_typeof(env, result, &valuetype));
-        if (valuetype != napi_string) {
-            std::string msg = "Incorrect parameter types. The type of ringtoneUri must be string.";
-            Common::NapiThrow(env, ERROR_PARAM_INVALID, msg);
-            return nullptr;
-        }
-        NAPI_CALL(env, napi_get_value_string_utf8(env, result, ringtoneUri, STR_MAX_SIZE - 1, &strLen));
-        ringtoneInfo.SetRingtoneUri(ringtoneUri);
-    }
+    (ringtoneInfo.*setter)(str);
     return NapiGetNull(env);
 }
 
@@ -1872,7 +2050,7 @@ napi_value Common::GetReminderInfo(const napi_env &env, const napi_value &value,
     NAPI_CALL(env, napi_typeof(env, result, &valuetype));
     if (valuetype != napi_object) {
         std::string msg = "Incorrect parameter types. The type of bundle must be object.";
-        Common::NapiThrow(env, ERROR_PARAM_INVALID, msg);
+        Common::NapiThrowLegacy(env, ERROR_PARAM_INVALID, msg);
         return nullptr;
     }
     if (!GetBundleOption(env, result, option)) {
@@ -1887,7 +2065,7 @@ napi_value Common::GetReminderInfo(const napi_env &env, const napi_value &value,
         NAPI_CALL(env, napi_typeof(env, result, &valuetype));
         if (valuetype != napi_number) {
             std::string msg = "Wrong argument type. Number expected.";
-            Common::NapiThrow(env, ERROR_PARAM_INVALID, msg);
+            Common::NapiThrowLegacy(env, ERROR_PARAM_INVALID, msg);
             return nullptr;
         }
         NAPI_CALL(env, napi_get_value_int32(env, result, &reminderFlags));
@@ -1901,7 +2079,7 @@ napi_value Common::GetReminderInfo(const napi_env &env, const napi_value &value,
         NAPI_CALL(env, napi_typeof(env, result, &valuetype));
         if (valuetype != napi_boolean) {
             std::string msg = "Wrong argument type. Boolean expected.";
-            Common::NapiThrow(env, ERROR_PARAM_INVALID, msg);
+            Common::NapiThrowLegacy(env, ERROR_PARAM_INVALID, msg);
             return nullptr;
         }
         NAPI_CALL(env, napi_get_value_bool(env, result, &silentReminderEnabled));

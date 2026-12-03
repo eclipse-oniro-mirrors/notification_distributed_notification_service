@@ -63,7 +63,8 @@ ErrCode DhNotificationCloneBundle::OnBackup(nlohmann::json &jsonObject)
         jsonObject.emplace_back(jsonNode);
         ANS_LOGD("Event dh bundle backup %{public}s.", cloneBundles[index].Dump().c_str());
     }
-    ANS_LOGD("dh Notification bundle list %{public}s", jsonObject.dump().c_str());
+    ANS_LOGD("dh Notification bundle list %{public}s",
+        jsonObject.dump(-1, ' ', false, nlohmann::json::error_handler_t::replace).c_str());
     return ERR_OK;
 }
 
@@ -112,9 +113,9 @@ void DhNotificationCloneBundle::OnRestore(const nlohmann::json &jsonObject, std:
 void DhNotificationCloneBundle::OnRestoreStart(const std::string bundleName, int32_t appIndex,
     int32_t userId, int32_t uid)
 {
+    std::unique_lock lock(lock_);
     ANS_LOGI("Handle dh bundle event %{public}s %{public}d %{public}zu.",
         bundleName.c_str(), uid, bundlesInfo_.size());
-    std::unique_lock lock(lock_);
     if (bundlesInfo_.empty()) {
         return;
     }

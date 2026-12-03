@@ -21,7 +21,7 @@
 #include "sts_bundle_option.h"
 #include "sts_throw_erro.h"
 #include "sts_common.h"
-#include "notification_helper.h"
+#include "ans_notification.h"
 #include "notification_bundle_option.h"
 #include "sts_convert_other.h"
 #include "ipc_skeleton.h"
@@ -100,7 +100,7 @@ bool StsBadgeQueryCallBack::SetObject(ani_env *env, ani_object obj)
 void StsBadgeQueryCallBack::Clean(ani_env *env)
 {
     std::lock_guard<ffrt::mutex> lock(callbackMutex_);
-    if (env == nullptr) {
+    if (env == nullptr || ref_ == nullptr) {
         return;
     }
     if (env->GlobalReference_Delete(ref_) != ANI_OK) {
@@ -117,6 +117,10 @@ void StsBadgeQueryCallBack::HandleBadgeQueryCallback(ani_env *env, std::vector<a
     ANS_LOGD("enter");
     if (env == nullptr) {
         ANS_LOGE("env is nullptr");
+        return;
+    }
+    if (ref_ == nullptr) {
+        ANS_LOGE("ref_ is nullptr");
         return;
     }
 
@@ -184,8 +188,10 @@ ErrCode StsBadgeQueryCallBack::OnBadgeNumberQuery(const sptr<NotificationBundleO
             BadgeNumberPromiseManager::RemovePromise(uid);
             return ERR_INVALID_DATA;
         }
-        ani_object bundleObj;
+        ani_object bundleObj = nullptr;
         if (!WrapBundleOption(etsEnv, bundleOption, bundleObj) || bundleObj == nullptr) {
+            ANS_LOGE("WrapBundleOption failed");
+            vm_->DetachCurrentThread();
             BadgeNumberPromiseManager::RemovePromise(uid);
             return ERR_INVALID_DATA;
         }
@@ -233,7 +239,6 @@ bool StsBadgeQueryCallBackManager::MakeBadgeQueryCallBackInfo(ani_env *env, ani_
     return true;
 }
 
-
 bool StsBadgeQueryCallBackManager::AddBadgeQueryCallBackInfo(int32_t userId,
     std::shared_ptr<StsBadgeQueryCallBack> &badgeQueryCallback)
 {
@@ -261,10 +266,10 @@ void StsBadgeQueryCallBackManager::AniOnBadgeNumberQuery(ani_env *env, ani_fn_ob
     bool isFnUndefine = IsUndefine(env, fn);
     if (isFnUndefine) {
         ANS_LOGD("BadgeQueryCallback is undefine");
-        OHOS::NotificationSts::ThrowError(env, ERROR_PARAM_INVALID, "BadgeQueryCallback is undefine");
+        OHOS::NotificationSts::ThrowErrorWithCode(env, ERR_ANS_INNER_INVALID_PARAM, "BadgeQueryCallback is undefine");
         return;
     }
-    int32_t uid = IPCSkeleton::GetCallingUid();
+    int32_t uid = IPCSkeleton::GetCallingAppUid();
     if (uid < 0) {
         ANS_LOGE("uid is invalid, %{public}d", uid);
         return;
@@ -275,7 +280,7 @@ void StsBadgeQueryCallBackManager::AniOnBadgeNumberQuery(ani_env *env, ani_fn_ob
     }
 
     if (!CheckCallerIsSystemApp()) {
-        OHOS::NotificationSts::ThrowErrorWithCode(env, ERROR_NOT_SYSTEM_APP);
+        OHOS::NotificationSts::ThrowErrorWithCode(env, ERR_ANS_INNER_NON_SYSTEM_APP);
         return;
     }
 
@@ -288,15 +293,13 @@ void StsBadgeQueryCallBackManager::AniOnBadgeNumberQuery(ani_env *env, ani_fn_ob
         ANS_LOGE("Add badgeQuery callbackInfo failed");
         return;
     }
-    ErrCode status = ERR_OK;
-    status = NotificationHelper::RegisterBadgeQueryCallback(objectInfo);
-    if (status != ERR_OK) {
-        int32_t externalErrorCode = GetExternalCode(status);
-        externalErrorCode = (externalErrorCode == ERR_OK) ? status : externalErrorCode;
-        ANS_LOGD("AniOnBadgeNumberQuery faild. UserId %{public}d status %{public}d ErrorToExternal %{public}d",
-            userId, status, externalErrorCode);
-        std::string msg = OHOS::NotificationSts::FindAnsErrMsg(externalErrorCode);
-        OHOS::NotificationSts::ThrowError(env, externalErrorCode, msg);
+    OHOS::Notification::InnerErrorCode status = OHOS::Notification::ERR_ANS_INNER_OK;
+    status = OHOS::Notification::AnsNotification::GetInstance()->RegisterBadgeQueryCallback(
+        objectInfo);
+    if (status != OHOS::Notification::ERR_ANS_INNER_OK) {
+        ANS_LOGD("AniOnBadgeNumberQuery faild. UserId %{public}d status %{public}d",
+            userId, status);
+        OHOS::NotificationSts::ThrowErrorWithCode(env, static_cast<int32_t>(status));
         return;
     }
     ANS_LOGD("AniOnBadgeNumberQuery end");
@@ -306,7 +309,7 @@ void StsBadgeQueryCallBackManager::AniOnBadgeNumberQuery(ani_env *env, ani_fn_ob
 void StsBadgeQueryCallBackManager::AniOffBadgeNumberQuery(ani_env *env)
 {
     ANS_LOGD("AniOffBadgeNumberQuery call");
-    int32_t uid = IPCSkeleton::GetCallingUid();
+    int32_t uid = IPCSkeleton::GetCallingAppUid();
     if (uid < 0) {
         ANS_LOGE("uid is invalid, %{public}d", uid);
         return;
@@ -317,7 +320,7 @@ void StsBadgeQueryCallBackManager::AniOffBadgeNumberQuery(ani_env *env)
     }
 
     if (!CheckCallerIsSystemApp()) {
-        OHOS::NotificationSts::ThrowErrorWithCode(env, ERROR_NOT_SYSTEM_APP);
+        OHOS::NotificationSts::ThrowErrorWithCode(env, ERR_ANS_INNER_NON_SYSTEM_APP);
         return;
     }
 
@@ -328,15 +331,13 @@ void StsBadgeQueryCallBackManager::AniOffBadgeNumberQuery(ani_env *env)
         return;
     }
 
-    ErrCode status = ERR_OK;
-    status = NotificationHelper::UnRegisterBadgeQueryCallback(callback);
-    if (status != ERR_OK) {
-        int32_t externalErrorCode = GetExternalCode(status);
-        externalErrorCode = (externalErrorCode == ERR_OK) ? status : externalErrorCode;
-        ANS_LOGE("AniOnBadgeNumberQuery faild. UserId %{public}d status %{public}d ErrorToExternal %{public}d",
-            userId, status, externalErrorCode);
-        std::string msg = OHOS::NotificationSts::FindAnsErrMsg(externalErrorCode);
-        OHOS::NotificationSts::ThrowError(env, externalErrorCode, msg);
+    OHOS::Notification::InnerErrorCode status = OHOS::Notification::ERR_ANS_INNER_OK;
+    status = OHOS::Notification::AnsNotification::GetInstance()->UnRegisterBadgeQueryCallback(
+        callback);
+    if (status != OHOS::Notification::ERR_ANS_INNER_OK) {
+        ANS_LOGE("AniOffBadgeNumberQuery faild. UserId %{public}d status %{public}d",
+            userId, status);
+        OHOS::NotificationSts::ThrowErrorWithCode(env, static_cast<int32_t>(status));
     }
     callback->Clean(env);
     DelBadgeQueryCallBackInfo(userId);

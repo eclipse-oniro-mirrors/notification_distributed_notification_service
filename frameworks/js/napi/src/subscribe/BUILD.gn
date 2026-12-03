@@ -14,22 +14,12 @@
 import("//base/notification/distributed_notification_service/notification.gni")
 import("//build/ohos.gni")
 
-cflags = [
-  "-fno-math-errno",
-  "-fno-unroll-loops",
-  "-fmerge-all-constants",
-  "-fno-ident",
-  "-Oz",
-  "-flto",
-  "-ffunction-sections",
-  "-fdata-sections",
-]
-
 config("native_module_config") {
   visibility = [ ":*" ]
 
   include_dirs = []
 
+  cflags = []
   if (target_cpu == "arm") {
     cflags += [ "-DBINDER_IPC_32BIT" ]
   }
@@ -53,32 +43,30 @@ ohos_shared_library("notificationsubscribe") {
 
   configs = [ ":native_module_config" ]
 
+  cflags = notification_size_opt_cflags
+  ldflags = notification_size_opt_ldflags
+  cflags_cc = notification_size_opt_cflags_cc
+
   sources = [
-    "../common.cpp",
-    "../common2.cpp",
-    "../common_convert_content.cpp",
-    "../common_convert_liveview.cpp",
-    "../common_convert_notification.cpp",
-    "../common_convert_request.cpp",
-    "../common_convert_trigger.cpp",
-    "../common_utils.cpp",
-    "../constant.cpp",
     "../distributed_operation_callback.cpp",
-    "../remove.cpp",
-    "../subscribe.cpp",
-    "../unsubscribe.cpp",
     "../uv_queue.cpp",
     "init_module.cpp",
     "napi_remove.cpp",
     "napi_subscribe.cpp",
   ]
 
-  deps = [ "${frameworks_module_ans_path}:ans_innerkits" ]
+  version_script = "libnotificationsubscribe.map"
+
+  deps = [
+    "${frameworks_path}/js/napi:notification_napi_common",
+    "${frameworks_module_ans_path}:ans_innerkits",
+  ]
 
   external_deps = [
     "ability_base:want",
     "ability_base:zuri",
     "ability_runtime:abilitykit_native",
+    "ability_runtime:app_context",
     "ability_runtime:napi_common",
     "ability_runtime:napi_wantagent_common",
     "ability_runtime:wantagent_innerkits",
@@ -87,9 +75,13 @@ ohos_shared_library("notificationsubscribe") {
     "hilog:libhilog",
     "hitrace:libhitracechain",
     "image_framework:image",
+    "image_framework:image_source",
+    "image_framework:pixelmap",
+    "resource_management:librawfile",
     "ipc:ipc_single",
     "libuv:uv",
     "napi:ace_napi",
+    "node:node_header_notice",
     "os_account:os_account_innerkits",
     "relational_store:native_rdb",
   ]

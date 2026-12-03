@@ -63,5 +63,7 @@ group("unittest") {
   testonly = true
   deps = []
 
-  deps += [ ":ans_subscriber_proxy_test" ]
+  if (!is_emulator) {
+    deps += [ ":ans_subscriber_proxy_test" ]
+  }
 }

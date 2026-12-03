@@ -39,6 +39,7 @@ void DoSomethingInterestingWithManager(FuzzedDataProvider* fdp)
     manager->CloseRemindersByGroupId(reminderId, bundleName, bundleName);
     sptr<Notification::ReminderRequest> reminder = new Notification::ReminderRequestTimer(SECONDS);
     reminder->InitUserId(userId);
+    reminder->SetReminderId(SECONDS);
     manager->CheckReminderLimitExceededLocked(uid, reminder);
     manager->CloseReminder(reminder, value);
     uint8_t type = fdp->ConsumeIntegral<uint8_t>() % MAX_TIMER_TYPE;
@@ -48,7 +49,9 @@ void DoSomethingInterestingWithManager(FuzzedDataProvider* fdp)
     manager->GetRecentReminder();
     std::vector<sptr<ReminderRequest>> reminders;
     Notification::ReminderDataManager::ShowLimit limits;
-    manager->HandleImmediatelyShow(reminders, limits, value, value);
+    limits.isSysTimeChanged = value;
+    limits.isSlienceNotification = value;
+    manager->HandleImmediatelyShow(reminders, limits);
     manager->HandleExtensionReminder(reminders, static_cast<int8_t>(type));
     manager->HandleRefreshReminder(type, reminder);
     manager->HandleSameNotificationIdShowing(reminder);
@@ -59,7 +62,6 @@ void DoSomethingInterestingWithManager(FuzzedDataProvider* fdp)
     manager->IsMatchedForGroupIdAndPkgName(reminder, bundleName, bundleName);
     manager->IsAllowedNotify(reminder);
     manager->IsReminderAgentReady();
-    manager->SetPlayerParam(reminder);
     manager->PlaySoundAndVibrationLocked(reminder);
     manager->StopSoundAndVibrationLocked(reminder);
     manager->RemoveFromShowedReminders(reminder);
@@ -76,11 +78,6 @@ void DoSomethingInterestingWithManager(FuzzedDataProvider* fdp)
 
 void Clear()
 {
-    auto manager = Notification::ReminderDataManager::GetInstance();
-    if (manager->queue_ != nullptr) {
-        auto handler = manager->queue_->submit_h(std::bind([]() {}));
-        manager->queue_->wait(handler);
-    }
     Notification::ReminderDataManager::REMINDER_DATA_MANAGER = nullptr;
 }
 }

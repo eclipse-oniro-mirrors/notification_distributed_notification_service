@@ -15,8 +15,9 @@
 
 #include "permission_filter.h"
 
-#include "ans_inner_errors.h"
+#include "ans_service_errors.h"
 #include "ans_log_wrapper.h"
+#include "advanced_notification_service.h"
 #include "bundle_manager_helper.h"
 #include "notification_preferences.h"
 #include "notification_analytics_util.h"
@@ -24,17 +25,15 @@
 
 namespace OHOS {
 namespace Notification {
-
 void PermissionFilter::OnStart()
 {}
 
 void PermissionFilter::OnStop()
 {}
 
-AnsStatus PermissionFilter::OnPublish(const std::shared_ptr<NotificationRecord> &record)
+void PermissionFilter::ResolveBundlePublishEnable(const std::shared_ptr<NotificationRecord> &record, bool &enable)
 {
-    bool isForceControl = false;
-    bool enable = false;
+    enable = false;
     NotificationConstant::SWITCH_STATE state = NotificationConstant::SWITCH_STATE::SYSTEM_DEFAULT_OFF;
     ErrCode result =
         NotificationPreferences::GetInstance()->GetNotificationsEnabledForBundle(record->bundleOption, state);
@@ -42,13 +41,22 @@ AnsStatus PermissionFilter::OnPublish(const std::shared_ptr<NotificationRecord> 
         enable = (state == NotificationConstant::SWITCH_STATE::SYSTEM_DEFAULT_ON ||
             state == NotificationConstant::SWITCH_STATE::USER_MODIFIED_ON);
     }
-    if (result == ERR_ANS_PREFERENCES_NOTIFICATION_BUNDLE_NOT_EXIST) {
-        result = ERR_OK;
-        std::shared_ptr<BundleManagerHelper> bundleManager = BundleManagerHelper::GetInstance();
-        if (bundleManager != nullptr) {
-            enable = bundleManager->CheckApiCompatibility(record->bundleOption);
+    if (result == ERR_ANS_INNER_PREFERENCES_NOTIFICATION_BUNDLE_NOT_EXIST) {
+        if (!AdvancedNotificationService::GetInstance()->ResolveSilentAuthBundleNotExist(
+            record->bundleOption, enable)) {
+            std::shared_ptr<BundleManagerHelper> bundleManager = BundleManagerHelper::GetInstance();
+            if (bundleManager != nullptr) {
+                enable = bundleManager->CheckApiCompatibility(record->bundleOption);
+            }
         }
     }
+}
+
+AnsStatus PermissionFilter::OnPublish(const std::shared_ptr<NotificationRecord> &record)
+{
+    bool isForceControl = false;
+    bool enable = false;
+    ResolveBundlePublishEnable(record, enable);
 
     if (record->request->IsSystemLiveView()) {
         ANS_LOGE("System live view no need check switch");
@@ -57,19 +65,19 @@ AnsStatus PermissionFilter::OnPublish(const std::shared_ptr<NotificationRecord> 
 
     sptr<NotificationSlot> slot;
     NotificationConstant::SlotType slotType = record->request->GetSlotType();
-    result = NotificationPreferences::GetInstance()->GetNotificationSlot(record->bundleOption, slotType, slot);
+    ErrCode result = NotificationPreferences::GetInstance()->GetNotificationSlot(record->bundleOption, slotType, slot);
     if (result == ERR_OK) {
         if (slot != nullptr) {
             isForceControl = slot->GetForceControl();
         } else {
             ANS_LOGE("Notification slot not enable.");
-            return AnsStatus(ERR_ANS_PREFERENCES_NOTIFICATION_SLOT_ENABLED, "Notification slot not enable.",
+            return AnsStatus(ERR_ANS_INNER_PREFERENCES_NOTIFICATION_SLOT_ENABLED, "Notification slot not enable.",
                 EventSceneId::SCENE_6, EventBranchId::BRANCH_1);
         }
     } else {
-        if (result == ERR_ANS_PREFERENCES_NOTIFICATION_SLOT_TYPE_NOT_EXIST) {
+        if (result == ERR_ANS_INNER_PREFERENCES_NOTIFICATION_SLOT_TYPE_NOT_EXIST) {
             ANS_LOGE("Slot type %{public}d not exist.", slotType);
-            return AnsStatus(ERR_ANS_PREFERENCES_NOTIFICATION_SLOT_TYPE_NOT_EXIST, "Slot type not exist.",
+            return AnsStatus(ERR_ANS_INNER_PREFERENCES_NOTIFICATION_SLOT_TYPE_NOT_EXIST, "Slot type not exist.",
                 EventSceneId::SCENE_6, EventBranchId::BRANCH_1);
         }
     }
@@ -77,7 +85,7 @@ AnsStatus PermissionFilter::OnPublish(const std::shared_ptr<NotificationRecord> 
     if (result == ERR_OK) {
         if (!enable && !isForceControl) {
             ANS_LOGE("Enable notifications for bundle is OFF");
-            return AnsStatus(ERR_ANS_NOT_ALLOWED, "Notifications is off.",
+            return AnsStatus(ERR_ANS_INNER_NOT_ALLOWED, "Notifications is off.",
                 EventSceneId::SCENE_6, EventBranchId::BRANCH_1);
         }
 

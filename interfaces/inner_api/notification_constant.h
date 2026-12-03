@@ -17,6 +17,7 @@
 #define BASE_NOTIFICATION_DISTRIBUTED_NOTIFICATION_SERVICE_INTERFACES_INNER_API_NOTIFICATION_CONSTANT_H
 
 #include <string>
+#include <set>
 
 namespace OHOS {
 namespace Notification {
@@ -107,6 +108,7 @@ public:
         SUBSCRIBE_ON_ENABL_WATCH_CHANGED = 1 << 16,
         SUBSCRIBE_ON_ENABLEDSILENTREMINDER_CHANGED = 1 << 17,
         SUBSCRIBE_ON_VOICE_CONTENT = 1 << 18,
+        SUBSCRIBE_ON_NOTIFICATION_SWITCH_CHANGED = 1 << 19,
     };
 
     enum DistributedDeleteType {
@@ -305,7 +307,21 @@ public:
     };
 
     enum class SubscribeType {
-        BLUETOOTH = 0
+        BLUETOOTH = 0,
+        SYSTEM = 10,
+    };
+
+    enum class PrioritySourceResult {
+        INVALID_RESULT = -1,
+        PARAM_IN = 0,
+        KEYWORD = 1,
+        AI = 2,
+        PUSH_RULE = 3,
+    };
+
+    enum class SlotFlagsNotificationType {
+        NOTIFICATION = 0,
+        PRIORITY_NOTIFICATION = 1,
     };
 
     static const int32_t DEFAULT_REASON_DELETE = 0;
@@ -506,6 +522,31 @@ public:
     static const int32_t DISTRIBUTED_APPLICATION_ENABLE_REASON_DELETE = 39;
 
     /**
+     * Indicates that notification is deleted because set snooze.
+     */
+    static const int32_t SNOOZE_REASON_DELETE = 40;
+
+    /**
+     * Indicates that notification is deleted by shell.
+     */
+    static const int32_t SHELL_REASON_DELETE = 41;
+
+    /**
+     * Indicates that notification is deleted by admin (MDM) single remove.
+     */
+    static const int32_t ADMIN_REMOVE_REASON_DELETE = 42;
+
+    /**
+     * Indicates that notifications are deleted by admin (MDM) remove all.
+     */
+    static const int32_t ADMIN_REMOVE_ALL_REASON_DELETE = 43;
+
+    /**
+     * Indicates that a notification is deleted because distributed account logout.
+     */
+    static const int32_t USER_ACCOUNT_LOGOUT_REASON_DELETE = 44;
+
+    /**
      * Indicates that a notification is deleted for other reasons.
      */
     static const int32_t APP_CANCEL_REASON_OTHER = 100;
@@ -544,7 +585,7 @@ public:
 
     static constexpr uint64_t INVALID_DISPLAY_TIME = 0ULL;
 
-    static constexpr int32_t ANS_UID = 5523;
+    static constexpr int32_t ANS_UID = 6061;
 
     static constexpr int32_t BROKER_UID = 5557;
 
@@ -559,6 +600,8 @@ public:
     static const int32_t DISTRIBUTE_JUMP_BY_LIVE_VIEW = 32;
 
     static const int64_t MAX_CLONE_TIME = 7 * 24 * HOUR_TO_MS;
+
+    static const int64_t MAX_DELAY_TIME_S = 24 * 3600;
 
     // live view max size is 512KB(extra size) + 8KB(base size) = 520KB
     static constexpr uint64_t NOTIFICATION_MAX_LIVE_VIEW_SIZE = 520ULL * 1024ULL;
@@ -675,9 +718,71 @@ public:
         static const char* CUSTOM_KEYWORD;
 
         /**
+         * E_COMMERCE_LOGISTICS
+         */
+        static const char* E_COMMERCE_LOGISTICS;
+
+        /**
          * Use to verify the priority type
          */
         static const std::vector<std::string> VALID_PRIORITY_TYPE_LIST;
+    };
+
+    /**
+     * Indicates aggregation notification type
+     */
+    class AggregationType {
+    public:
+        /**
+         * Indicates OTHER type notification (non-aggregation)
+         */
+        static const char* OTHER;
+
+        /**
+         * Indicates DEAL notification (transaction alert)
+         */
+        static const char* DEAL;
+
+        /**
+         * Indicates LOGISTICS notification
+         */
+        static const char* LOGISTICS;
+
+        /**
+         * Use to verify the aggregation type
+         */
+        static const std::vector<std::string> VALID_AGGREGATION_TYPE_LIST;
+    };
+
+    /**
+     * Indicates notification switch
+     */
+    class NotificationSwitch {
+    public:
+        /**
+         * Indicates INVALID type notification switch
+         */
+        static const char* INVALID;
+
+        /**
+         * Indicates DEAL notification switch
+         */
+        static const char* DEAL;
+
+        /**
+         * Indicates LOGISTICS notification switch
+         */
+        static const char* LOGISTICS;
+
+        /**
+         * Use to verify the switch type
+         */
+        static const std::set<std::string> VALID_NOTIFICATION_SWITCH_SET;
+
+        /**
+         * Use to verify the switch type
+         */
+        static bool IsValidNotificationSwitch(const std::string& switchType);
     };
 
     // maximum display time for geofence notification
@@ -724,6 +829,7 @@ public:
     static const uint32_t TYPE_PRIORITY_INTELLIGENT_SWITCH = 0;
     static const uint32_t TYPE_PRIORITY_SWITCH_BY_BUNDLE = 1;
     static const uint32_t TYPE_PRIORITY_STRATEGY_BY_BUNDLE = 2;
+    static const uint32_t CAPACITY_520 = 520 << 10;
 };
 }  // namespace Notification
 }  // namespace OHOS

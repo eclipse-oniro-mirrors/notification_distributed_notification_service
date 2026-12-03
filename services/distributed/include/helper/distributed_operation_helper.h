@@ -16,6 +16,7 @@
 #ifndef BASE_NOTIFICATION_DISTRIBUTED_NOTIFICATION_OPERATION_SERVICE_H
 #define BASE_NOTIFICATION_DISTRIBUTED_NOTIFICATION_OPERATION_SERVICE_H
 
+#include <cstdint>
 #include <map>
 #include <memory>
 #include <string>
@@ -45,6 +46,8 @@ public:
     explicit UnlockScreenCallback(const std::string& eventId);
     ~UnlockScreenCallback() override;
     void OnCallBack(int32_t screenLockResult) override;
+    int32_t OnRemoteRequest(uint32_t code, MessageParcel &data, MessageParcel &reply,
+        MessageOption &option) override;
 
 private:
     std::string eventId_;
@@ -57,7 +60,7 @@ public:
     void AddOperation(OperationInfo operationInfo);
     void HandleScreenEvent();
     void TriggerOperation(std::string eventId);
-    void TimeOutOperation(std::string eventId);
+    void RemoveOperation(std::string eventId);
 
 private:
     OperationService() = default;

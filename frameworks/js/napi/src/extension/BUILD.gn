@@ -24,6 +24,7 @@ ohos_shared_library("notification_subscriber_extension") {
     debug = false
   }
   branch_protector_ret = "pac_ret"
+  version_script = "libnotification_subscriber_extension.map"
 
   include_dirs = [
     "${frameworks_module_extension_path}/include",
@@ -31,16 +32,18 @@ ohos_shared_library("notification_subscriber_extension") {
     "${frameworks_path}/js/napi/include/extension",
   ]
 
+  cflags = notification_size_opt_cflags
+  ldflags = notification_size_opt_ldflags
+
   sources = [
-    "${frameworks_path}/js/napi/src/common_utils.cpp",
     "common_convert_notification_info.cpp",
     "js_notification_subscriber_extension.cpp",
     "js_notification_subscriber_extension_context.cpp",
   ]
 
   deps = [
+    "${frameworks_path}/js/napi:notification_napi_common",
     "${frameworks_module_ans_path}:ans_innerkits",
-    "${frameworks_module_extension_path}:notification_subscriber_extension_common",
     "${frameworks_module_extension_path}:notification_subscriber_ipc",
   ]
 
@@ -61,7 +64,9 @@ ohos_shared_library("notification_subscriber_extension") {
     "image_framework:image",
     "ipc:ipc_core",
     "ipc:ipc_napi",
+    "libuv:uv",
     "napi:ace_napi",
+    "node:node_header_notice"
   ]
 
   subsystem_name = "${subsystem_name}"
@@ -85,11 +90,17 @@ ohos_shared_library("notification_subscriber_extension_module") {
     "${frameworks_path}/js/napi/include/extension",
   ]
 
+  cflags = notification_size_opt_cflags
+  ldflags = notification_size_opt_ldflags
+
   sources = [ "./loader/notification_subscriber_extension_module_loader.cpp" ]
+
+  version_script = "libnotification_subscriber_extension_module.map"
 
   deps = [
     ":notification_subscriber_extension",
     "${frameworks_module_ans_path}:ans_innerkits",
+    "${frameworks_module_extension_path}:notification_subscriber_ipc",
   ]
 
   external_deps = [
@@ -106,6 +117,8 @@ ohos_shared_library("notification_subscriber_extension_module") {
     "ipc:ipc_core",
     "ipc:ipc_napi",
     "napi:ace_napi",
+    "node:node_header_notice",
+    "libuv:uv"
   ]
 
   relative_install_dir = "extensionability"

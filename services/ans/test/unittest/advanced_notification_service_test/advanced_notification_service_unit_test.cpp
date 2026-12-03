@@ -14,11 +14,14 @@
  */
 
 #include <thread>
+#include "singleton.h"
 #include "gtest/gtest.h"
 
 #define private public
 
 #include "advanced_notification_service.h"
+#include "advanced_notification_reminder_flags_service.h"
+#include "ans_service_errors.h"
 #include "advanced_datashare_helper.h"
 #include "notification_check_request.h"
 
@@ -27,22 +30,39 @@
 #include "mock_bundle_mgr.h"
 #include "mock_accesstoken_kit.h"
 #include "mock_time_service_client.h"
+#include "mock_common_event_manager.h"
 #include "mock_datashare.h"
+#include "mock_notification_request.h"
+#include "mock_notification_rdb_data_mgr.h"
 
 #include "bool_wrapper.h"
 #include "string_wrapper.h"
+#include "int_wrapper.h"
+#include "iremote_broker.h"
+#include "long_wrapper.h"
+#include "notification_live_view_content.h"
+#include "notification_content.h"
+#include "want_params.h"
 #include "mock_push_callback_stub.h"
 #include "advanced_notdisturb_enabled_observer.h"
 #include "advanced_notdisturb_white_list_observer.h"
+#include "system_event_observer.h"
+#include "notification_preferences.h"
+#include "common_event_support.h"
+#include "common_event_data.h"
+#include "want.h"
 
 extern void MockQueryForgroundOsAccountId(bool mockRet, uint8_t mockCase);
+extern void MockIsOsAccountExists(bool mockRet);
+extern void MockEncrypt(bool mockRet);
+extern void MockGetOsAccountLocalIdFromUid(bool mockRet, uint8_t mockCase = 0);
+extern void ResetAccountMock();
 
 using namespace testing::ext;
 using namespace OHOS::Security::AccessToken;
 
 namespace OHOS {
 namespace Notification {
-
 class AdvancedNotificationServiceUnitTest : public testing::Test {
 public:
     static void SetUpTestCase();
@@ -58,7 +78,18 @@ sptr<AdvancedNotificationService> AdvancedNotificationServiceUnitTest::advancedN
 
 void AdvancedNotificationServiceUnitTest::SetUpTestCase() {}
 
-void AdvancedNotificationServiceUnitTest::TearDownTestCase() {}
+void AdvancedNotificationServiceUnitTest::TearDownTestCase()
+{
+    sptr<AdvancedNotificationService> instance = AdvancedNotificationService::GetInstance();
+    if (instance != nullptr) {
+        instance->SelfClean(false);
+    }
+    BrokerRegistration &registration = BrokerRegistration::Get();
+    std::lock_guard<std::mutex> lockGuard(registration.creatorMutex_);
+    registration.isUnloading = true;
+    registration.objects_.clear();
+    registration.creators_.clear();
+}
 
 void AdvancedNotificationServiceUnitTest::SetUp()
 {
@@ -87,7 +118,7 @@ HWTEST_F(AdvancedNotificationServiceUnitTest, PrepareNotificationRequest_100, Fu
 
     auto ret = advancedNotificationService_->PrepareNotificationRequest(nullptr);
 
-    ASSERT_EQ(ret.GetErrCode(), (int)ERR_ANS_INVALID_BUNDLE);
+    ASSERT_EQ(ret.GetErrCode(), (int)ERR_ANS_INNER_INVALID_BUNDLE);
 }
 
 /**
@@ -102,7 +133,7 @@ HWTEST_F(AdvancedNotificationServiceUnitTest, PrepareNotificationRequest_200, Fu
 
     auto ret = advancedNotificationService_->PrepareNotificationRequest(nullptr);
 
-    ASSERT_EQ(ret.GetErrCode(), (int)ERR_ANS_INVALID_PARAM);
+    ASSERT_EQ(ret.GetErrCode(), (int)ERR_ANS_INNER_INVALID_PARAM);
 }
 
 /**
@@ -121,7 +152,7 @@ HWTEST_F(AdvancedNotificationServiceUnitTest, PrepareNotificationRequest_300, Fu
 
     auto ret = advancedNotificationService_->PrepareNotificationRequest(req);
 
-    ASSERT_EQ(ret.GetErrCode(), (int)ERR_ANS_NON_SYSTEM_APP);
+    ASSERT_EQ(ret.GetErrCode(), (int)ERR_ANS_INNER_NON_SYSTEM_APP);
 }
 
 /**
@@ -143,7 +174,7 @@ HWTEST_F(AdvancedNotificationServiceUnitTest, PrepareNotificationRequest_400, Fu
 
     auto ret = advancedNotificationService_->PrepareNotificationRequest(req);
 
-    ASSERT_EQ(ret.GetErrCode(), (int)ERR_ANS_PERMISSION_DENIED);
+    ASSERT_EQ(ret.GetErrCode(), (int)ERR_ANS_INNER_PERMISSION_DENIED);
 }
 
 /**
@@ -166,7 +197,7 @@ HWTEST_F(AdvancedNotificationServiceUnitTest, PrepareNotificationRequest_500, Fu
 
     auto ret = advancedNotificationService_->PrepareNotificationRequest(req);
 
-    ASSERT_EQ(ret.GetErrCode(), (int)ERR_ANS_INVALID_UID);
+    ASSERT_EQ(ret.GetErrCode(), (int)ERR_ANS_INNER_INVALID_UID);
 }
 
 /**
@@ -190,7 +221,7 @@ HWTEST_F(AdvancedNotificationServiceUnitTest, PrepareNotificationRequest_600, Fu
 
     auto ret = advancedNotificationService_->PrepareNotificationRequest(req);
 
-    ASSERT_EQ(ret.GetErrCode(), (int)ERR_ANS_GET_ACTIVE_USER_FAILED);
+    ASSERT_EQ(ret.GetErrCode(), (int)ERR_ANS_INNER_GET_ACTIVE_USER_FAILED);
 }
 
 /**
@@ -261,7 +292,7 @@ HWTEST_F(AdvancedNotificationServiceUnitTest, PrepareNotificationRequest_900, Fu
 
     auto ret = advancedNotificationService_->PrepareNotificationRequest(req);
 
-    ASSERT_EQ(ret.GetErrCode(), (int)ERR_ANS_INVALID_UID);
+    ASSERT_EQ(ret.GetErrCode(), (int)ERR_ANS_INNER_INVALID_UID);
 }
 
 /**
@@ -285,7 +316,7 @@ HWTEST_F(AdvancedNotificationServiceUnitTest, PrepareNotificationRequest_1000, F
 
     auto ret = advancedNotificationService_->PrepareNotificationRequest(req);
 
-    ASSERT_EQ(ret.GetErrCode(), (int)ERR_ANS_INVALID_UID);
+    ASSERT_EQ(ret.GetErrCode(), (int)ERR_ANS_INNER_INVALID_UID);
 }
 
 /**
@@ -337,6 +368,146 @@ HWTEST_F(AdvancedNotificationServiceUnitTest, PrepareNotificationRequest_1200, F
 }
 
 /**
+ * @tc.name: PrepareNotificationRequest_SharedLiveView_GetActiveUserFailed_1300
+ * @tc.desc: Test PrepareNotificationRequest when isShared live view and GetCurrentActiveUserId fails.
+ * @tc.type: FUNC
+ * @tc.require: issue
+ */
+HWTEST_F(AdvancedNotificationServiceUnitTest,
+    PrepareNotificationRequest_SharedLiveView_GetActiveUserFailed_1300, Function | SmallTest | Level1)
+{
+    MockIsNonBundleName(false);
+    sptr<NotificationRequest> req = new NotificationRequest();
+    req->SetIsAgentNotification(true);
+    req->SetSlotType(NotificationConstant::SlotType::LIVE_VIEW);
+    auto liveContent = std::make_shared<NotificationLiveViewContent>();
+    auto content = std::make_shared<NotificationContent>(liveContent);
+    req->SetContent(content);
+    auto extendInfo = std::make_shared<AAFwk::WantParams>();
+    extendInfo->SetParam("isShared", AAFwk::Integer::Box(1));
+    req->SetExtendInfo(extendInfo);
+    ASSERT_TRUE(req->IsSharedThirdpartyLiveView());
+    MockGetTokenTypeFlag(ATokenTypeEnum::TOKEN_HAP);
+    MockIsSystemApp(true);
+    MockIsVerfyPermisson(true);
+    IPCSkeleton::SetCallingTokenID(NATIVE_TOKEN);
+    MockQueryForgroundOsAccountId(false, 0);
+
+    auto ret = advancedNotificationService_->PrepareNotificationRequest(req);
+
+    ASSERT_EQ(ret.GetErrCode(), (int)ERR_ANS_INNER_GET_ACTIVE_USER_FAILED);
+    ASSERT_EQ(req->GetOwnerUid(), DEFAULT_UID);
+    MockQueryForgroundOsAccountId(true, 0);
+}
+
+/**
+ * @tc.name: PrepareNotificationRequest_SharedLiveView_Success_1400
+ * @tc.desc: Test PrepareNotificationRequest when isShared live view and GetCurrentActiveUserId succeeds.
+ * @tc.type: FUNC
+ * @tc.require: issue
+ */
+HWTEST_F(AdvancedNotificationServiceUnitTest,
+    PrepareNotificationRequest_SharedLiveView_Success_1400, Function | SmallTest | Level1)
+{
+    MockIsNonBundleName(false);
+    sptr<NotificationRequest> req = new NotificationRequest();
+    req->SetIsAgentNotification(true);
+    req->SetSlotType(NotificationConstant::SlotType::LIVE_VIEW);
+    auto liveContent = std::make_shared<NotificationLiveViewContent>();
+    auto content = std::make_shared<NotificationContent>(liveContent);
+    req->SetContent(content);
+    auto extendInfo = std::make_shared<AAFwk::WantParams>();
+    extendInfo->SetParam("isShared", AAFwk::Integer::Box(1));
+    req->SetExtendInfo(extendInfo);
+    ASSERT_TRUE(req->IsSharedThirdpartyLiveView());
+    MockGetTokenTypeFlag(ATokenTypeEnum::TOKEN_HAP);
+    MockIsSystemApp(true);
+    MockIsVerfyPermisson(true);
+    IPCSkeleton::SetCallingTokenID(NATIVE_TOKEN);
+    MockQueryForgroundOsAccountId(true, 0);
+
+    auto ret = advancedNotificationService_->PrepareNotificationRequest(req);
+
+    ASSERT_EQ(ret.GetErrCode(), (int)ERR_OK);
+    ASSERT_EQ(req->GetOwnerUid(), DEFAULT_UID);
+    MockQueryForgroundOsAccountId(true, 0);
+}
+
+/**
+ * @tc.name: PrepareNotificationRequest_SharedLiveView_OwnerUserIdNotExists_1500
+ * @tc.desc: Test PrepareNotificationRequest when isShared live view with ownerUserId set but user not exists.
+ * @tc.type: FUNC
+ * @tc.require: issue
+ */
+HWTEST_F(AdvancedNotificationServiceUnitTest,
+    PrepareNotificationRequest_SharedLiveView_OwnerUserIdNotExists_1500, Function | SmallTest | Level1)
+{
+    MockIsNonBundleName(false);
+    sptr<NotificationRequest> req = new NotificationRequest();
+    req->SetIsAgentNotification(true);
+    req->SetSlotType(NotificationConstant::SlotType::LIVE_VIEW);
+    auto liveContent = std::make_shared<NotificationLiveViewContent>();
+    auto content = std::make_shared<NotificationContent>(liveContent);
+    req->SetContent(content);
+    auto extendInfo = std::make_shared<AAFwk::WantParams>();
+    extendInfo->SetParam("isShared", AAFwk::Integer::Box(1));
+    req->SetExtendInfo(extendInfo);
+    ASSERT_TRUE(req->IsSharedThirdpartyLiveView());
+    constexpr int32_t testOwnerUserId = 101;
+    req->SetOwnerUserId(testOwnerUserId);
+    MockGetTokenTypeFlag(ATokenTypeEnum::TOKEN_HAP);
+    MockIsSystemApp(true);
+    MockIsVerfyPermisson(true);
+    IPCSkeleton::SetCallingTokenID(NATIVE_TOKEN);
+    MockQueryForgroundOsAccountId(true, 0);
+    MockIsOsAccountExists(false);
+
+    auto ret = advancedNotificationService_->PrepareNotificationRequest(req);
+
+    ASSERT_EQ(ret.GetErrCode(), (int)ERR_ANS_INNER_INVALID_PARAM);
+    ASSERT_EQ(req->GetOwnerUid(), DEFAULT_UID);
+    ASSERT_EQ(req->GetOwnerUserId(), testOwnerUserId);
+    MockIsOsAccountExists(true);
+}
+
+/**
+ * @tc.name: PrepareNotificationRequest_SharedLiveView_ValidOwnerUserId_1600
+ * @tc.desc: Test PrepareNotificationRequest when isShared live view with valid ownerUserId, userId should be kept.
+ * @tc.type: FUNC
+ * @tc.require: issue
+ */
+HWTEST_F(AdvancedNotificationServiceUnitTest,
+    PrepareNotificationRequest_SharedLiveView_ValidOwnerUserId_1600, Function | SmallTest | Level1)
+{
+    MockIsNonBundleName(false);
+    sptr<NotificationRequest> req = new NotificationRequest();
+    req->SetIsAgentNotification(true);
+    req->SetSlotType(NotificationConstant::SlotType::LIVE_VIEW);
+    auto liveContent = std::make_shared<NotificationLiveViewContent>();
+    auto content = std::make_shared<NotificationContent>(liveContent);
+    req->SetContent(content);
+    auto extendInfo = std::make_shared<AAFwk::WantParams>();
+    extendInfo->SetParam("isShared", AAFwk::Integer::Box(1));
+    req->SetExtendInfo(extendInfo);
+    ASSERT_TRUE(req->IsSharedThirdpartyLiveView());
+    constexpr int32_t testOwnerUserId = 101;
+    req->SetOwnerUserId(testOwnerUserId);
+    MockGetTokenTypeFlag(ATokenTypeEnum::TOKEN_HAP);
+    MockIsSystemApp(true);
+    MockIsVerfyPermisson(true);
+    IPCSkeleton::SetCallingTokenID(NATIVE_TOKEN);
+    MockQueryForgroundOsAccountId(true, 0);
+    MockIsOsAccountExists(true);
+
+    auto ret = advancedNotificationService_->PrepareNotificationRequest(req);
+
+    ASSERT_EQ(ret.GetErrCode(), (int)ERR_OK);
+    ASSERT_EQ(req->GetOwnerUid(), DEFAULT_UID);
+    ASSERT_EQ(req->GetOwnerUserId(), testOwnerUserId);
+    MockIsOsAccountExists(true);
+}
+
+/**
  * @tc.name: AssignToNotificationList_100
  * @tc.desc: Test AssignToNotificationList.
  * @tc.type: FUNC
@@ -367,7 +538,7 @@ HWTEST_F(AdvancedNotificationServiceUnitTest, AssignToNotificationList_200, Func
 
     auto ret = advancedNotificationService_->AssignToNotificationList(record);
 
-    ASSERT_EQ(ret, (int)ERR_ANS_NOTIFICATION_NOT_EXISTS);
+    ASSERT_EQ(ret, (int)ERR_ANS_INNER_NOTIFICATION_NOT_EXISTS);
 }
 
 /**
@@ -410,6 +581,165 @@ HWTEST_F(AdvancedNotificationServiceUnitTest, AssignToNotificationList_400, Func
 }
 
 /**
+ * @tc.name: AssignToNotificationList_CreateTimeInExtendInfo_00001
+ * @tc.desc: Test AssignToNotificationList stores createTime in extendInfo on create.
+ * @tc.type: FUNC
+ */
+HWTEST_F(AdvancedNotificationServiceUnitTest,
+    AssignToNotificationList_CreateTimeInExtendInfo_00001, Function | SmallTest | Level1)
+{
+    sptr<NotificationRequest> request = new (std::nothrow) NotificationRequest();
+    auto bundle = new NotificationBundleOption(TEST_DEFUALT_BUNDLE, SYSTEM_APP_UID);
+    request->SetNotificationId(1);
+    auto record = advancedNotificationService_->MakeNotificationRecord(request, bundle);
+    auto ret = advancedNotificationService_->AssignToNotificationList(record);
+    ASSERT_EQ(ret, (int)ERR_OK);
+
+    auto extendInfo = request->GetExtendInfo();
+    ASSERT_NE(extendInfo, nullptr);
+    EXPECT_TRUE(extendInfo->HasParam(EXTENDINFO_CREATE_TIME));
+    auto param = extendInfo->GetParam(EXTENDINFO_CREATE_TIME);
+    AAFwk::ILong* iLong = AAFwk::ILong::Query(param);
+    ASSERT_NE(iLong, nullptr);
+    EXPECT_EQ(AAFwk::Long::Unbox(iLong), request->GetCreateTime());
+}
+
+/**
+ * @tc.name: AssignToNotificationList_RecoverPreserveCreateTime_00001
+ * @tc.desc: Test AssignToNotificationList with isRecover=true resets request createTime to
+ *           current time but preserves createTime in extendInfo restored from db.
+ * @tc.type: FUNC
+ */
+HWTEST_F(AdvancedNotificationServiceUnitTest,
+    AssignToNotificationList_RecoverPreserveCreateTime_00001, Function | SmallTest | Level1)
+{
+    const int64_t fixedCreateTime = 1718000000000;
+    sptr<NotificationRequest> request = new (std::nothrow) NotificationRequest();
+    auto bundle = new NotificationBundleOption(TEST_DEFUALT_BUNDLE, SYSTEM_APP_UID);
+    request->SetNotificationId(2);
+    request->SetCreateTime(fixedCreateTime);
+    auto extendInfo = std::make_shared<AAFwk::WantParams>();
+    extendInfo->SetParam(EXTENDINFO_CREATE_TIME, AAFwk::Long::Box(static_cast<long>(fixedCreateTime)));
+    request->SetExtendInfo(extendInfo);
+    auto record = advancedNotificationService_->MakeNotificationRecord(request, bundle);
+
+    auto ret = advancedNotificationService_->AssignToNotificationList(record, true);
+
+    ASSERT_EQ(ret, (int)ERR_OK);
+    // request createTime keeps the original reset logic
+    EXPECT_GT(request->GetCreateTime(), fixedCreateTime);
+    // createTime in extendInfo is preserved from db
+    auto newExtendInfo = request->GetExtendInfo();
+    ASSERT_NE(newExtendInfo, nullptr);
+    EXPECT_TRUE(newExtendInfo->HasParam(EXTENDINFO_CREATE_TIME));
+    auto param = newExtendInfo->GetParam(EXTENDINFO_CREATE_TIME);
+    AAFwk::ILong* iLong = AAFwk::ILong::Query(param);
+    ASSERT_NE(iLong, nullptr);
+    EXPECT_EQ(AAFwk::Long::Unbox(iLong), fixedCreateTime);
+}
+
+/**
+ * @tc.name: AssignToNotificationList_RecoverNoExtendInfoCreateTime_00002
+ * @tc.desc: Test AssignToNotificationList with isRecover=true leaves extendInfo untouched
+ *           when restored extendInfo has no createTime param.
+ * @tc.type: FUNC
+ */
+HWTEST_F(AdvancedNotificationServiceUnitTest,
+    AssignToNotificationList_RecoverNoExtendInfoCreateTime_00002, Function | SmallTest | Level1)
+{
+    sptr<NotificationRequest> request = new (std::nothrow) NotificationRequest();
+    auto bundle = new NotificationBundleOption(TEST_DEFUALT_BUNDLE, SYSTEM_APP_UID);
+    request->SetNotificationId(3);
+    auto extendInfo = std::make_shared<AAFwk::WantParams>();
+    extendInfo->SetParam("otherParam", AAFwk::String::Box("value"));
+    request->SetExtendInfo(extendInfo);
+    auto record = advancedNotificationService_->MakeNotificationRecord(request, bundle);
+
+    auto ret = advancedNotificationService_->AssignToNotificationList(record, true);
+
+    ASSERT_EQ(ret, (int)ERR_OK);
+    EXPECT_GT(request->GetCreateTime(), 0);
+    auto newExtendInfo = request->GetExtendInfo();
+    ASSERT_NE(newExtendInfo, nullptr);
+    EXPECT_FALSE(newExtendInfo->HasParam(EXTENDINFO_CREATE_TIME));
+    EXPECT_TRUE(newExtendInfo->HasParam("otherParam"));
+}
+
+/**
+ * @tc.name: FillMissingParameters_PreserveCreateTime_00001
+ * @tc.desc: Test FillMissingParameters preserves createTime from old request on update.
+ * @tc.type: FUNC
+ */
+HWTEST_F(AdvancedNotificationServiceUnitTest,
+    FillMissingParameters_PreserveCreateTime_00001, Function | SmallTest | Level1)
+{
+    const int64_t fixedCreateTime = 1718000000000;
+    sptr<NotificationRequest> oldRequest = new (std::nothrow) NotificationRequest();
+    auto oldExtendInfo = std::make_shared<AAFwk::WantParams>();
+    oldExtendInfo->SetParam(EXTENDINFO_CREATE_TIME,
+        AAFwk::Long::Box(static_cast<long>(fixedCreateTime)));
+    oldRequest->SetExtendInfo(oldExtendInfo);
+
+    sptr<NotificationRequest> newRequest = new (std::nothrow) NotificationRequest();
+    newRequest->FillMissingParameters(oldRequest);
+
+    auto newExtendInfo = newRequest->GetExtendInfo();
+    ASSERT_NE(newExtendInfo, nullptr);
+    EXPECT_TRUE(newExtendInfo->HasParam(EXTENDINFO_CREATE_TIME));
+    auto param = newExtendInfo->GetParam(EXTENDINFO_CREATE_TIME);
+    AAFwk::ILong* iLong = AAFwk::ILong::Query(param);
+    ASSERT_NE(iLong, nullptr);
+    EXPECT_EQ(AAFwk::Long::Unbox(iLong), fixedCreateTime);
+}
+
+/**
+ * @tc.name: FillMissingParameters_NoCreateTimeInOld_00001
+ * @tc.desc: Test FillMissingParameters does not write createTime when old request lacks it.
+ * @tc.type: FUNC
+ */
+HWTEST_F(AdvancedNotificationServiceUnitTest,
+    FillMissingParameters_NoCreateTimeInOld_00001, Function | SmallTest | Level1)
+{
+    sptr<NotificationRequest> oldRequest = new (std::nothrow) NotificationRequest();
+    auto oldExtendInfo = std::make_shared<AAFwk::WantParams>();
+    oldExtendInfo->SetParam("otherParam", AAFwk::String::Box("value"));
+    oldRequest->SetExtendInfo(oldExtendInfo);
+
+    sptr<NotificationRequest> newRequest = new (std::nothrow) NotificationRequest();
+    newRequest->FillMissingParameters(oldRequest);
+
+    auto newExtendInfo = newRequest->GetExtendInfo();
+    if (newExtendInfo != nullptr) {
+        EXPECT_FALSE(newExtendInfo->HasParam(EXTENDINFO_CREATE_TIME));
+    }
+}
+
+/**
+ * @tc.name: SetCreateTimeToExtendInfo_00001
+ * @tc.desc: Test SetCreateTimeToExtendInfo for nullptr request, null and existing extendInfo.
+ * @tc.type: FUNC
+ */
+HWTEST_F(AdvancedNotificationServiceUnitTest, SetCreateTimeToExtendInfo_00001, Function | SmallTest | Level1)
+{
+    advancedNotificationService_->SetCreateTimeToExtendInfo(nullptr, 1000);
+
+    sptr<NotificationRequest> request = new (std::nothrow) NotificationRequest();
+    advancedNotificationService_->SetCreateTimeToExtendInfo(request, 2000);
+    auto extendInfo = request->GetExtendInfo();
+    ASSERT_NE(extendInfo, nullptr);
+    EXPECT_TRUE(extendInfo->HasParam(EXTENDINFO_CREATE_TIME));
+
+    auto existingExtendInfo = std::make_shared<AAFwk::WantParams>();
+    existingExtendInfo->SetParam("existingParam", AAFwk::String::Box("value"));
+    request->SetExtendInfo(existingExtendInfo);
+    advancedNotificationService_->SetCreateTimeToExtendInfo(request, 3000);
+    auto newExtendInfo = request->GetExtendInfo();
+    ASSERT_NE(newExtendInfo, nullptr);
+    EXPECT_TRUE(newExtendInfo->HasParam(EXTENDINFO_CREATE_TIME));
+    EXPECT_TRUE(newExtendInfo->HasParam("existingParam"));
+}
+
+/**
  * @tc.name: PrepareNotificationInfoTest_100
  * @tc.desc: Test PrepareNotificationInfo when request is nullptr.
  * @tc.type: FUNC
@@ -419,7 +749,7 @@ HWTEST_F(AdvancedNotificationServiceUnitTest, PrepareNotificationInfoTest_100, F
     sptr<NotificationBundleOption> bundleOption = nullptr;
     auto ret = advancedNotificationService_->PrepareNotificationInfo(nullptr, bundleOption);
 
-    ASSERT_EQ(ret.GetErrCode(), (int)ERR_ANS_INVALID_PARAM);
+    ASSERT_EQ(ret.GetErrCode(), (int)ERR_ANS_INNER_INVALID_PARAM);
 }
 
 /**
@@ -438,7 +768,7 @@ HWTEST_F(AdvancedNotificationServiceUnitTest, PrepareNotificationInfoTest_200, F
 
     auto ret = advancedNotificationService_->PrepareNotificationInfo(request, bundleOption);
 
-    ASSERT_EQ(ret.GetErrCode(), (int)ERR_ANS_NON_SYSTEM_APP);
+    ASSERT_EQ(ret.GetErrCode(), (int)ERR_ANS_INNER_NON_SYSTEM_APP);
 }
 
 /**
@@ -455,7 +785,7 @@ HWTEST_F(AdvancedNotificationServiceUnitTest, PrepareNotificationInfoTest_300, F
 
     auto ret = advancedNotificationService_->PrepareNotificationInfo(request, bundleOption);
 
-    ASSERT_EQ(ret.GetErrCode(), (int)ERR_ANS_INVALID_BUNDLE);
+    ASSERT_EQ(ret.GetErrCode(), (int)ERR_ANS_INNER_INVALID_BUNDLE);
 }
 
 /**
@@ -520,7 +850,7 @@ HWTEST_F(AdvancedNotificationServiceUnitTest, StartFinishTimer_100, Function | S
     auto ret = advancedNotificationService_->StartFinishTimer(record, duration.count(),
         NotificationConstant::TRIGGER_EIGHT_HOUR_REASON_DELETE);
 
-    ASSERT_EQ(ret, (int)ERR_ANS_TASK_ERR);
+    ASSERT_EQ(ret, (int)ERR_ANS_INNER_TASK_ERR);
     MockCreateTimerFailed(false);
 }
 
@@ -563,7 +893,7 @@ HWTEST_F(AdvancedNotificationServiceUnitTest, StartUpdateTimer_100, Function | S
     auto ret = advancedNotificationService_->StartUpdateTimer(record, duration.count(),
         NotificationConstant::MAX_UPDATE_TIME);
 
-    ASSERT_EQ(ret, (int)ERR_ANS_TASK_ERR);
+    ASSERT_EQ(ret, (int)ERR_ANS_INNER_TASK_ERR);
     MockCreateTimerFailed(false);
 }
 
@@ -603,7 +933,7 @@ HWTEST_F(AdvancedNotificationServiceUnitTest, SetUpdateTimer_100, Function | Sma
 
     auto ret = advancedNotificationService_->SetUpdateTimer(record);
 
-    ASSERT_EQ(ret, (int)ERR_ANS_TASK_ERR);
+    ASSERT_EQ(ret, (int)ERR_ANS_INNER_TASK_ERR);
     MockCreateTimerFailed(false);
 }
 
@@ -676,7 +1006,7 @@ HWTEST_F(AdvancedNotificationServiceUnitTest, StartAutoDeletedTimer_100, Functio
 
     auto ret = advancedNotificationService_->StartAutoDeletedTimer(record);
 
-    ASSERT_EQ(ret, (int)ERR_ANS_TASK_ERR);
+    ASSERT_EQ(ret, (int)ERR_ANS_INNER_TASK_ERR);
     MockCreateTimerFailed(false);
 }
 
@@ -742,7 +1072,7 @@ HWTEST_F(AdvancedNotificationServiceUnitTest, DoNotDisturbUpdataReminderFlags_10
     auto bundle = new NotificationBundleOption(TEST_DEFUALT_BUNDLE, SYSTEM_APP_UID);
     auto record = advancedNotificationService_->MakeNotificationRecord(request, bundle);
 
-    advancedNotificationService_->DoNotDisturbUpdataReminderFlags(record);
+    AdvancedNotificationReminderFlagsService::GetInstance()->DoNotDisturbUpdataReminderFlags(record);
 
     ASSERT_EQ(record->request->GetFlags(), nullptr);
 }
@@ -758,7 +1088,7 @@ HWTEST_F(AdvancedNotificationServiceUnitTest, ChangeNotificationByControlFlags_1
     auto bundle = new NotificationBundleOption(TEST_DEFUALT_BUNDLE, SYSTEM_APP_UID);
     auto record = advancedNotificationService_->MakeNotificationRecord(request, bundle);
 
-    advancedNotificationService_->ChangeNotificationByControlFlags(record, false);
+    AdvancedNotificationReminderFlagsService::GetInstance()->ChangeNotificationByControlFlags(record, false);
 
     ASSERT_EQ(record->request->GetFlags(), nullptr);
 }
@@ -774,7 +1104,7 @@ HWTEST_F(AdvancedNotificationServiceUnitTest, CheckPublishPreparedNotification_2
 
     auto ret = advancedNotificationService_->CheckPublishPreparedNotification(record, false);
 
-    ASSERT_EQ(ret, (int)ERR_ANS_NO_MEMORY);
+    ASSERT_EQ(ret, (int)ERR_ANS_INNER_NO_MEMORY);
 }
 
 /**
@@ -792,7 +1122,7 @@ HWTEST_F(AdvancedNotificationServiceUnitTest, CheckPublishPreparedNotification_3
 
     auto ret = advancedNotificationService_->CheckPublishPreparedNotification(record, false);
 
-    ASSERT_EQ(ret, (int)ERR_ANS_INVALID_PARAM);
+    ASSERT_EQ(ret, (int)ERR_ANS_INNER_INVALID_PARAM);
 }
 
 /**
@@ -810,7 +1140,7 @@ HWTEST_F(AdvancedNotificationServiceUnitTest, ReplyDistributeOperation_100, Func
 
     auto ret = advancedNotificationService_->ReplyDistributeOperation(hashCode, result);
 
-    ASSERT_EQ(ret, (int)ERR_ANS_NON_SYSTEM_APP);
+    ASSERT_EQ(ret, (int)ERR_ANS_INNER_NON_SYSTEM_APP);
 }
 
 /**
@@ -828,7 +1158,7 @@ HWTEST_F(AdvancedNotificationServiceUnitTest, ReplyDistributeOperation_200, Func
 
     auto ret = advancedNotificationService_->ReplyDistributeOperation(hashCode, result);
 
-    ASSERT_EQ(ret, (int)ERR_ANS_PERMISSION_DENIED);
+    ASSERT_EQ(ret, (int)ERR_ANS_INNER_PERMISSION_DENIED);
 }
 
 /**
@@ -847,7 +1177,7 @@ HWTEST_F(AdvancedNotificationServiceUnitTest, ReplyDistributeOperation_300, Func
 
     auto ret = advancedNotificationService_->ReplyDistributeOperation(hashCode, result);
 
-    ASSERT_EQ(ret, (int)ERR_ANS_INVALID_PARAM);
+    ASSERT_EQ(ret, (int)ERR_ANS_INNER_INVALID_PARAM);
 }
 
 /**
@@ -884,7 +1214,7 @@ HWTEST_F(AdvancedNotificationServiceUnitTest, GetNotificationRequestByHashCode_1
 
     auto ret = advancedNotificationService_->GetNotificationRequestByHashCode(hashCode, request);
 
-    ASSERT_EQ(ret, (int)ERR_ANS_NON_SYSTEM_APP);
+    ASSERT_EQ(ret, (int)ERR_ANS_INNER_NON_SYSTEM_APP);
 }
 
 /**
@@ -902,7 +1232,7 @@ HWTEST_F(AdvancedNotificationServiceUnitTest, GetNotificationRequestByHashCode_2
 
     auto ret = advancedNotificationService_->GetNotificationRequestByHashCode(hashCode, request);
 
-    ASSERT_EQ(ret, (int)ERR_ANS_PERMISSION_DENIED);
+    ASSERT_EQ(ret, (int)ERR_ANS_INNER_PERMISSION_DENIED);
 }
 
 /**
@@ -922,7 +1252,7 @@ HWTEST_F(AdvancedNotificationServiceUnitTest, GetNotificationRequestByHashCode_3
 
     auto ret = advancedNotificationService_->GetNotificationRequestByHashCode(hashCode, request);
 
-    ASSERT_EQ(ret, (int)ERR_ANS_INVALID_PARAM);
+    ASSERT_EQ(ret, (int)ERR_ANS_INNER_INVALID_PARAM);
 }
 
 /**
@@ -1016,6 +1346,7 @@ HWTEST_F(AdvancedNotificationServiceUnitTest, QueryDoNotDisturbProfile_300, Func
     std::string enable;
     std::string profileId;
     DelayedSingleton<AdvancedDatashareHelper>::GetInstance()->SetIsDataShareReady(true);
+    DelayedSingleton<AdvancedDatashareHelper>::GetInstance()->dataShareItems_.clear();
     DelayedSingleton<AdvancedDatashareHelper>::GetInstance()->Init();
     MockIsFailedToCreateDataShareHelper(false);
     MockIsFailedToQueryDataShareResultSet(false);
@@ -1065,6 +1396,7 @@ HWTEST_F(AdvancedNotificationServiceUnitTest, CheckDoNotDisturbProfile_100, Func
     request->SetClassification("ANS_VERIFICATION_CODE"); // ANS_VERIFICATION_CODE
     auto record = advancedNotificationService_->MakeNotificationRecord(request, bundle);
     DelayedSingleton<AdvancedDatashareHelper>::GetInstance()->SetIsDataShareReady(true);
+    DelayedSingleton<AdvancedDatashareHelper>::GetInstance()->dataShareItems_.clear();
     MockIsFailedToCreateDataShareHelper(false);
     MockIsFailedToQueryDataShareResultSet(false);
     MockIsFailedGoToFirstRow(0);
@@ -1093,6 +1425,43 @@ HWTEST_F(AdvancedNotificationServiceUnitTest, GetNotificationKeys_100, Function 
     auto res = advancedNotificationService_->GetNotificationKeys(bundle);
 
     ASSERT_EQ(res, expect);
+}
+
+/**
+ * @tc.name: GetNotificationKeys_SkipSharedThirdpartyLiveView_200
+ * @tc.desc: test GetNotificationKeys skips records whose request is a shared thirdparty live view.
+ * @tc.type: FUNC
+ */
+HWTEST_F(AdvancedNotificationServiceUnitTest, GetNotificationKeys_SkipSharedThirdpartyLiveView_200,
+    Function | SmallTest | Level1)
+{
+    sptr<NotificationBundleOption> bundle = new NotificationBundleOption(TEST_DEFUALT_BUNDLE, SYSTEM_APP_UID);
+
+    sptr<NotificationRequest> request1 = new (std::nothrow) NotificationRequest();
+    request1->SetNotificationId(1);
+    request1->SetOwnerUid(SYSTEM_APP_UID);
+    auto record1 = advancedNotificationService_->MakeNotificationRecord(request1, bundle);
+
+    sptr<NotificationRequest> request2 = new (std::nothrow) NotificationRequest();
+    request2->SetNotificationId(2);
+    request2->SetOwnerUid(SYSTEM_APP_UID);
+    request2->SetSlotType(NotificationConstant::SlotType::LIVE_VIEW);
+    auto liveContent = std::make_shared<NotificationLiveViewContent>();
+    auto content = std::make_shared<NotificationContent>(liveContent);
+    request2->SetContent(content);
+    auto extendInfo = std::make_shared<AAFwk::WantParams>();
+    extendInfo->SetParam("isShared", AAFwk::Integer::Box(1));
+    request2->SetExtendInfo(extendInfo);
+    auto record2 = advancedNotificationService_->MakeNotificationRecord(request2, bundle);
+    ASSERT_TRUE(record2->request->IsSharedThirdpartyLiveView());
+
+    advancedNotificationService_->AddToNotificationList(record1);
+    advancedNotificationService_->AddToNotificationList(record2);
+
+    auto res = advancedNotificationService_->GetNotificationKeys(bundle);
+
+    ASSERT_EQ(res.size(), 1);
+    ASSERT_EQ(res[0], record1->notification->GetKey());
 }
 
 /**
@@ -1171,7 +1540,7 @@ HWTEST_F(AdvancedNotificationServiceUnitTest, RemoveFromNotificationList_100, Fu
     auto res = advancedNotificationService_->RemoveFromNotificationList(bundleOption, notificationKey,
         record->notification, 8, false);
 
-    ASSERT_EQ(res, (int)ERR_ANS_NOTIFICATION_IS_UNALLOWED_REMOVEALLOWED);
+    ASSERT_EQ(res, (int)ERR_ANS_INNER_NOTIFICATION_IS_UNALLOWED_REMOVEALLOWED);
 }
 
 /**
@@ -1196,7 +1565,6 @@ HWTEST_F(AdvancedNotificationServiceUnitTest, RemoveFromNotificationList_200, Fu
     advancedNotificationService_->AddToNotificationList(record);
     auto bundleOption = record->bundleOption;
     NotificationKey notificationKey = {.id = request->GetNotificationId(), .label = request->GetLabel()};
-
 
     auto res = advancedNotificationService_->RemoveFromNotificationList(bundleOption, notificationKey,
         record->notification, 8, false);
@@ -1242,7 +1610,139 @@ HWTEST_F(AdvancedNotificationServiceUnitTest, RemoveFromNotificationList_400, Fu
 
     auto res = advancedNotificationService_->RemoveFromNotificationList(key, record->notification, false, 8);
 
-    ASSERT_EQ(res, (int)ERR_ANS_NOTIFICATION_IS_UNALLOWED_REMOVEALLOWED);
+    ASSERT_EQ(res, (int)ERR_ANS_INNER_NOTIFICATION_IS_UNALLOWED_REMOVEALLOWED);
+}
+
+
+/**
+ * @tc.name: RemoveFromNotificationList_1000
+ * @tc.desc: test RemoveFromNotificationList when isCancel is false & reason is Onclick
+ * @tc.type: FUNC
+ */
+HWTEST_F(AdvancedNotificationServiceUnitTest, RemoveFromNotificationList_1000, Function | SmallTest | Level1)
+{
+    sptr<NotificationBundleOption> bundle = new NotificationBundleOption(TEST_DEFUALT_BUNDLE, SYSTEM_APP_UID);
+    sptr<NotificationRequest> request = new (std::nothrow) NotificationRequest();
+    request->SetNotificationId(1);
+    auto record = advancedNotificationService_->MakeNotificationRecord(request, bundle);
+    advancedNotificationService_->AddToNotificationList(record);
+    std::string key = record->notification->GetKey();
+
+    auto res = advancedNotificationService_->RemoveFromNotificationList(key,
+        record->notification, false, NotificationConstant::CLICK_REASON_DELETE);
+
+    ASSERT_EQ(res, (int)ERR_OK);
+}
+
+/**
+ * @tc.name: RemoveFromNotificationList_1001
+ * @tc.desc: test RemoveFromNotificationList when isCancel is true & reason is Onclick
+ * @tc.type: FUNC
+ */
+HWTEST_F(AdvancedNotificationServiceUnitTest, RemoveFromNotificationList_1001, Function | SmallTest | Level1)
+{
+    sptr<NotificationBundleOption> bundle = new NotificationBundleOption(TEST_DEFUALT_BUNDLE, SYSTEM_APP_UID);
+    sptr<NotificationRequest> request = new (std::nothrow) NotificationRequest();
+    request->SetNotificationId(1);
+    auto record = advancedNotificationService_->MakeNotificationRecord(request, bundle);
+    advancedNotificationService_->AddToNotificationList(record);
+    std::string key = record->notification->GetKey();
+
+    auto res = advancedNotificationService_->RemoveFromNotificationList(key,
+        record->notification, true, NotificationConstant::CLICK_REASON_DELETE);
+    ASSERT_EQ(res, (int)ERR_OK);
+}
+
+/**
+ * @tc.name: RemoveFromNotificationList_1002
+ * @tc.desc: test RemoveFromNotificationList when isCancel is true & reason is not Onclick
+ * @tc.type: FUNC
+ */
+HWTEST_F(AdvancedNotificationServiceUnitTest, RemoveFromNotificationList_1002, Function | SmallTest | Level1)
+{
+    sptr<NotificationBundleOption> bundle = new NotificationBundleOption(TEST_DEFUALT_BUNDLE, SYSTEM_APP_UID);
+    sptr<NotificationRequest> request = new (std::nothrow) NotificationRequest();
+    request->SetNotificationId(1);
+    auto record = advancedNotificationService_->MakeNotificationRecord(request, bundle);
+    advancedNotificationService_->AddToNotificationList(record);
+    std::string key = record->notification->GetKey();
+    auto res = advancedNotificationService_->RemoveFromNotificationList(key,
+        record->notification, true, NotificationConstant::DISTRIBUTED_ENABLE_CLOSE_DELETE);
+    ASSERT_EQ(res, (int)ERR_OK);
+}
+
+/**
+ * @tc.name: RemoveFromNotificationList_1003
+ * @tc.desc: test RemoveFromNotificationList when reason is Onclick && isSystemLiveView
+ * @tc.type: FUNC
+ */
+HWTEST_F(AdvancedNotificationServiceUnitTest, RemoveFromNotificationList_1003, Function | SmallTest | Level1)
+{
+    sptr<NotificationRequest> request = new (std::nothrow) NotificationRequest();
+    request->SetNotificationId(1);
+    request->SetSlotType(NotificationConstant::SlotType::LIVE_VIEW);
+    auto localLiveViewContent = std::make_shared<NotificationLocalLiveViewContent>();
+    auto content = std::make_shared<NotificationContent>(localLiveViewContent);
+    request->SetContent(content);
+    int creatorUid = 1;
+    request->SetCreatorUid(creatorUid);
+    int ownerUid = 2;
+    request->SetOwnerUid(ownerUid);
+    sptr<NotificationBundleOption> bundle = new NotificationBundleOption("test", creatorUid);
+    auto record = advancedNotificationService_->MakeNotificationRecord(request, bundle);
+    advancedNotificationService_->AddToNotificationList(record);
+    std::string key = record->notification->GetKey();
+    auto res = advancedNotificationService_->RemoveFromNotificationList(key,
+        record->notification, false, NotificationConstant::CLICK_REASON_DELETE);
+    ASSERT_EQ(res, (int)ERR_OK);
+}
+
+/**
+ * @tc.name: RemoveFromNotificationList_1004
+ * @tc.desc: test RemoveFromNotificationList when reason is Onclick && isCommonLiveView
+ * @tc.type: FUNC
+ */
+HWTEST_F(AdvancedNotificationServiceUnitTest, RemoveFromNotificationList_1004, Function | SmallTest | Level1)
+{
+    sptr<NotificationRequest> request = new (std::nothrow) NotificationRequest();
+    request->SetNotificationId(1);
+    request->SetSlotType(NotificationConstant::SlotType::LIVE_VIEW);
+    auto liveViewContent = std::make_shared<NotificationLiveViewContent>();
+    auto content = std::make_shared<NotificationContent>(liveViewContent);
+    request->SetContent(content);
+    int creatorUid = 1;
+    request->SetCreatorUid(creatorUid);
+    int ownerUid = 2;
+    request->SetOwnerUid(ownerUid);
+    sptr<NotificationBundleOption> bundle = new NotificationBundleOption("test", creatorUid);
+    auto record = advancedNotificationService_->MakeNotificationRecord(request, bundle);
+    advancedNotificationService_->AddToNotificationList(record);
+    std::string key = record->notification->GetKey();
+    auto res = advancedNotificationService_->RemoveFromNotificationList(key,
+        record->notification, false, NotificationConstant::CLICK_REASON_DELETE);
+    ASSERT_EQ(res, (int)ERR_OK);
+}
+
+/**
+ * @tc.name: RemoveFromNotificationList_1005
+ * @tc.desc: test RemoveFromNotificationList when reason is Onclick && normal notification
+ * @tc.type: FUNC
+ */
+HWTEST_F(AdvancedNotificationServiceUnitTest, RemoveFromNotificationList_1005, Function | SmallTest | Level1)
+{
+    sptr<NotificationRequest> request = new (std::nothrow) NotificationRequest();
+    request->SetNotificationId(1);
+    int creatorUid = 1;
+    request->SetCreatorUid(creatorUid);
+    int ownerUid = 2;
+    request->SetOwnerUid(ownerUid);
+    sptr<NotificationBundleOption> bundle = new NotificationBundleOption("test", creatorUid);
+    auto record = advancedNotificationService_->MakeNotificationRecord(request, bundle);
+    advancedNotificationService_->AddToNotificationList(record);
+    std::string key = record->notification->GetKey();
+    auto res = advancedNotificationService_->RemoveFromNotificationList(key,
+        record->notification, false, NotificationConstant::CLICK_REASON_DELETE);
+    ASSERT_EQ(res, (int)ERR_OK);
 }
 
 /**
@@ -1255,6 +1755,7 @@ HWTEST_F(AdvancedNotificationServiceUnitTest, RemoveFromNotificationListForDelet
     sptr<NotificationBundleOption> bundle = new NotificationBundleOption(TEST_DEFUALT_BUNDLE, SYSTEM_APP_UID);
     sptr<NotificationRequest> request = new (std::nothrow) NotificationRequest();
     request->SetNotificationId(1);
+    request->SetCreatorUserId(100);
     auto record = advancedNotificationService_->MakeNotificationRecord(request, bundle);
     record->notification->SetRemoveAllowed(false);
     advancedNotificationService_->AddToNotificationList(record);
@@ -1263,7 +1764,7 @@ HWTEST_F(AdvancedNotificationServiceUnitTest, RemoveFromNotificationListForDelet
 
     auto res = advancedNotificationService_->RemoveFromNotificationListForDeleteAll(key, userId, record->notification);
 
-    ASSERT_EQ(res, (int)ERR_ANS_NOTIFICATION_IS_UNALLOWED_REMOVEALLOWED);
+    ASSERT_EQ(res, (int)ERR_ANS_INNER_NOTIFICATION_IS_UNALLOWED_REMOVEALLOWED);
 }
 
 /**
@@ -1275,6 +1776,7 @@ HWTEST_F(AdvancedNotificationServiceUnitTest, RemoveFromNotificationListForDelet
 {
     sptr<NotificationBundleOption> bundle = new NotificationBundleOption(TEST_DEFUALT_BUNDLE, SYSTEM_APP_UID);
     sptr<NotificationRequest> request = new (std::nothrow) NotificationRequest();
+    request->SetCreatorUserId(100);
     auto record = advancedNotificationService_->MakeNotificationRecord(request, bundle);
     record->notification->SetRemoveAllowed(true);
     record->request->SetUnremovable(true);
@@ -1284,7 +1786,7 @@ HWTEST_F(AdvancedNotificationServiceUnitTest, RemoveFromNotificationListForDelet
 
     auto res = advancedNotificationService_->RemoveFromNotificationListForDeleteAll(key, userId, record->notification);
 
-    ASSERT_EQ(res, (int)ERR_ANS_NOTIFICATION_IS_UNREMOVABLE);
+    ASSERT_EQ(res, (int)ERR_ANS_INNER_NOTIFICATION_IS_UNREMOVABLE);
 }
 
 /**
@@ -1333,6 +1835,268 @@ HWTEST_F(AdvancedNotificationServiceUnitTest, GetFromDelayedNotificationList_100
     ASSERT_EQ(res2, nullptr);
 }
 
+static sptr<NotificationRequest> CreateAtomicServiceRequest(
+    int32_t notificationId, const std::string &bundleName, int32_t uid, int32_t userId, int32_t installStatus)
+{
+    sptr<NotificationRequest> request = new NotificationRequest(notificationId);
+    request->SetSlotType(NotificationConstant::SlotType::LIVE_VIEW);
+    auto liveContent = std::make_shared<NotificationLiveViewContent>();
+    auto content = std::make_shared<NotificationContent>(liveContent);
+    request->SetContent(content);
+    request->SetIsAgentNotification(true);
+    request->SetOwnerBundleName(bundleName);
+    request->SetOwnerUid(uid);
+    request->SetOwnerUserId(userId);
+    auto extendInfo = std::make_shared<AAFwk::WantParams>();
+    extendInfo->SetParam("autoServiceInstallStatus", AAFwk::Integer::Box(installStatus));
+    request->SetExtendInfo(extendInfo);
+    return request;
+}
+
+static std::shared_ptr<NotificationRecord> CreateAtomicServiceRecord(
+    int32_t notificationId, const std::string &bundleName, int32_t uid, int32_t userId)
+{
+    sptr<NotificationRequest> request = new NotificationRequest(notificationId);
+    request->SetSlotType(NotificationConstant::SlotType::LIVE_VIEW);
+    auto liveContent = std::make_shared<NotificationLiveViewContent>();
+    auto content = std::make_shared<NotificationContent>(liveContent);
+    request->SetContent(content);
+    request->SetIsAgentNotification(true);
+    request->SetOwnerBundleName(bundleName);
+    request->SetOwnerUid(uid);
+    request->SetOwnerUserId(userId);
+    auto record = std::make_shared<NotificationRecord>();
+    record->request = request;
+    record->isAtomicService = true;
+    return record;
+}
+
+/**
+ * @tc.name: GetFromNotificationListByAtomicServiceKey_00001
+ * @tc.desc: test GetFromNotificationListByAtomicServiceKey
+ * @tc.type: FUNC
+ */
+HWTEST_F(AdvancedNotificationServiceUnitTest,
+    GetFromNotificationListByAtomicServiceKey_00001, Function | SmallTest | Level1)
+{
+    sptr request = CreateAtomicServiceRequest(1, "com.test.bundle", 100, 100, 0);
+    auto record = CreateAtomicServiceRecord(1, "com.test.bundle", 100, 100);
+    record->request->SetLabel("testLabel");
+    request->SetLabel("testLabel");
+    advancedNotificationService_->notificationList_.push_back(record);
+
+    auto result = advancedNotificationService_->GetFromNotificationListByAtomicServiceKey(request);
+    EXPECT_NE(result, nullptr);
+    EXPECT_EQ(result->request->GetNotificationId(), 1);
+}
+
+/**
+ * @tc.name: GetFromNotificationListByAtomicServiceKey_00002
+ * @tc.desc: test GetFromNotificationListByAtomicServiceKey
+ * @tc.type: FUNC
+ */
+HWTEST_F(AdvancedNotificationServiceUnitTest,
+    GetFromNotificationListByAtomicServiceKey_00002, Function | SmallTest | Level1)
+{
+    sptr request = CreateAtomicServiceRequest(1, "com.test.bundle", 100, 100, 0);
+    request->SetLabel("testLabel");
+    auto record = CreateAtomicServiceRecord(2, "com.other.bundle", 200, 200);
+    record->request->SetLabel("otherLabel");
+    advancedNotificationService_->notificationList_.push_back(record);
+
+    auto result = advancedNotificationService_->GetFromNotificationListByAtomicServiceKey(request);
+    EXPECT_EQ(result, nullptr);
+}
+
+/**
+ * @tc.name: GetFromNotificationListByAtomicServiceKey_00003
+ * @tc.desc: test GetFromNotificationListByAtomicServiceKey
+ * @tc.type: FUNC
+ */
+HWTEST_F(AdvancedNotificationServiceUnitTest,
+    GetFromNotificationListByAtomicServiceKey_00003, Function | SmallTest | Level1)
+{
+    sptr request = CreateAtomicServiceRequest(1, "com.test.bundle", 100, 100, 0);
+    request->SetLabel("testLabel");
+    auto record = std::make_shared<NotificationRecord>();
+    record->request = new NotificationRequest(1);
+    record->request->SetOwnerBundleName("com.test.bundle");
+    record->request->SetNotificationId(1);
+    record->request->SetOwnerUserId(100);
+    record->request->SetLabel("testLabel");
+    record->isAtomicService = false;
+    advancedNotificationService_->notificationList_.push_back(record);
+
+    auto result = advancedNotificationService_->GetFromNotificationListByAtomicServiceKey(request);
+    EXPECT_EQ(result, nullptr);
+}
+
+/**
+ * @tc.name: GetFromNotificationListByAtomicServiceKey_00004
+ * @tc.desc: test GetFromNotificationListByAtomicServiceKey
+ * @tc.type: FUNC
+ */
+HWTEST_F(AdvancedNotificationServiceUnitTest,
+    GetFromNotificationListByAtomicServiceKey_00004, Function | SmallTest | Level1)
+{
+    sptr request = CreateAtomicServiceRequest(1, "com.test.bundle", 100, 100, 0);
+    request->SetLabel("testLabel");
+    auto record = std::make_shared<NotificationRecord>();
+    record->request = new NotificationRequest(1);
+    record->request->SetOwnerBundleName("com.test.bundle");
+    record->request->SetNotificationId(1);
+    record->request->SetOwnerUserId(100);
+    record->request->SetLabel("testLabel");
+    record->isAtomicService = true;
+    advancedNotificationService_->notificationList_.push_back(record);
+
+    auto result = advancedNotificationService_->GetFromNotificationListByAtomicServiceKey(request);
+    EXPECT_EQ(result, nullptr);
+}
+
+/**
+ * @tc.name: GetFromNotificationListByAtomicServiceKey_00005
+ * @tc.desc: test GetFromNotificationListByAtomicServiceKey
+ * @tc.type: FUNC
+ */
+HWTEST_F(AdvancedNotificationServiceUnitTest,
+    GetFromNotificationListByAtomicServiceKey_00005, Function | SmallTest | Level1)
+{
+    sptr request = CreateAtomicServiceRequest(1, "com.test.bundle", DEFAULT_UID, INVALID_USER_ID, 0);
+    request->SetLabel("testLabel");
+
+    auto result = advancedNotificationService_->GetFromNotificationListByAtomicServiceKey(request);
+    EXPECT_EQ(result, nullptr);
+}
+
+/**
+ * @tc.name: GetFromNotificationListByAtomicServiceKey_00006
+ * @tc.desc: test GetFromNotificationListByAtomicServiceKey when GetOsAccountLocalIdFromUid fails
+ *           with non-default owner uid, returns nullptr
+ * @tc.type: FUNC
+ */
+HWTEST_F(AdvancedNotificationServiceUnitTest,
+    GetFromNotificationListByAtomicServiceKey_00006, Function | SmallTest | Level1)
+{
+    sptr request = CreateAtomicServiceRequest(1, "com.test.bundle", NON_SYSTEM_APP_UID, INVALID_USER_ID, 0);
+    request->SetLabel("testLabel");
+    auto record = CreateAtomicServiceRecord(1, "com.test.bundle", NON_SYSTEM_APP_UID, 100);
+    record->request->SetLabel("testLabel");
+    advancedNotificationService_->notificationList_.push_back(record);
+
+    MockGetOsAccountLocalIdFromUid(false, 1);
+    auto result = advancedNotificationService_->GetFromNotificationListByAtomicServiceKey(request);
+    EXPECT_EQ(result, nullptr);
+    MockGetOsAccountLocalIdFromUid(true, 0); // reset to default for subsequent tests
+}
+
+/**
+ * @tc.name: GetFromNotificationListByAtomicServiceKey_00007
+ * @tc.desc: test GetFromNotificationListByAtomicServiceKey when resolved ownerUserId is invalid (<= 0),
+ *           returns nullptr
+ * @tc.type: FUNC
+ */
+HWTEST_F(AdvancedNotificationServiceUnitTest,
+    GetFromNotificationListByAtomicServiceKey_00007, Function | SmallTest | Level1)
+{
+    sptr request = CreateAtomicServiceRequest(1, "com.test.bundle", NON_SYSTEM_APP_UID, INVALID_USER_ID, 0);
+    request->SetLabel("testLabel");
+    auto record = CreateAtomicServiceRecord(1, "com.test.bundle", NON_SYSTEM_APP_UID, 100);
+    record->request->SetLabel("testLabel");
+    advancedNotificationService_->notificationList_.push_back(record);
+
+    MockGetOsAccountLocalIdFromUid(true, 1); // mock invalid userId (-2)
+    auto result = advancedNotificationService_->GetFromNotificationListByAtomicServiceKey(request);
+    EXPECT_EQ(result, nullptr);
+    MockGetOsAccountLocalIdFromUid(true, 0); // reset to default for subsequent tests
+}
+
+/**
+ * @tc.name: GetFromNotificationListByAtomicServiceKey_00008
+ * @tc.desc: test GetFromNotificationListByAtomicServiceKey resolves ownerUserId from uid and matches record
+ * @tc.type: FUNC
+ */
+HWTEST_F(AdvancedNotificationServiceUnitTest,
+    GetFromNotificationListByAtomicServiceKey_00008, Function | SmallTest | Level1)
+{
+    sptr request = CreateAtomicServiceRequest(1, "com.test.bundle", NON_SYSTEM_APP_UID, INVALID_USER_ID, 0);
+    request->SetLabel("testLabel");
+    auto record = CreateAtomicServiceRecord(1, "com.test.bundle", NON_SYSTEM_APP_UID, 100);
+    record->request->SetLabel("testLabel");
+    advancedNotificationService_->notificationList_.push_back(record);
+
+    // annex mock default resolves uid to userId 100, request ownerUserId becomes 100 and matches record
+    auto result = advancedNotificationService_->GetFromNotificationListByAtomicServiceKey(request);
+    EXPECT_NE(result, nullptr);
+    EXPECT_EQ(result->request->GetNotificationId(), 1);
+}
+
+/**
+ * @tc.name: IsAtomicServiceCreateOrUpdateByUninstall_00001
+ * @tc.desc: test IsAtomicServiceCreateOrUpdateByUninstall
+ * @tc.type: FUNC
+ */
+HWTEST_F(AdvancedNotificationServiceUnitTest,
+    IsAtomicServiceCreateOrUpdateByUninstall_00001, Function | SmallTest | Level1)
+{
+    sptr request = CreateAtomicServiceRequest(1, "com.test.bundle", 100, 100, PKG_INSTALL_STATUS_UNKMOWN);
+
+    bool result = advancedNotificationService_->IsAtomicServiceCreateOrUpdateByUninstall(request);
+    EXPECT_EQ(result, false);
+}
+
+/**
+ * @tc.name: IsAtomicServiceCreateOrUpdateByUninstall_00002
+ * @tc.desc: test IsAtomicServiceCreateOrUpdateByUninstall
+ * @tc.type: FUNC
+ */
+HWTEST_F(AdvancedNotificationServiceUnitTest,
+    IsAtomicServiceCreateOrUpdateByUninstall_00002, Function | SmallTest | Level1)
+{
+    sptr request = CreateAtomicServiceRequest(1, "com.test.bundle", 100, 100, PKG_INSTALL_STATUS_UNINSTALL);
+
+    bool result = advancedNotificationService_->IsAtomicServiceCreateOrUpdateByUninstall(request);
+    EXPECT_EQ(result, true);
+}
+
+/**
+ * @tc.name: IsAtomicServiceCreateOrUpdateByUninstall_00003
+ * @tc.desc: test IsAtomicServiceCreateOrUpdateByUninstall
+ * @tc.type: FUNC
+ */
+HWTEST_F(AdvancedNotificationServiceUnitTest,
+    IsAtomicServiceCreateOrUpdateByUninstall_00003, Function | SmallTest | Level1)
+{
+    sptr request = CreateAtomicServiceRequest(1, "com.test.bundle", 100, 100, PKG_INSTALL_STATUS_INSTALL);
+    request->SetLabel("testLabel");
+    auto record = CreateAtomicServiceRecord(1, "com.test.bundle", 100, 100);
+    record->request->SetLabel("testLabel");
+    advancedNotificationService_->notificationList_.push_back(record);
+
+    bool result = advancedNotificationService_->IsAtomicServiceCreateOrUpdateByUninstall(request);
+    EXPECT_EQ(result, true);
+    auto extendInfo = request->GetExtendInfo();
+    if (extendInfo != nullptr) {
+        int32_t status = extendInfo->GetIntParam("autoServiceInstallStatus", PKG_INSTALL_STATUS_UNKMOWN);
+        EXPECT_EQ(status, PKG_INSTALL_STATUS_UNINSTALL);
+    }
+}
+
+/**
+ * @tc.name: IsAtomicServiceCreateOrUpdateByUninstall_00004
+ * @tc.desc: test IsAtomicServiceCreateOrUpdateByUninstall
+ * @tc.type: FUNC
+ */
+HWTEST_F(AdvancedNotificationServiceUnitTest,
+    IsAtomicServiceCreateOrUpdateByUninstall_00004, Function | SmallTest | Level1)
+{
+    sptr request = CreateAtomicServiceRequest(1, "com.test.bundle", 100, 100, PKG_INSTALL_STATUS_INSTALL);
+    request->SetLabel("testLabel");
+
+    bool result = advancedNotificationService_->IsAtomicServiceCreateOrUpdateByUninstall(request);
+    EXPECT_EQ(result, false);
+}
+
 /**
  * @tc.name: GetAllNotificationsBySlotType_100
  * @tc.desc: test GetAllNotificationsBySlotType when caller is not subsystem and system app.
@@ -1348,7 +2112,7 @@ HWTEST_F(AdvancedNotificationServiceUnitTest, GetAllNotificationsBySlotType_100,
 
     auto res = advancedNotificationService_->GetAllNotificationsBySlotType(notifications, slotType);
 
-    ASSERT_EQ(res, (int)ERR_ANS_NON_SYSTEM_APP);
+    ASSERT_EQ(res, (int)ERR_ANS_INNER_NON_SYSTEM_APP);
 }
 
 /**
@@ -1367,7 +2131,7 @@ HWTEST_F(AdvancedNotificationServiceUnitTest, GetAllNotificationsBySlotType_200,
 
     auto res = advancedNotificationService_->GetAllNotificationsBySlotType(notifications, slotType);
 
-    ASSERT_EQ(res, (int)ERR_ANS_PERMISSION_DENIED);
+    ASSERT_EQ(res, (int)ERR_ANS_INNER_PERMISSION_DENIED);
 }
 
 /**
@@ -1388,7 +2152,7 @@ HWTEST_F(AdvancedNotificationServiceUnitTest, GetAllNotificationsBySlotType_300,
 
     auto res = advancedNotificationService_->GetAllNotificationsBySlotType(notifications, slotType);
 
-    ASSERT_EQ(res, (int)ERR_ANS_INVALID_PARAM);
+    ASSERT_EQ(res, (int)ERR_ANS_INNER_INVALID_PARAM);
 }
 
 /**
@@ -1471,7 +2235,7 @@ HWTEST_F(AdvancedNotificationServiceUnitTest, GetAllNotificationsBySlotType_700,
     std::vector<sptr<Notification>> notifications;
     NotificationConstant::SlotType slotType = NotificationConstant::SlotType::SOCIAL_COMMUNICATION;
     auto res = advancedNotificationService_->GetAllNotificationsBySlotType(notifications, slotType);
-    ASSERT_EQ(res, (int)ERR_ANS_GET_ACTIVE_USER_FAILED);
+    ASSERT_EQ(res, (int)ERR_ANS_INNER_GET_ACTIVE_USER_FAILED);
     MockQueryForgroundOsAccountId(true, 0);
 }
 
@@ -1565,7 +2329,7 @@ HWTEST_F(AdvancedNotificationServiceUnitTest, RegisterPushCallback_100, Function
 
     auto res = advancedNotificationService_->RegisterPushCallback(pushCallback, notificationCheckRequest);
 
-    ASSERT_EQ(res, (int)ERR_ANS_NON_SYSTEM_APP);
+    ASSERT_EQ(res, (int)ERR_ANS_INNER_NON_SYSTEM_APP);
 }
 
 /**
@@ -1747,7 +2511,7 @@ HWTEST_F(AdvancedNotificationServiceUnitTest, CheckSoundPermission_100, Function
 
     auto ret = advancedNotificationService_->CheckSoundPermission(request, bundleOption);
 
-    ASSERT_EQ(ret, (int)ERR_ANS_INVALID_PARAM);
+    ASSERT_EQ(ret, (int)ERR_ANS_INNER_INVALID_PARAM);
 }
 
 /**
@@ -1801,7 +2565,7 @@ HWTEST_F(AdvancedNotificationServiceUnitTest, CheckLongTermLiveView_200, Functio
 
     auto ret = advancedNotificationService_->CheckLongTermLiveView(request, "");
 
-    ASSERT_EQ(ret, (int)ERR_ANS_INVALID_PARAM);
+    ASSERT_EQ(ret, (int)ERR_ANS_INNER_INVALID_PARAM);
 }
 
 #ifdef NOTIFICATION_SMART_REMINDER_SUPPORTED
@@ -1819,7 +2583,7 @@ HWTEST_F(AdvancedNotificationServiceUnitTest, RegisterSwingCallback_100, Functio
 
     auto ret = advancedNotificationService_->RegisterSwingCallback(swingCallback);
 
-    ASSERT_EQ(ret, (int)ERR_ANS_NON_SYSTEM_APP);
+    ASSERT_EQ(ret, (int)ERR_ANS_INNER_NON_SYSTEM_APP);
 }
 
 /**
@@ -1835,7 +2599,7 @@ HWTEST_F(AdvancedNotificationServiceUnitTest, RegisterSwingCallback_200, Functio
 
     auto ret = advancedNotificationService_->RegisterSwingCallback(swingCallback);
 
-    ASSERT_EQ(ret, (int)ERR_ANS_PERMISSION_DENIED);
+    ASSERT_EQ(ret, (int)ERR_ANS_INNER_PERMISSION_DENIED);
 }
 
 /**
@@ -1871,7 +2635,7 @@ HWTEST_F(AdvancedNotificationServiceUnitTest, UpdateNotificationTimerByUid_100, 
 
     auto ret = advancedNotificationService_->UpdateNotificationTimerByUid(uid, isPaused);
 
-    ASSERT_EQ(ret, (int)ERR_ANS_NOT_SYSTEM_SERVICE);
+    ASSERT_EQ(ret, (int)ERR_ANS_INNER_NOT_SYSTEM_SERVICE);
 }
 
 /**
@@ -1889,7 +2653,7 @@ HWTEST_F(AdvancedNotificationServiceUnitTest, UpdateNotificationTimerByUid_200, 
 
     auto ret = advancedNotificationService_->UpdateNotificationTimerByUid(uid, isPaused);
 
-    ASSERT_EQ(ret, (int)ERR_ANS_INVALID_PARAM);
+    ASSERT_EQ(ret, (int)ERR_ANS_INNER_INVALID_PARAM);
 }
 
 /**
@@ -1923,7 +2687,7 @@ HWTEST_F(AdvancedNotificationServiceUnitTest, DisableNotificationFeature_100, Fu
 
     auto ret = advancedNotificationService_->DisableNotificationFeature(notificationDisable);
 
-    ASSERT_EQ(ret, (int)ERR_ANS_NON_SYSTEM_APP);
+    ASSERT_EQ(ret, (int)ERR_ANS_INNER_NON_SYSTEM_APP);
 }
 
 /**
@@ -1940,7 +2704,7 @@ HWTEST_F(AdvancedNotificationServiceUnitTest, DisableNotificationFeature_200, Fu
 
     auto ret = advancedNotificationService_->DisableNotificationFeature(notificationDisable);
 
-    ASSERT_EQ(ret, (int)ERR_ANS_PERMISSION_DENIED);
+    ASSERT_EQ(ret, (int)ERR_ANS_INNER_PERMISSION_DENIED);
 }
 
 /**
@@ -1959,7 +2723,7 @@ HWTEST_F(AdvancedNotificationServiceUnitTest, DisableNotificationFeature_300, Fu
 
     auto ret = advancedNotificationService_->DisableNotificationFeature(notificationDisable);
 
-    ASSERT_EQ(ret, (int)ERR_ANS_INVALID_PARAM);
+    ASSERT_EQ(ret, (int)ERR_ANS_INNER_INVALID_PARAM);
 }
 
 /**
@@ -2055,9 +2819,9 @@ HWTEST_F(AdvancedNotificationServiceUnitTest, IsDoNotDisturbEnabled_NoPermission
     bool isEnabled = false;
     MockIsVerfyPermisson(false);
     auto ret = advancedNotificationService_->IsDoNotDisturbEnabled(userId, isEnabled);
-    ASSERT_EQ(ret, ERROR_PERMISSION_DENIED);
+    ASSERT_EQ(ret, ERR_ANS_INNER_PERMISSION_DENIED);
 }
- 
+
 /**
  * @tc.name: IsDoNotDisturbEnabled_200
  * @tc.desc: Test IsDoNotDisturbEnabled_200 when dataShareHelper succeeded to query.
@@ -2075,11 +2839,11 @@ HWTEST_F(AdvancedNotificationServiceUnitTest, IsDoNotDisturbEnabled_200, Functio
     MockIsVerfyPermisson(true);
     advancedNotificationService_->RefreshNotDisturbEnableState();
     auto ret = advancedNotificationService_->IsDoNotDisturbEnabled(userId, isEnabled);
- 
+
     ASSERT_EQ(ret, ERR_OK);
     DelayedSingleton<AdvancedDatashareHelper>::GetInstance()->SetIsDataShareReady(false);
 }
- 
+
 /**
  * @tc.name: IsNotifyAllowedInDoNotDisturb_100
  * @tc.desc: Test IsNotifyAllowedInDoNotDisturb_100 when caller has no permission.
@@ -2091,9 +2855,9 @@ HWTEST_F(AdvancedNotificationServiceUnitTest, IsNotifyAllowedInDoNotDisturb_100,
     int32_t userId = 100;
     MockIsVerfyPermisson(false);
     auto ret = advancedNotificationService_->IsNotifyAllowedInDoNotDisturb(userId, isEnabled);
-    ASSERT_EQ(ret, ERROR_PERMISSION_DENIED);
+    ASSERT_EQ(ret, ERR_ANS_INNER_PERMISSION_DENIED);
 }
- 
+
 /**
  * @tc.name: IsNotifyAllowedInDoNotDisturb_200
  * @tc.desc: Test IsNotifyAllowedInDoNotDisturb_200 when dataShareHelper succeeded to query.
@@ -2111,10 +2875,10 @@ HWTEST_F(AdvancedNotificationServiceUnitTest, IsNotifyAllowedInDoNotDisturb_200,
     MockIsVerfyPermisson(true);
     advancedNotificationService_->RefreshNotDisturbWhiteList();
     auto ret = advancedNotificationService_->IsNotifyAllowedInDoNotDisturb(userId, isEnabled);
- 
+
     ASSERT_EQ(ret, ERR_OK);
 }
- 
+
 /**
  * @tc.name: IsDoNotDisturbEnabled_300
  * @tc.desc: Test IsDoNotDisturbEnabled_300 when caller has permission.
@@ -2131,7 +2895,7 @@ HWTEST_F(AdvancedNotificationServiceUnitTest, IsDoNotDisturbEnabled_300, Functio
         enabledObserver->OnChange();
     }
     enabledObserver = nullptr;
-    
+
     sptr<AdvancedNotdisturbWhiteListObserver> observer = new (std::nothrow) AdvancedNotdisturbWhiteListObserver();
     if (observer != nullptr) {
         observer->OnChange();
@@ -2151,7 +2915,7 @@ HWTEST_F(AdvancedNotificationServiceUnitTest, GetStatisticsByBundle_100, Functio
     std::vector<NotificationStatistics> statistics;
     MockIsSystemApp(false);
     auto ret = advancedNotificationService_->GetStatisticsByBundle(bundleOptions, statistics);
-    ASSERT_EQ(ret, ERR_ANS_NON_SYSTEM_APP);
+    ASSERT_EQ(ret, ERR_ANS_INNER_NON_SYSTEM_APP);
 }
 
 /**
@@ -2166,7 +2930,7 @@ HWTEST_F(AdvancedNotificationServiceUnitTest, GetStatisticsByBundle_101, Functio
     MockIsSystemApp(true);
     MockGetTokenTypeFlag(ATokenTypeEnum::TOKEN_INVALID);
     auto ret = advancedNotificationService_->GetStatisticsByBundle(bundleOptions, statistics);
-    ASSERT_EQ(ret, ERR_ANS_NON_SYSTEM_APP);
+    ASSERT_EQ(ret, ERR_ANS_INNER_NON_SYSTEM_APP);
 }
 
 /**
@@ -2182,7 +2946,7 @@ HWTEST_F(AdvancedNotificationServiceUnitTest, GetStatisticsByBundle_102, Functio
     MockGetTokenTypeFlag(ATokenTypeEnum::TOKEN_NATIVE);
     MockIsVerfyPermisson(false);
     auto ret = advancedNotificationService_->GetStatisticsByBundle(bundleOptions, statistics);
-    ASSERT_EQ(ret, ERR_ANS_PERMISSION_DENIED);
+    ASSERT_EQ(ret, ERR_ANS_INNER_PERMISSION_DENIED);
 }
 
 /**
@@ -2208,6 +2972,334 @@ HWTEST_F(AdvancedNotificationServiceUnitTest, GetStatisticsByBundle_103, Functio
     auto ret = advancedNotificationService_->GetStatisticsByBundle(bundleOptions, statistics);
     ASSERT_EQ(ret, ERR_OK);
 }
+
+#ifdef ANS_FEATURE_DIST_NOTIFICATION_PERSIST
+/**
+ * @tc.name: SetNotificationRequestToDbCommon_100
+ * @tc.desc: Test SetNotificationRequestToDbCommon when VerifyNativeToken true.
+ * @tc.type: FUNC
+ */
+HWTEST_F(AdvancedNotificationServiceUnitTest, SetNotificationRequestToDbCommon_100, Function | SmallTest | Level1)
+{
+    GTEST_LOG_(INFO) << "SetNotificationRequestToDb_100 test start";
+    advancedNotificationService_->notificationList_.clear();
+    sptr<MockNotificationRequest> request = new MockNotificationRequest();
+    EXPECT_CALL(*request, ToJson(testing::_))
+        .WillOnce(testing::DoAll(
+            testing::SetArgReferee<0>(nlohmann::json{{"status", "success"}}),
+            testing::Return(false)
+        ));
+    std::shared_ptr<NotificationNormalContent> normalContent = std::make_shared<NotificationNormalContent>();
+    normalContent->SetTitle("title_1");
+    std::shared_ptr<NotificationContent> content = std::make_shared<NotificationContent>(normalContent);
+    request->SetContent(content);
+    request->SetCreatorUid(100);
+    request->SetCreatorUserId(100);
+    request->SetSlotType(NotificationConstant::SlotType::SOCIAL_COMMUNICATION);
+    std::string bundleName = "BundleName_04";
+    int32_t uid = 100;
+    sptr<NotificationBundleOption> bundleOption = new NotificationBundleOption(bundleName, uid);
+    AdvancedNotificationService::NotificationRequestDb requestDbObj =
+        { .request = request, .bundleOption = bundleOption };
+    auto result = advancedNotificationService_->SetNotificationRequestToDbCommon(requestDbObj);
+    ASSERT_EQ(result, (int)ERR_ANS_INNER_TASK_ERR);
+}
+
+/**
+ * @tc.name: SetNotificationRequestToDbCommon_200
+ * @tc.desc: Test SetNotificationRequestToDbCommon when VerifyNativeToken true.
+ * @tc.type: FUNC
+ */
+HWTEST_F(AdvancedNotificationServiceUnitTest, SetNotificationRequestToDbCommon_200, Function | SmallTest | Level1)
+{
+    advancedNotificationService_->notificationList_.clear();
+    sptr<NotificationRequest> request = new NotificationRequest(1);
+    std::shared_ptr<NotificationNormalContent> normalContent = std::make_shared<NotificationNormalContent>();
+    normalContent->SetTitle("title_1");
+    std::shared_ptr<NotificationContent> content = std::make_shared<NotificationContent>(normalContent);
+    request->SetContent(content);
+    request->SetCreatorUid(100);
+    request->SetCreatorUserId(100);
+    request->SetLabel("test_4");
+    request->SetSlotType(NotificationConstant::SlotType::SOCIAL_COMMUNICATION);
+    std::string bundleName = "BundleName_04";
+    int32_t uid = 100;
+    sptr<MockNotificationBundleOption> bundleOption = new MockNotificationBundleOption();
+    EXPECT_CALL(*bundleOption, ToJson(testing::_))
+        .WillOnce(testing::DoAll(
+            testing::SetArgReferee<0>(nlohmann::json{{"status", "success"}}),
+            testing::Return(false)
+        ));
+    bundleOption->SetBundleName(bundleName);
+    bundleOption->SetUid(uid);
+    AdvancedNotificationService::NotificationRequestDb requestDbObj =
+        { .request = request, .bundleOption = bundleOption };
+    auto result = advancedNotificationService_->SetNotificationRequestToDbCommon(requestDbObj);
+    ASSERT_EQ(result, (int)ERR_ANS_INNER_TASK_ERR);
+}
+
+/**
+ * @tc.name: SetNotificationRequestToDbCommon_300
+ * @tc.desc: Test SetNotificationRequestToDbCommon when VerifyNativeToken true.
+ * @tc.type: FUNC
+ */
+HWTEST_F(AdvancedNotificationServiceUnitTest, SetNotificationRequestToDbCommon_300, Function | SmallTest | Level1)
+{
+    advancedNotificationService_->notificationList_.clear();
+    sptr<NotificationRequest> request = new NotificationRequest(1);
+    std::shared_ptr<NotificationNormalContent> normalContent = std::make_shared<NotificationNormalContent>();
+    normalContent->SetTitle("title_1");
+    std::shared_ptr<NotificationContent> content = std::make_shared<NotificationContent>(normalContent);
+    request->SetContent(content);
+    request->SetCreatorUid(100);
+    request->SetCreatorUserId(100);
+    request->SetLabel("test_4");
+    request->SetSlotType(NotificationConstant::SlotType::SOCIAL_COMMUNICATION);
+    std::string bundleName = "BundleName_04";
+    int32_t uid = 100;
+    sptr<MockNotificationBundleOption> bundleOption = new MockNotificationBundleOption();
+    EXPECT_CALL(*bundleOption, ToJson(testing::_))
+        .WillOnce(testing::DoAll(
+            testing::SetArgReferee<0>(nlohmann::json{""}),
+            testing::Return(true)
+        ));
+    bundleOption->SetBundleName(bundleName);
+    bundleOption->SetUid(uid);
+    MockEncrypt(false);
+    AdvancedNotificationService::NotificationRequestDb requestDbObj =
+        { .request = request, .bundleOption = bundleOption };
+    auto result = advancedNotificationService_->SetNotificationRequestToDbCommon(requestDbObj);
+    ASSERT_EQ(result, (int)ERR_ANS_INNER_ENCRYPT_FAIL);
+    MockEncrypt(true);
+}
+
+/**
+ * @tc.name: SetNotificationRequestToDbCommon_400
+ * @tc.desc: Test SetNotificationRequestToDbCommon when VerifyNativeToken true.
+ * @tc.type: FUNC
+ */
+HWTEST_F(AdvancedNotificationServiceUnitTest, SetNotificationRequestToDbCommon_400, Function | SmallTest | Level1)
+{
+    advancedNotificationService_->notificationList_.clear();
+    sptr<NotificationRequest> request = new NotificationRequest(1);
+    std::shared_ptr<NotificationNormalContent> normalContent = std::make_shared<NotificationNormalContent>();
+    normalContent->SetTitle("title_1");
+    std::shared_ptr<NotificationContent> content = std::make_shared<NotificationContent>(normalContent);
+    request->SetContent(content);
+    request->SetCreatorUid(100);
+    request->SetCreatorUserId(100);
+    request->SetLabel("test_4");
+    request->SetSlotType(NotificationConstant::SlotType::SOCIAL_COMMUNICATION);
+    std::string bundleName = "BundleName_04";
+    int32_t uid = 100;
+    sptr<NotificationBundleOption> bundleOption = new NotificationBundleOption();
+    bundleOption->SetBundleName(bundleName);
+    bundleOption->SetUid(uid);
+    MockInsertData(false);
+    AdvancedNotificationService::NotificationRequestDb requestDbObj =
+        { .request = request, .bundleOption = bundleOption };
+    auto result = advancedNotificationService_->SetNotificationRequestToDbCommon(requestDbObj);
+    ASSERT_NE(result, ERR_OK);
+}
+
+/**
+ * @tc.name: SetNotificationRequestToDbCommon_500
+ * @tc.desc: Test SetNotificationRequestToDbCommon when VerifyNativeToken true.
+ * @tc.type: FUNC
+ */
+HWTEST_F(AdvancedNotificationServiceUnitTest, SetNotificationRequestToDbCommon_500, Function | SmallTest | Level1)
+{
+    MockIsVerfyPermisson(true);
+    MockGetTokenTypeFlag(Security::AccessToken::ATokenTypeEnum::TOKEN_NATIVE);
+    IPCSkeleton::SetCallingUid(5557);
+    advancedNotificationService_->notificationList_.clear();
+    sptr<NotificationRequest> request = new NotificationRequest(1);
+    std::shared_ptr<NotificationNormalContent> normalContent = std::make_shared<NotificationNormalContent>();
+    normalContent->SetTitle("title_1");
+    std::shared_ptr<NotificationContent> content = std::make_shared<NotificationContent>(normalContent);
+    request->SetContent(content);
+    request->SetCreatorUid(100);
+    request->SetCreatorUserId(100);
+    request->SetLabel("test_4");
+    request->SetSlotType(NotificationConstant::SlotType::SOCIAL_COMMUNICATION);
+    MockInsertData(false);
+    auto result = advancedNotificationService_->PublishNotificationForIndirectProxy(request);
+    ASSERT_NE(result, ERR_OK);
+    std::this_thread::sleep_for(std::chrono::seconds(1));
+    MockInsertData(true);
+}
+
+/**
+ * @tc.name: SetNotificationRequestToDbCommon_600
+ * @tc.desc: Test SetNotificationRequestToDbCommon when VerifyNativeToken true.
+ * @tc.type: FUNC
+ */
+HWTEST_F(AdvancedNotificationServiceUnitTest, SetNotificationRequestToDbCommon_600, Function | SmallTest | Level1)
+{
+    advancedNotificationService_->notificationList_.clear();
+    sptr<NotificationRequest> request = new NotificationRequest(1);
+    std::shared_ptr<NotificationNormalContent> normalContent = std::make_shared<NotificationNormalContent>();
+    normalContent->SetTitle("title_1");
+    std::shared_ptr<NotificationContent> content = std::make_shared<NotificationContent>(normalContent);
+    std::string bundleName = "BundleName_04";
+    request->SetContent(content);
+    request->SetCreatorUid(100);
+    request->SetCreatorUserId(100);
+    request->SetOwnerBundleName(bundleName);
+    request->SetOwnerUid(100);
+    request->SetLabel("test_4");
+    request->SetSlotType(NotificationConstant::SlotType::SOCIAL_COMMUNICATION);
+    request->SetIsAgentNotification(true);
+    MockInsertData(false);
+    auto result = advancedNotificationService_->PublishNotificationBySa(request);
+    ASSERT_EQ(result.Ok(), false);
+    std::this_thread::sleep_for(std::chrono::seconds(1));
+    MockInsertData(true);
+}
+
+/**
+ * @tc.name: PublishNotificationBySa_InInProgress_100
+ * @tc.desc: Test SA publish notification with isInProgress true, isInProgress should keep true and report event.
+ * @tc.type: FUNC
+ */
+HWTEST_F(AdvancedNotificationServiceUnitTest, PublishNotificationBySa_InInProgress_100, Function | SmallTest | Level1)
+{
+    advancedNotificationService_->notificationList_.clear();
+    sptr<NotificationRequest> request = new NotificationRequest(1);
+    std::shared_ptr<NotificationNormalContent> normalContent = std::make_shared<NotificationNormalContent>();
+    normalContent->SetTitle("title_1");
+    std::shared_ptr<NotificationContent> content = std::make_shared<NotificationContent>(normalContent);
+    std::string bundleName = "BundleName_04";
+    request->SetContent(content);
+    request->SetCreatorUid(100);
+    request->SetCreatorUserId(100);
+    request->SetOwnerBundleName(bundleName);
+    request->SetOwnerUid(100);
+    request->SetLabel("test_4");
+    request->SetSlotType(NotificationConstant::SlotType::SOCIAL_COMMUNICATION);
+    request->SetIsAgentNotification(true);
+    request->SetInProgress(true);
+    MockInsertData(false);
+    auto result = advancedNotificationService_->PublishNotificationBySa(request);
+    ASSERT_EQ(request->IsInProgress(), true);
+    ASSERT_EQ(result.Ok(), false);
+    std::this_thread::sleep_for(std::chrono::seconds(1));
+    MockInsertData(true);
+}
+
+
+/**
+ * @tc.name: SetEncryptToDB_100
+ * @tc.desc: Test SetEncryptToDB.
+ * @tc.type: FUNC
+ */
+HWTEST_F(AdvancedNotificationServiceUnitTest, SetEncryptToDB_100, Function | SmallTest | Level1)
+{
+    sptr<NotificationRequest> request = new NotificationRequest(1);
+    sptr<NotificationBundleOption> bundleOption = new NotificationBundleOption();
+    bundleOption->SetBundleName("testBundle");
+    bundleOption->SetUid(100);
+    AdvancedNotificationService::NotificationRequestDb requestDbObj =
+        { .request = request, .bundleOption = nullptr };
+    auto result = advancedNotificationService_->SetEncryptToDB(requestDbObj);
+    ASSERT_EQ(result, false);
+
+    AdvancedNotificationService::NotificationRequestDb requestDbObj1 =
+        { .request = nullptr, .bundleOption = bundleOption };
+    result = advancedNotificationService_->SetEncryptToDB(requestDbObj1);
+    ASSERT_EQ(result, false);
+}
+
+/**
+ * @tc.name: SetEncryptToDB_200
+ * @tc.desc: Test SetEncryptToDB.
+ * @tc.type: FUNC
+ */
+HWTEST_F(AdvancedNotificationServiceUnitTest, SetEncryptToDB_200, Function | SmallTest | Level1)
+{
+    std::string bundleName = "BundleName_04";
+    int32_t uid = 100;
+    sptr<NotificationBundleOption> bundleOption = new NotificationBundleOption();
+    bundleOption->SetBundleName(bundleName);
+    bundleOption->SetUid(uid);
+    sptr<MockNotificationRequest> request = new MockNotificationRequest();
+    EXPECT_CALL(*request, ToJson(testing::_))
+        .WillOnce(testing::DoAll(
+            testing::SetArgReferee<0>(nlohmann::json{{"status", "success"}}),
+            testing::Return(false)
+        ));
+
+    AdvancedNotificationService::NotificationRequestDb requestDbObj =
+        { .request = request, .bundleOption = bundleOption };
+    auto result = advancedNotificationService_->SetEncryptToDB(requestDbObj);
+    ASSERT_EQ(result, false);
+}
+
+/**
+ * @tc.name: SetEncryptToDB_300
+ * @tc.desc: Test SetEncryptToDB.
+ * @tc.type: FUNC
+ */
+HWTEST_F(AdvancedNotificationServiceUnitTest, SetEncryptToDB_300, Function | SmallTest | Level1)
+{
+    std::string bundleName = "BundleName_04";
+    int32_t uid = 100;
+    sptr<MockNotificationBundleOption> bundleOption = new MockNotificationBundleOption();
+    EXPECT_CALL(*bundleOption, ToJson(testing::_))
+        .WillOnce(testing::DoAll(
+            testing::SetArgReferee<0>(nlohmann::json{{"status", "success"}}),
+            testing::Return(false)
+        ));
+    bundleOption->SetBundleName(bundleName);
+    bundleOption->SetUid(uid);
+    sptr<NotificationRequest> request = new NotificationRequest(1);
+    std::shared_ptr<NotificationNormalContent> normalContent = std::make_shared<NotificationNormalContent>();
+    normalContent->SetTitle("title_1");
+    std::shared_ptr<NotificationContent> content = std::make_shared<NotificationContent>(normalContent);
+    request->SetContent(content);
+    request->SetCreatorUid(100);
+    request->SetCreatorUserId(100);
+    request->SetLabel("test_4");
+    request->SetSlotType(NotificationConstant::SlotType::SOCIAL_COMMUNICATION);
+
+    AdvancedNotificationService::NotificationRequestDb requestDbObj =
+        { .request = request, .bundleOption = bundleOption };
+    auto result = advancedNotificationService_->SetEncryptToDB(requestDbObj);
+    ASSERT_EQ(result, false);
+}
+
+/**
+ * @tc.name: SetSnoozeDelayTimeToDB_100
+ * @tc.desc: Test SetSnoozeDelayTimeToDB.
+ * @tc.type: FUNC
+ */
+HWTEST_F(AdvancedNotificationServiceUnitTest, SetSnoozeDelayTimeToDB_100, Function | SmallTest | Level1)
+{
+    std::string bundleName = "BundleName_04";
+    int32_t uid = 100;
+    sptr<MockNotificationBundleOption> bundleOption = new MockNotificationBundleOption();
+    EXPECT_CALL(*bundleOption, ToJson(testing::_))
+        .WillOnce(testing::DoAll(
+            testing::SetArgReferee<0>(nlohmann::json{{"status", "success"}}),
+            testing::Return(false)
+        ));
+    bundleOption->SetBundleName(bundleName);
+    bundleOption->SetUid(uid);
+    sptr<NotificationRequest> request = new NotificationRequest(1);
+    std::shared_ptr<NotificationNormalContent> normalContent = std::make_shared<NotificationNormalContent>();
+    normalContent->SetTitle("title_1");
+    std::shared_ptr<NotificationContent> content = std::make_shared<NotificationContent>(normalContent);
+    request->SetContent(content);
+    request->SetCreatorUid(100);
+    request->SetCreatorUserId(100);
+    request->SetLabel("test_4");
+    request->SetSlotType(NotificationConstant::SlotType::SOCIAL_COMMUNICATION);
+    auto record = advancedNotificationService_->MakeNotificationRecord(request, bundleOption);
+
+    auto result = advancedNotificationService_->SetSnoozeDelayTimeToDB(100, record);
+    ASSERT_EQ(result, false);
+}
+#endif
 
 #ifdef ANS_FEATURE_NOTIFICATION_STATISTICS
 /**
@@ -2235,6 +3327,607 @@ HWTEST_F(AdvancedNotificationServiceUnitTest, SetNotificationStatisticsToDB_100,
     int ret = statistic.size();
     ASSERT_EQ(ret, 1);
 }
+
+/**
+ * @tc.name: SetNotificationStatisticsToDB_200
+ * @tc.desc: Test SetNotificationStatisticsToDB returns early when ResolveStatisticsTableUserId < 0 (line 802),
+ *           so no statistics row is written.
+ * @tc.type: FUNC
+ */
+HWTEST_F(AdvancedNotificationServiceUnitTest, SetNotificationStatisticsToDB_200, Function | SmallTest | Level1)
+{
+    sptr<NotificationRequest> request = new (std::nothrow) NotificationRequest();
+    auto bundle = new NotificationBundleOption(TEST_DEFUALT_BUNDLE, SYSTEM_APP_UID);
+    request->SetNotificationId(200);
+    auto record = advancedNotificationService_->MakeNotificationRecord(request, bundle);
+    sptr<NotificationBundleOption> bundle01 = sptr<NotificationBundleOption>::MakeSptr();
+    bundle01->SetBundleName(TEST_DEFUALT_BUNDLE);
+    bundle01->SetUid(200200);
+
+    // userId resolution fails -> ResolveStatisticsTableUserId returns INVALID_USER_ID (< 0) -> line 802 early return.
+    MockGetOsAccountLocalIdFromUid(false, 1);
+    advancedNotificationService_->SetNotificationStatisticsToDB(record, bundle01, false);
+
+    // Keep the failing mock so the query also targets notification_statistics_-1; a buggy write (tableUserId < 0
+    // not guarded) would land in that table and surface as recentCount > 0.
+    std::vector<sptr<NotificationBundleOption>> bundles;
+    bundles.push_back(bundle01);
+    std::vector<NotificationStatistics> statistic;
+    MockGetTokenTypeFlag(ATokenTypeEnum::TOKEN_NATIVE);
+    MockIsVerfyPermisson(true);
+    advancedNotificationService_->GetStatisticsByBundle(bundles, statistic);
+    ASSERT_FALSE(statistic.empty());
+    EXPECT_EQ(statistic[0].GetRecentCount(), 0);
+
+    MockGetOsAccountLocalIdFromUid(true, 0); // reset to default
+}
+
+/**
+ * @tc.name: SystemEventObserver_OnReceiveEvent_TimeChanged_001
+ * @tc.desc: Verify OnReceiveEvent enters the TIME_CHANGED judgment (line 140): the handler calls
+ *           UpdateCustomTimeData, which shifts the seeded row's notificationTime in the active user's
+ *           statistics table (QueryStatisticsByBundle requires a positive tableUserId).
+ * @tc.type: FUNC
+ */
+HWTEST_F(AdvancedNotificationServiceUnitTest, SystemEventObserver_OnReceiveEvent_TimeChanged_001,
+    Function | SmallTest | Level1)
+{
+    ASSERT_NE(advancedNotificationService_, nullptr);
+    ASSERT_NE(advancedNotificationService_->systemEventObserver_, nullptr);
+
+    constexpr int32_t STATS_USER_ID = 100; // positive userId required by QueryStatisticsByBundle
+    // Seed a row in the active user's statistics table; UpdateCustomTimeData shifts active user tables.
+    sptr<NotificationBundleOption> bundle = new NotificationBundleOption("testBundleStats140", 20014044);
+    ASSERT_EQ(NotificationPreferences::GetInstance()->PutNotificationStatistics(STATS_USER_ID, bundle), ERR_OK);
+
+    int32_t recentCount = 0;
+    int64_t lastTimeBefore = 0;
+    ASSERT_TRUE(NotificationPreferences::GetInstance()->preferncesDB_->QueryStatisticsByBundle(
+        bundle->GetUid(), STATS_USER_ID, recentCount, lastTimeBefore));
+    ASSERT_GT(recentCount, 0);
+
+    EventFwk::CommonEventData data;
+    AAFwk::Want want;
+    want.SetAction(EventFwk::CommonEventSupport::COMMON_EVENT_TIME_CHANGED);
+    data.SetWant(want);
+    advancedNotificationService_->systemEventObserver_->OnReceiveEvent(data); // line 140 -> shifts user rows
+
+    int64_t lastTimeAfter = 0;
+    ASSERT_TRUE(NotificationPreferences::GetInstance()->preferncesDB_->QueryStatisticsByBundle(
+        bundle->GetUid(), STATS_USER_ID, recentCount, lastTimeAfter));
+    // line 140 entered -> UpdateCustomTimeData shifted notificationTime -> lastTime must change.
+    EXPECT_NE(lastTimeAfter, lastTimeBefore);
+}
+
+/**
+ * @tc.name: SystemEventObserver_OnReceiveEvent_PackageRemoved_001
+ * @tc.desc: Verify OnReceiveEvent enters the PACKAGE_REMOVED statistics block (line 175) with
+ *           bundleOption != nullptr (the onBundleRemovedByUserId spy fires).
+ * @tc.type: FUNC
+ */
+HWTEST_F(AdvancedNotificationServiceUnitTest, SystemEventObserver_OnReceiveEvent_PackageRemoved_001,
+    Function | SmallTest | Level1)
+{
+    ISystemEvent callbacks = {};
+    bool spyFired = false;
+    callbacks.onBundleRemovedByUserId = [&spyFired](const sptr<NotificationBundleOption> &, int32_t) {
+        spyFired = true;
+    };
+    SystemEventObserver observer(callbacks);
+
+    EventFwk::CommonEventData data;
+    AAFwk::Want want;
+    want.SetAction(EventFwk::CommonEventSupport::COMMON_EVENT_PACKAGE_REMOVED);
+    data.SetWant(want);
+
+    observer.OnReceiveEvent(data);
+    // bundleOption != nullptr -> PACKAGE_REMOVED handler runs -> line 175 entered
+    EXPECT_TRUE(spyFired);
+}
 #endif
+
+/**
+ * @tc.name: SystemEventObserver_Constructor_001
+ * @tc.desc: Test SystemEventObserver constructor completes and initializes both subscribers
+ *           when common event subscription succeeds.
+ * @tc.type: FUNC
+ * @tc.require: issue
+ */
+HWTEST_F(AdvancedNotificationServiceUnitTest, SystemEventObserver_Constructor_001,
+    Function | SmallTest | Level1)
+{
+    MockSubscribeCommonEventResult(true);
+    ISystemEvent callbacks = {};
+
+    SystemEventObserver observer(callbacks);
+
+    EXPECT_NE(observer.subscriber_, nullptr);
+    EXPECT_NE(observer.cloneStartSubscriber_, nullptr);
+
+    MockSubscribeCommonEventResult(true);
+}
+
+/**
+ * @tc.name: SystemEventObserver_Constructor_002
+ * @tc.desc: Test SystemEventObserver constructor still completes and initializes both
+ *           subscribers when both common event subscriptions fail.
+ * @tc.type: FUNC
+ * @tc.require: issue
+ */
+HWTEST_F(AdvancedNotificationServiceUnitTest, SystemEventObserver_Constructor_002,
+    Function | SmallTest | Level1)
+{
+    MockSubscribeCommonEventResult(false);
+    ISystemEvent callbacks = {};
+
+    SystemEventObserver observer(callbacks);
+
+    EXPECT_NE(observer.subscriber_, nullptr);
+    EXPECT_NE(observer.cloneStartSubscriber_, nullptr);
+
+    MockSubscribeCommonEventResult(true);
+}
+
+/**
+ * @tc.name: RemoveFromNotificationList_2000
+ * @tc.desc: Test RemoveFromNotificationList when id/label/instanceKey all match the record.
+ * @tc.type: FUNC
+ * @tc.require: issue#743
+ */
+HWTEST_F(AdvancedNotificationServiceUnitTest, RemoveFromNotificationList_2000, Function | SmallTest | Level1)
+{
+    sptr<NotificationBundleOption> bundle = new NotificationBundleOption(TEST_DEFUALT_BUNDLE, SYSTEM_APP_UID);
+    sptr<NotificationRequest> request = new (std::nothrow) NotificationRequest();
+    request->SetNotificationId(1);
+    request->SetLabel("testLabel");
+    auto record = advancedNotificationService_->MakeNotificationRecord(request, bundle);
+    advancedNotificationService_->AddToNotificationList(record);
+    NotificationKey notificationKey = {.id = 1, .label = "testLabel"};
+
+    sptr<Notification> notification = nullptr;
+    auto res = advancedNotificationService_->RemoveFromNotificationList(record->bundleOption, notificationKey,
+        notification, NotificationConstant::APP_CANCEL_ALL_REASON_DELETE, true);
+
+    ASSERT_EQ(res, (int)ERR_OK);
+    EXPECT_NE(notification, nullptr);
+    EXPECT_TRUE(advancedNotificationService_->notificationList_.empty());
+}
+
+/**
+ * @tc.name: RemoveFromNotificationList_2100
+ * @tc.desc: Test RemoveFromNotificationList when id matches but label mismatches the record.
+ * @tc.type: FUNC
+ * @tc.require: issue#743
+ */
+HWTEST_F(AdvancedNotificationServiceUnitTest, RemoveFromNotificationList_2100, Function | SmallTest | Level1)
+{
+    sptr<NotificationBundleOption> bundle = new NotificationBundleOption(TEST_DEFUALT_BUNDLE, SYSTEM_APP_UID);
+    sptr<NotificationRequest> request = new (std::nothrow) NotificationRequest();
+    request->SetNotificationId(1);
+    request->SetLabel("testLabel");
+    auto record = advancedNotificationService_->MakeNotificationRecord(request, bundle);
+    advancedNotificationService_->AddToNotificationList(record);
+    NotificationKey notificationKey = {.id = 1, .label = "wrongLabel"};
+
+    sptr<Notification> notification = nullptr;
+    auto res = advancedNotificationService_->RemoveFromNotificationList(record->bundleOption, notificationKey,
+        notification, NotificationConstant::APP_CANCEL_ALL_REASON_DELETE, true);
+
+    ASSERT_EQ(res, (int)ERR_ANS_INNER_NOTIFICATION_NOT_EXISTS);
+    EXPECT_EQ(notification, nullptr);
+    EXPECT_EQ(advancedNotificationService_->notificationList_.size(), 1);
+}
+
+/**
+ * @tc.name: RemoveFromNotificationList_2200
+ * @tc.desc: Test RemoveFromNotificationList when label matches but id mismatches the record.
+ * @tc.type: FUNC
+ * @tc.require: issue#743
+ */
+HWTEST_F(AdvancedNotificationServiceUnitTest, RemoveFromNotificationList_2200, Function | SmallTest | Level1)
+{
+    sptr<NotificationBundleOption> bundle = new NotificationBundleOption(TEST_DEFUALT_BUNDLE, SYSTEM_APP_UID);
+    sptr<NotificationRequest> request = new (std::nothrow) NotificationRequest();
+    request->SetNotificationId(1);
+    request->SetLabel("testLabel");
+    auto record = advancedNotificationService_->MakeNotificationRecord(request, bundle);
+    advancedNotificationService_->AddToNotificationList(record);
+    NotificationKey notificationKey = {.id = 2, .label = "testLabel"};
+
+    sptr<Notification> notification = nullptr;
+    auto res = advancedNotificationService_->RemoveFromNotificationList(record->bundleOption, notificationKey,
+        notification, NotificationConstant::APP_CANCEL_ALL_REASON_DELETE, true);
+
+    ASSERT_EQ(res, (int)ERR_ANS_INNER_NOTIFICATION_NOT_EXISTS);
+    EXPECT_EQ(notification, nullptr);
+    EXPECT_EQ(advancedNotificationService_->notificationList_.size(), 1);
+}
+
+/**
+ * @tc.name: RemoveFromNotificationList_2300
+ * @tc.desc: Test RemoveFromNotificationList when only instanceKey mismatches the record.
+ * @tc.type: FUNC
+ * @tc.require: issue#743
+ */
+HWTEST_F(AdvancedNotificationServiceUnitTest, RemoveFromNotificationList_2300, Function | SmallTest | Level1)
+{
+    sptr<NotificationBundleOption> bundle = new NotificationBundleOption(TEST_DEFUALT_BUNDLE, SYSTEM_APP_UID);
+    sptr<NotificationRequest> request = new (std::nothrow) NotificationRequest();
+    request->SetNotificationId(1);
+    request->SetLabel("testLabel");
+    request->SetAppInstanceKey("recordInstanceKey");
+    auto record = advancedNotificationService_->MakeNotificationRecord(request, bundle);
+    advancedNotificationService_->AddToNotificationList(record);
+
+    sptr<NotificationBundleOption> bundleOption = new NotificationBundleOption(TEST_DEFUALT_BUNDLE, SYSTEM_APP_UID);
+    bundleOption->SetAppInstanceKey("queryInstanceKey");
+    NotificationKey notificationKey = {.id = 1, .label = "testLabel"};
+
+    sptr<Notification> notification = nullptr;
+    auto res = advancedNotificationService_->RemoveFromNotificationList(bundleOption, notificationKey,
+        notification, NotificationConstant::APP_CANCEL_ALL_REASON_DELETE, true);
+
+    ASSERT_EQ(res, (int)ERR_ANS_INNER_NOTIFICATION_NOT_EXISTS);
+    EXPECT_EQ(notification, nullptr);
+    EXPECT_EQ(advancedNotificationService_->notificationList_.size(), 1);
+}
+
+/**
+ * @tc.name: RemoveFromNotificationList_2400
+ * @tc.desc: Test RemoveFromNotificationList when id/label and non-empty instanceKey all match.
+ * @tc.type: FUNC
+ * @tc.require: issue#743
+ */
+HWTEST_F(AdvancedNotificationServiceUnitTest, RemoveFromNotificationList_2400, Function | SmallTest | Level1)
+{
+    sptr<NotificationBundleOption> bundle = new NotificationBundleOption(TEST_DEFUALT_BUNDLE, SYSTEM_APP_UID);
+    sptr<NotificationRequest> request = new (std::nothrow) NotificationRequest();
+    request->SetNotificationId(1);
+    request->SetLabel("testLabel");
+    request->SetAppInstanceKey("sameInstanceKey");
+    auto record = advancedNotificationService_->MakeNotificationRecord(request, bundle);
+    advancedNotificationService_->AddToNotificationList(record);
+
+    sptr<NotificationBundleOption> bundleOption = new NotificationBundleOption(TEST_DEFUALT_BUNDLE, SYSTEM_APP_UID);
+    bundleOption->SetAppInstanceKey("sameInstanceKey");
+    NotificationKey notificationKey = {.id = 1, .label = "testLabel"};
+
+    sptr<Notification> notification = nullptr;
+    auto res = advancedNotificationService_->RemoveFromNotificationList(bundleOption, notificationKey,
+        notification, NotificationConstant::APP_CANCEL_ALL_REASON_DELETE, true);
+
+    ASSERT_EQ(res, (int)ERR_OK);
+    EXPECT_NE(notification, nullptr);
+    EXPECT_TRUE(advancedNotificationService_->notificationList_.empty());
+}
+
+/**
+ * @tc.name: ExcuteCancelAll_0100
+ * @tc.desc: Test ExcuteCancelAll removes the matching record and returns ERR_OK.
+ * @tc.type: FUNC
+ * @tc.require: issue#743
+ */
+HWTEST_F(AdvancedNotificationServiceUnitTest, ExcuteCancelAll_0100, Function | SmallTest | Level1)
+{
+    sptr<NotificationBundleOption> bundle = new NotificationBundleOption(TEST_DEFUALT_BUNDLE, SYSTEM_APP_UID);
+    sptr<NotificationRequest> request = new (std::nothrow) NotificationRequest();
+    request->SetNotificationId(1);
+    request->SetLabel("testLabel");
+    auto record = advancedNotificationService_->MakeNotificationRecord(request, bundle);
+    advancedNotificationService_->AddToNotificationList(record);
+
+    sptr<NotificationBundleOption> bundleOption = new NotificationBundleOption(TEST_DEFUALT_BUNDLE, SYSTEM_APP_UID);
+    auto res = advancedNotificationService_->ExcuteCancelAll(bundleOption,
+        NotificationConstant::APP_CANCEL_ALL_REASON_DELETE);
+
+    ASSERT_EQ(res, (int)ERR_OK);
+    EXPECT_TRUE(advancedNotificationService_->notificationList_.empty());
+}
+
+/**
+ * @tc.name: SystemEventObserver_OnReceiveEvent_DistributedAccountLogout_001
+ * @tc.desc: Verify OnReceiveEvent enters the DISTRIBUTED_ACCOUNT_LOGOUT judgment with a valid
+ *           userId: the onDistributedAccountLogout spy fires with the userId from want params.
+ * @tc.type: FUNC
+ */
+HWTEST_F(AdvancedNotificationServiceUnitTest,
+    SystemEventObserver_OnReceiveEvent_DistributedAccountLogout_001, Function | SmallTest | Level1)
+{
+    ISystemEvent callbacks = {};
+    bool spyFired = false;
+    int32_t spyUserId = SUBSCRIBE_USER_INIT;
+    callbacks.onDistributedAccountLogout = [&spyFired, &spyUserId](int32_t userId) {
+        spyFired = true;
+        spyUserId = userId;
+    };
+    SystemEventObserver observer(callbacks);
+
+    EventFwk::CommonEventData data;
+    AAFwk::Want want;
+    want.SetAction(EventFwk::CommonEventSupport::COMMON_EVENT_DISTRIBUTED_ACCOUNT_LOGOUT);
+    want.SetParam("userId", 100);
+    data.SetWant(want);
+
+    observer.OnReceiveEvent(data);
+    EXPECT_TRUE(spyFired);
+    EXPECT_EQ(spyUserId, 100);
+}
+
+/**
+ * @tc.name: SystemEventObserver_OnReceiveEvent_DistributedAccountLogout_002
+ * @tc.desc: Verify OnReceiveEvent skips the onDistributedAccountLogout callback when the
+ *           DISTRIBUTED_ACCOUNT_LOGOUT event carries no valid userId.
+ * @tc.type: FUNC
+ */
+HWTEST_F(AdvancedNotificationServiceUnitTest,
+    SystemEventObserver_OnReceiveEvent_DistributedAccountLogout_002, Function | SmallTest | Level1)
+{
+    ISystemEvent callbacks = {};
+    bool spyFired = false;
+    callbacks.onDistributedAccountLogout = [&spyFired](int32_t) {
+        spyFired = true;
+    };
+    SystemEventObserver observer(callbacks);
+
+    EventFwk::CommonEventData data;
+    AAFwk::Want want;
+    want.SetAction(EventFwk::CommonEventSupport::COMMON_EVENT_DISTRIBUTED_ACCOUNT_LOGOUT);
+    data.SetWant(want);
+
+    observer.OnReceiveEvent(data);
+    // no userId param -> default SUBSCRIBE_USER_INIT -> illegal -> callback not fired
+    EXPECT_FALSE(spyFired);
+}
+
+/**
+ * @tc.name: IsFromAccountNotification_100
+ * @tc.desc: Test IsFromAccountNotification with nullptr request, nullptr extendInfo,
+ *           isFromAccount=false and isFromAccount=true.
+ * @tc.type: FUNC
+ */
+HWTEST_F(AdvancedNotificationServiceUnitTest, IsFromAccountNotification_100, Function | SmallTest | Level1)
+{
+    ASSERT_NE(advancedNotificationService_, nullptr);
+    EXPECT_FALSE(advancedNotificationService_->IsFromAccountNotification(nullptr));
+
+    sptr<NotificationRequest> request = new (std::nothrow) NotificationRequest();
+    ASSERT_NE(request, nullptr);
+    EXPECT_FALSE(advancedNotificationService_->IsFromAccountNotification(request));
+
+    auto extendInfo = std::make_shared<AAFwk::WantParams>();
+    extendInfo->SetParam("isFromAccount", AAFwk::Boolean::Box(false));
+    request->SetExtendInfo(extendInfo);
+    EXPECT_FALSE(advancedNotificationService_->IsFromAccountNotification(request));
+
+    extendInfo->SetParam("isFromAccount", AAFwk::Boolean::Box(true));
+    EXPECT_TRUE(advancedNotificationService_->IsFromAccountNotification(request));
+}
+
+/**
+ * @tc.name: DeleteNotificationsByAccountLogout_100
+ * @tc.desc: Test DeleteNotificationsByAccountLogout only removes the notifications whose
+ *           receiverUserId matches and extendInfo isFromAccount is true.
+ * @tc.type: FUNC
+ */
+HWTEST_F(AdvancedNotificationServiceUnitTest, DeleteNotificationsByAccountLogout_100,
+    Function | SmallTest | Level1)
+{
+    advancedNotificationService_->notificationList_.clear();
+    sptr<NotificationBundleOption> bundle = new NotificationBundleOption(TEST_DEFUALT_BUNDLE, SYSTEM_APP_UID);
+
+    // record with isFromAccount=true and matching receiverUserId -> deleted
+    sptr<NotificationRequest> request = new (std::nothrow) NotificationRequest();
+    request->SetNotificationId(1);
+    request->SetReceiverUserId(100);
+    auto extendInfo = std::make_shared<AAFwk::WantParams>();
+    extendInfo->SetParam("isFromAccount", AAFwk::Boolean::Box(true));
+    request->SetExtendInfo(extendInfo);
+    auto record = advancedNotificationService_->MakeNotificationRecord(request, bundle);
+    ASSERT_NE(record, nullptr);
+    advancedNotificationService_->AddToNotificationList(record);
+
+    // record without isFromAccount -> kept
+    sptr<NotificationRequest> requestTwo = new (std::nothrow) NotificationRequest();
+    requestTwo->SetNotificationId(2);
+    requestTwo->SetReceiverUserId(100);
+    auto recordTwo = advancedNotificationService_->MakeNotificationRecord(requestTwo, bundle);
+    ASSERT_NE(recordTwo, nullptr);
+    advancedNotificationService_->AddToNotificationList(recordTwo);
+
+    // record with isFromAccount=true but different receiverUserId -> kept
+    sptr<NotificationRequest> requestThree = new (std::nothrow) NotificationRequest();
+    requestThree->SetNotificationId(3);
+    requestThree->SetReceiverUserId(101);
+    auto extendInfoThree = std::make_shared<AAFwk::WantParams>();
+    extendInfoThree->SetParam("isFromAccount", AAFwk::Boolean::Box(true));
+    requestThree->SetExtendInfo(extendInfoThree);
+    auto recordThree = advancedNotificationService_->MakeNotificationRecord(requestThree, bundle);
+    ASSERT_NE(recordThree, nullptr);
+    advancedNotificationService_->AddToNotificationList(recordThree);
+
+    advancedNotificationService_->DeleteNotificationsByAccountLogout(100);
+
+    EXPECT_EQ(advancedNotificationService_->notificationList_.size(), 2);
+    advancedNotificationService_->notificationList_.clear();
+}
+
+/**
+ * @tc.name: OnDistributedAccountLogout_100
+ * @tc.desc: Test OnDistributedAccountLogout deletes the matching notification asynchronously.
+ * @tc.type: FUNC
+ */
+HWTEST_F(AdvancedNotificationServiceUnitTest, OnDistributedAccountLogout_100, Function | SmallTest | Level1)
+{
+    advancedNotificationService_->notificationList_.clear();
+    sptr<NotificationBundleOption> bundle = new NotificationBundleOption(TEST_DEFUALT_BUNDLE, SYSTEM_APP_UID);
+    sptr<NotificationRequest> request = new (std::nothrow) NotificationRequest();
+    request->SetNotificationId(1);
+    request->SetReceiverUserId(100);
+    auto extendInfo = std::make_shared<AAFwk::WantParams>();
+    extendInfo->SetParam("isFromAccount", AAFwk::Boolean::Box(true));
+    request->SetExtendInfo(extendInfo);
+    auto record = advancedNotificationService_->MakeNotificationRecord(request, bundle);
+    ASSERT_NE(record, nullptr);
+    advancedNotificationService_->AddToNotificationList(record);
+
+    advancedNotificationService_->OnDistributedAccountLogout(100);
+
+    // conditional wait for the async ffrt task instead of a blind sleep
+    auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(3);
+    while (!advancedNotificationService_->notificationList_.empty()) {
+        if (std::chrono::steady_clock::now() >= deadline) {
+            break;
+        }
+        std::this_thread::sleep_for(std::chrono::milliseconds(20));
+    }
+    EXPECT_EQ(advancedNotificationService_->notificationList_.size(), 0);
+    advancedNotificationService_->notificationList_.clear();
+}
+
+/**
+ * @tc.name: SetIsFromSAToExtendInfo_100
+ * @tc.desc: Test SetIsFromSAToExtendInfo keeps isFromAccount when caller is system app
+ *           with agent permission, and writes notification_publish_by_sa.
+ * @tc.type: FUNC
+ */
+HWTEST_F(AdvancedNotificationServiceUnitTest, SetIsFromSAToExtendInfo_100, Function | SmallTest | Level1)
+{
+    sptr<NotificationRequest> request = new (std::nothrow) NotificationRequest();
+    ASSERT_NE(request, nullptr);
+    auto extendInfo = std::make_shared<AAFwk::WantParams>();
+    extendInfo->SetParam("isFromAccount", AAFwk::Boolean::Box(true));
+    request->SetExtendInfo(extendInfo);
+
+    MockGetTokenTypeFlag(ATokenTypeEnum::TOKEN_HAP);
+    MockIsSystemApp(true);
+    MockIsVerfyPermisson(true);
+    IPCSkeleton::SetCallingTokenID(NATIVE_TOKEN);
+
+    advancedNotificationService_->SetIsFromSAToExtendInfo(request);
+    EXPECT_TRUE(advancedNotificationService_->IsFromAccountNotification(request));
+    EXPECT_EQ(request->GetExtendInfo()->GetStringParam("notification_publish_by_sa"), "0");
+}
+
+/**
+ * @tc.name: SetIsFromSAToExtendInfo_200
+ * @tc.desc: Test SetIsFromSAToExtendInfo resets isFromAccount when system app caller
+ *           has no agent permission.
+ * @tc.type: FUNC
+ */
+HWTEST_F(AdvancedNotificationServiceUnitTest, SetIsFromSAToExtendInfo_200, Function | SmallTest | Level1)
+{
+    sptr<NotificationRequest> request = new (std::nothrow) NotificationRequest();
+    ASSERT_NE(request, nullptr);
+    auto extendInfo = std::make_shared<AAFwk::WantParams>();
+    extendInfo->SetParam("isFromAccount", AAFwk::Boolean::Box(true));
+    request->SetExtendInfo(extendInfo);
+
+    MockGetTokenTypeFlag(ATokenTypeEnum::TOKEN_HAP);
+    MockIsSystemApp(true);
+    MockIsVerfyPermisson(false);
+    IPCSkeleton::SetCallingTokenID(NATIVE_TOKEN);
+
+    advancedNotificationService_->SetIsFromSAToExtendInfo(request);
+    EXPECT_FALSE(advancedNotificationService_->IsFromAccountNotification(request));
+    EXPECT_EQ(request->GetExtendInfo()->GetStringParam("notification_publish_by_sa"), "0");
+}
+
+/**
+ * @tc.name: SetIsFromSAToExtendInfo_300
+ * @tc.desc: Test SetIsFromSAToExtendInfo resets isFromAccount when caller is not
+ *           system app even if it has the permission.
+ * @tc.type: FUNC
+ */
+HWTEST_F(AdvancedNotificationServiceUnitTest, SetIsFromSAToExtendInfo_300, Function | SmallTest | Level1)
+{
+    sptr<NotificationRequest> request = new (std::nothrow) NotificationRequest();
+    ASSERT_NE(request, nullptr);
+    auto extendInfo = std::make_shared<AAFwk::WantParams>();
+    extendInfo->SetParam("isFromAccount", AAFwk::Boolean::Box(true));
+    request->SetExtendInfo(extendInfo);
+
+    MockGetTokenTypeFlag(ATokenTypeEnum::TOKEN_HAP);
+    MockIsSystemApp(false);
+    MockIsVerfyPermisson(true);
+    IPCSkeleton::SetCallingTokenID(NATIVE_TOKEN);
+
+    advancedNotificationService_->SetIsFromSAToExtendInfo(request);
+    EXPECT_FALSE(advancedNotificationService_->IsFromAccountNotification(request));
+    EXPECT_EQ(request->GetExtendInfo()->GetStringParam("notification_publish_by_sa"), "0");
+}
+
+/**
+ * @tc.name: SetIsFromSAToExtendInfo_400
+ * @tc.desc: Test SetIsFromSAToExtendInfo does not touch isFromAccount when extendInfo
+ *           has no isFromAccount param, but still writes notification_publish_by_sa.
+ * @tc.type: FUNC
+ */
+HWTEST_F(AdvancedNotificationServiceUnitTest, SetIsFromSAToExtendInfo_400, Function | SmallTest | Level1)
+{
+    sptr<NotificationRequest> request = new (std::nothrow) NotificationRequest();
+    ASSERT_NE(request, nullptr);
+    auto extendInfo = std::make_shared<AAFwk::WantParams>();
+    extendInfo->SetParam("otherKey", AAFwk::Boolean::Box(true));
+    request->SetExtendInfo(extendInfo);
+
+    MockGetTokenTypeFlag(ATokenTypeEnum::TOKEN_HAP);
+    MockIsSystemApp(false);
+    MockIsVerfyPermisson(false);
+    IPCSkeleton::SetCallingTokenID(NON_NATIVE_TOKEN);
+
+    advancedNotificationService_->SetIsFromSAToExtendInfo(request);
+    // no isFromAccount param -> not treated as account notification, no permission check
+    EXPECT_FALSE(advancedNotificationService_->IsFromAccountNotification(request));
+    EXPECT_EQ(request->GetExtendInfo()->GetStringParam("notification_publish_by_sa"), "0");
+}
+
+/**
+ * @tc.name: SetIsFromSAToExtendInfo_500
+ * @tc.desc: Test SetIsFromSAToExtendInfo resets isFromAccount for native token caller
+ *           because a native token is not a system app, and writes
+ *           notification_publish_by_sa as "1" for subsystem caller.
+ * @tc.type: FUNC
+ */
+HWTEST_F(AdvancedNotificationServiceUnitTest, SetIsFromSAToExtendInfo_500, Function | SmallTest | Level1)
+{
+    sptr<NotificationRequest> request = new (std::nothrow) NotificationRequest();
+    ASSERT_NE(request, nullptr);
+    auto extendInfo = std::make_shared<AAFwk::WantParams>();
+    extendInfo->SetParam("isFromAccount", AAFwk::Boolean::Box(true));
+    request->SetExtendInfo(extendInfo);
+
+    MockGetTokenTypeFlag(ATokenTypeEnum::TOKEN_NATIVE);
+    MockIsVerfyPermisson(true);
+    IPCSkeleton::SetCallingTokenID(NATIVE_TOKEN);
+
+    advancedNotificationService_->SetIsFromSAToExtendInfo(request);
+    EXPECT_FALSE(advancedNotificationService_->IsFromAccountNotification(request));
+    EXPECT_EQ(request->GetExtendInfo()->GetStringParam("notification_publish_by_sa"), "1");
+}
+
+/**
+ * @tc.name: SetSilentAuthNotificationInfo_100
+ * @tc.desc: Set silent auth info with a db write failure returns DB_OPERATION_FAILED.
+ * @tc.type: FUNC
+ * @tc.require: issue
+ */
+HWTEST_F(AdvancedNotificationServiceUnitTest, SetSilentAuthNotificationInfo_100, Function | SmallTest | Level1)
+{
+    ResetAccountMock();
+    MockGetTokenTypeFlag(ATokenTypeEnum::TOKEN_NATIVE);
+    MockIsSystemApp(true);
+    MockIsVerfyPermisson(true);
+    IPCSkeleton::SetCallingTokenID(NATIVE_TOKEN);
+    sptr<NotificationSilentAuth> info = new (std::nothrow) NotificationSilentAuth();
+    ASSERT_NE(info, nullptr);
+    info->SetBundleList({"sa_db_fail"});
+    info->SetUserId(0); // explicit valid userId required, no active-user fallback
+    // db write failure propagates as DB_OPERATION_FAILED instead of success.
+    MockInit(true);
+    MockInsertData(false);
+    ASSERT_EQ(advancedNotificationService_->SetSilentAuthNotificationInfo(info),
+        ERR_ANS_INNER_PREFERENCES_NOTIFICATION_DB_OPERATION_FAILED);
+    MockInsertData(true);
+}
 }
 }

@@ -24,6 +24,7 @@
 #include "extension_service_subscribe_service.h"
 #include "extension_service_connection_timer_info.h"
 #include "extension_service.h"
+#include "extension_service_subscriber.h"
 #include "notification_request.h"
 #include "notification_bundle_option.h"
 #include "mock_bundle_mgr.h"
@@ -538,6 +539,72 @@ HWTEST_F(
 }
 
 /**
+ * @tc.name   : ExtensionServiceConnection_FreezeUnfreeze_0200
+ * @tc.number : ExtensionServiceConnection_FreezeUnfreeze_0200
+ * @tc.desc   : Test DoFreezeUnfreeze with valid pid exercises the actual freeze/unfreeze path.
+ */
+HWTEST_F(
+    NotificationExtensionServiceTest, ExtensionServiceConnection_FreezeUnfreeze_0200, Function | SmallTest | Level1)
+{
+    ExtensionSubscriberInfo info;
+    info.bundleName = "bundleE2";
+    info.extensionName = "extE2";
+    info.userId = 9;
+    info.uid = 18;
+    ExtensionServiceConnection connection(info, [](const ExtensionSubscriberInfo &) {});
+    connection.state_ = ExtensionServiceConnectionState::CONNECTED;
+    connection.pid_ = 100;
+    connection.DoFreezeUnfreeze(true);
+    connection.DoFreezeUnfreeze(false);
+    EXPECT_EQ(connection.state_, ExtensionServiceConnectionState::CONNECTED);
+    EXPECT_EQ(connection.remoteObject_, nullptr);
+}
+
+/**
+ * @tc.name   : ExtensionServiceConnection_FreezeUnfreeze_0300
+ * @tc.number : ExtensionServiceConnection_FreezeUnfreeze_0300
+ * @tc.desc   : Test DoFreezeUnfreeze returns early when pid_ is invalid (negative).
+ */
+HWTEST_F(
+    NotificationExtensionServiceTest, ExtensionServiceConnection_FreezeUnfreeze_0300, Function | SmallTest | Level1)
+{
+    ExtensionSubscriberInfo info;
+    info.bundleName = "bundleE3";
+    info.extensionName = "extE3";
+    info.userId = 11;
+    info.uid = 22;
+    ExtensionServiceConnection connection(info, [](const ExtensionSubscriberInfo &) {});
+    connection.state_ = ExtensionServiceConnectionState::CONNECTED;
+    connection.pid_ = -1;
+    connection.DoFreezeUnfreeze(true);
+    EXPECT_EQ(connection.pid_, -1);
+    EXPECT_EQ(connection.state_, ExtensionServiceConnectionState::CONNECTED);
+    EXPECT_EQ(connection.remoteObject_, nullptr);
+}
+
+/**
+ * @tc.name   : ExtensionServiceConnection_FreezeUnfreeze_0400
+ * @tc.number : ExtensionServiceConnection_FreezeUnfreeze_0400
+ * @tc.desc   : Test DoFreezeUnfreeze returns early when pid_ is zero.
+ */
+HWTEST_F(
+    NotificationExtensionServiceTest, ExtensionServiceConnection_FreezeUnfreeze_0400, Function | SmallTest | Level1)
+{
+    ExtensionSubscriberInfo info;
+    info.bundleName = "bundleE4";
+    info.extensionName = "extE4";
+    info.userId = 13;
+    info.uid = 26;
+    ExtensionServiceConnection connection(info, [](const ExtensionSubscriberInfo &) {});
+    connection.state_ = ExtensionServiceConnectionState::CONNECTED;
+    connection.pid_ = 0;
+    connection.DoFreezeUnfreeze(false);
+    EXPECT_EQ(connection.pid_, 0);
+    EXPECT_EQ(connection.state_, ExtensionServiceConnectionState::CONNECTED);
+    EXPECT_EQ(connection.remoteObject_, nullptr);
+}
+
+/**
  * @tc.name   : ExtensionServiceConnection_PrepareFreezeDisconnect_0100
  * @tc.number : ExtensionServiceConnection_PrepareFreezeDisconnect_0100
  * @tc.desc   : Test PrepareFreeze and PrepareDisconnect do not crash when timer client missing.
@@ -787,5 +854,249 @@ HWTEST_F(NotificationExtensionServiceTest, InitService_001, Function | SmallTest
     EXPECT_TRUE(NotificationExtensionService::GetInstance().IsPCModeEnabled());
 }
 
+/**
+ * @tc.name   : CloseConnection_SoleMapOwner_CreatedState_0100
+ * @tc.number : CloseConnection_SoleMapOwner_CreatedState_0100
+ * @tc.desc   : Close a CREATED connection while connectionMap_ is its sole owner. Close()
+ *              re-enters RemoveConnection() through the onDisconnected_ callback and must not
+ *              destroy the connection inside its own Close() stack frame (issue #748).
+ */
+HWTEST_F(NotificationExtensionServiceTest, CloseConnection_SoleMapOwner_CreatedState_0100,
+    Function | SmallTest | Level1)
+{
+    NotificationExtensionService::GetInstance().InitService(nullptr, nullptr, nullptr);
+    auto& svc = ExtensionServiceConnectionService::GetInstance();
+    ExtensionSubscriberInfo info;
+    info.bundleName = "bundleSoleOwner";
+    info.extensionName = "extSoleOwner";
+    info.uid = 4101;
+    info.userId = 41;
+    std::string connectionKey = info.GetKey();
+
+    sptr<ExtensionServiceConnection> connection =
+        svc.GetConnection(std::make_shared<ExtensionSubscriberInfo>(info));
+    EXPECT_NE(connection, nullptr);
+    EXPECT_EQ(connection->state_, ExtensionServiceConnectionState::CREATED);
+    wptr<ExtensionServiceConnection> weak = connection;
+    connection = nullptr; // connectionMap_ becomes the sole owner: crash precondition of issue #748
+
+    svc.CloseConnection(info);
+    EXPECT_TRUE(svc.connectionMap_.find(connectionKey) == svc.connectionMap_.end());
+    EXPECT_EQ(weak.promote(), nullptr);
+}
+
+/**
+ * @tc.name   : CloseConnection_SoleMapOwner_ConnectingState_0100
+ * @tc.number : CloseConnection_SoleMapOwner_ConnectingState_0100
+ * @tc.desc   : Close a CONNECTING connection while connectionMap_ is its sole owner; same
+ *              re-entrant destruction chain as CREATED state must stay safe (issue #748).
+ */
+HWTEST_F(NotificationExtensionServiceTest, CloseConnection_SoleMapOwner_ConnectingState_0100,
+    Function | SmallTest | Level1)
+{
+    NotificationExtensionService::GetInstance().InitService(nullptr, nullptr, nullptr);
+    auto& svc = ExtensionServiceConnectionService::GetInstance();
+    ExtensionSubscriberInfo info;
+    info.bundleName = "bundleSoleConnecting";
+    info.extensionName = "extSoleConnecting";
+    info.uid = 4102;
+    info.userId = 42;
+    std::string connectionKey = info.GetKey();
+
+    sptr<ExtensionServiceConnection> connection =
+        svc.GetConnection(std::make_shared<ExtensionSubscriberInfo>(info));
+    EXPECT_NE(connection, nullptr);
+    connection->state_ = ExtensionServiceConnectionState::CONNECTING;
+    wptr<ExtensionServiceConnection> weak = connection;
+    connection = nullptr;
+
+    svc.CloseConnection(info);
+    EXPECT_TRUE(svc.connectionMap_.find(connectionKey) == svc.connectionMap_.end());
+    EXPECT_EQ(weak.promote(), nullptr);
+}
+
+/**
+ * @tc.name   : Connection_DeathRecipient_SoleMapOwner_0100
+ * @tc.number : Connection_DeathRecipient_SoleMapOwner_0100
+ * @tc.desc   : Extension process dies while connectionMap_ is the sole owner. The death
+ *              recipient callback closes the connection and removes it from the map without
+ *              destroying it on a locked stack frame (issue #748 latent path).
+ */
+HWTEST_F(NotificationExtensionServiceTest, Connection_DeathRecipient_SoleMapOwner_0100,
+    Function | SmallTest | Level1)
+{
+    NotificationExtensionService::GetInstance().InitService(nullptr, nullptr, nullptr);
+    auto& svc = ExtensionServiceConnectionService::GetInstance();
+    ExtensionSubscriberInfo info;
+    info.bundleName = "bundleDeathOwner";
+    info.extensionName = "extDeathOwner";
+    info.uid = 4103;
+    info.userId = 43;
+    std::string connectionKey = info.GetKey();
+
+    sptr<ExtensionServiceConnection> connection =
+        svc.GetConnection(std::make_shared<ExtensionSubscriberInfo>(info));
+    EXPECT_NE(connection, nullptr);
+    sptr<DummyRemote> remote = new DummyRemote();
+    AppExecFwk::ElementName element("device", info.bundleName, info.extensionName);
+    connection->OnAbilityConnectDone(element, remote, 0);
+    EXPECT_EQ(connection->state_, ExtensionServiceConnectionState::CONNECTED);
+    wptr<ExtensionServiceConnection> weak = connection;
+    connection = nullptr; // connectionMap_ becomes the sole owner
+
+    ASSERT_NE(remote->recipient_, nullptr);
+    sptr<IRemoteObject::DeathRecipient> recipient = remote->recipient_; // keep recipient alive while dispatching
+    sptr<IRemoteObject> remoteObject = remote;
+    wptr<IRemoteObject> remoteWeak = remoteObject;
+    recipient->OnRemoteDied(remoteWeak);
+    EXPECT_TRUE(svc.connectionMap_.find(connectionKey) == svc.connectionMap_.end());
+    EXPECT_EQ(weak.promote(), nullptr);
+}
+
+/**
+ * @tc.name   : ExtensionServiceConnection_HandleDisconnectedState_InvokedOnce_0100
+ * @tc.number : ExtensionServiceConnection_HandleDisconnectedState_InvokedOnce_0100
+ * @tc.desc   : HandleDisconnectedState must invoke the onDisconnected callback exactly once
+ *              and clear it before the invocation (no member access after the callback).
+ */
+HWTEST_F(NotificationExtensionServiceTest, ExtensionServiceConnection_HandleDisconnectedState_InvokedOnce_0100,
+    Function | SmallTest | Level1)
+{
+    int callCount = 0;
+    ExtensionSubscriberInfo info;
+    info.bundleName = "bundleInvokedOnce";
+    info.extensionName = "extInvokedOnce";
+    info.uid = 4104;
+    info.userId = 44;
+    sptr<ExtensionServiceConnection> connection = new (std::nothrow) ExtensionServiceConnection(info,
+        [&callCount](const ExtensionSubscriberInfo &) { ++callCount; });
+    EXPECT_NE(connection, nullptr);
+
+    connection->HandleDisconnectedState();
+    connection->HandleDisconnectedState();
+    EXPECT_EQ(callCount, 1);
+    EXPECT_EQ(connection->onDisconnected_, nullptr);
+    connection = nullptr;
+}
+
+/**
+ * @tc.name   : Unsubscribe_ConnectionInCreatedState_0100
+ * @tc.number : Unsubscribe_ConnectionInCreatedState_0100
+ * @tc.desc   : Destroy a subscriber whose connection is stuck in CREATED state (ConnectAbility
+ *              failed): ~ExtensionServiceSubscriber -> CloseConnection -> Close() must run the
+ *              re-entrant RemoveConnection chain without use-after-free (issue #748 scenario).
+ */
+HWTEST_F(NotificationExtensionServiceTest, Unsubscribe_ConnectionInCreatedState_0100,
+    Function | SmallTest | Level1)
+{
+    NotificationExtensionService::GetInstance().InitService(nullptr, nullptr, nullptr);
+    auto& svc = ExtensionServiceConnectionService::GetInstance();
+    sptr<NotificationBundleOption> bundle = new NotificationBundleOption("bundleUnsubE2E", 4300);
+    std::string connectionKey;
+    {
+        ExtensionServiceSubscriber subscriber;
+        EXPECT_TRUE(subscriber.Init(bundle));
+        ASSERT_NE(subscriber.extensionSubscriberInfo_, nullptr);
+        connectionKey = subscriber.extensionSubscriberInfo_->GetKey();
+        // ConnectAbility fails in the test environment, so the connection stays in CREATED
+        // state inside the map, which is the exact crash precondition of issue #748.
+        sptr<NotificationRequest> request = new NotificationRequest(1);
+        svc.NotifyOnReceiveMessage(subscriber.extensionSubscriberInfo_, request);
+        auto iter = svc.connectionMap_.find(connectionKey);
+        ASSERT_TRUE(iter != svc.connectionMap_.end());
+        EXPECT_EQ(iter->second->state_, ExtensionServiceConnectionState::CREATED);
+    } // ~ExtensionServiceSubscriber -> CloseConnection -> Close() -> re-entrant RemoveConnection
+    EXPECT_TRUE(svc.connectionMap_.find(connectionKey) == svc.connectionMap_.end());
+}
+
+/**
+ * @tc.name   : NotifyOnReceiveMessage_CacheLimit_0100
+ * @tc.number : NotifyOnReceiveMessage_CacheLimit_0100
+ * @tc.desc   : Test NotifyOnReceiveMessage caches at most 1024 messages in CONNECTING state
+ *              and drops the oldest one when the limit is exceeded.
+ */
+HWTEST_F(NotificationExtensionServiceTest, NotifyOnReceiveMessage_CacheLimit_0100,
+    Function | SmallTest | Level1)
+{
+    ExtensionSubscriberInfo subscriberInfo;
+    subscriberInfo.bundleName = "testBundle";
+    subscriberInfo.extensionName = "testExtension";
+    subscriberInfo.uid = 1;
+    subscriberInfo.userId = 1;
+    auto onDisconnected = [](const ExtensionSubscriberInfo &info) {};
+    sptr<ExtensionServiceConnection> connection = new ExtensionServiceConnection(subscriberInfo, onDisconnected);
+    connection->state_ = ExtensionServiceConnectionState::CONNECTING;
+
+    const size_t maxCachedMessages = 1024;
+    sptr<NotificationRequest> firstRequest = new NotificationRequest(1);
+    connection->NotifyOnReceiveMessage(firstRequest);
+    for (int32_t i = 2; i <= static_cast<int32_t>(maxCachedMessages) + 1; i++) {
+        connection->NotifyOnReceiveMessage(new NotificationRequest(i));
+    }
+    EXPECT_EQ(connection->messages_.size(), maxCachedMessages);
+    EXPECT_NE(connection->messages_.front().second.notificationRequest, firstRequest);
+}
+
+/**
+ * @tc.name   : NotifyOnCancelMessages_CacheLimit_0100
+ * @tc.number : NotifyOnCancelMessages_CacheLimit_0100
+ * @tc.desc   : Test NotifyOnCancelMessages caches at most 1024 messages in CONNECTING state
+ *              and drops the oldest one when the limit is exceeded.
+ */
+HWTEST_F(NotificationExtensionServiceTest, NotifyOnCancelMessages_CacheLimit_0100,
+    Function | SmallTest | Level1)
+{
+    ExtensionSubscriberInfo subscriberInfo;
+    subscriberInfo.bundleName = "testBundle";
+    subscriberInfo.extensionName = "testExtension";
+    subscriberInfo.uid = 1;
+    subscriberInfo.userId = 1;
+    auto onDisconnected = [](const ExtensionSubscriberInfo &info) {};
+    sptr<ExtensionServiceConnection> connection = new ExtensionServiceConnection(subscriberInfo, onDisconnected);
+    connection->state_ = ExtensionServiceConnectionState::CONNECTING;
+
+    const size_t maxCachedMessages = 1024;
+    auto firstHashCodes = std::make_shared<std::vector<std::string>>();
+    firstHashCodes->push_back("hashCode_first");
+    connection->NotifyOnCancelMessages(firstHashCodes);
+    for (int32_t i = 2; i <= static_cast<int32_t>(maxCachedMessages) + 1; i++) {
+        auto hashCodes = std::make_shared<std::vector<std::string>>();
+        hashCodes->push_back("hashCode_" + std::to_string(i));
+        connection->NotifyOnCancelMessages(hashCodes);
+    }
+    EXPECT_EQ(connection->messages_.size(), maxCachedMessages);
+    EXPECT_NE(connection->messages_.front().second.hashCodes, firstHashCodes);
+}
+
+/**
+ * @tc.name   : NotificationExtensionService_InitService_NoDestroyTime_0100
+ * @tc.number : NotificationExtensionService_InitService_NoDestroyTime_0100
+ * @tc.desc   : Verify InitService keeps the default destroy time when nothing was pushed.
+ */
+HWTEST_F(NotificationExtensionServiceTest, NotificationExtensionService_InitService_NoDestroyTime_0100,
+    Function | SmallTest | Level1)
+{
+    auto &service = NotificationExtensionService::GetInstance();
+    service.hasLifecycleDestroyTime_ = false;
+    EXPECT_EQ(service.InitService(nullptr, nullptr, nullptr), 0);
+    service.DestroyService();
+}
+
+/**
+ * @tc.name   : NotificationExtensionService_SetLifecycleDestroyTime_0100
+ * @tc.number : NotificationExtensionService_SetLifecycleDestroyTime_0100
+ * @tc.desc   : Verify the destroy time pushed by ANS is stored and applied during InitService.
+ */
+HWTEST_F(NotificationExtensionServiceTest, NotificationExtensionService_SetLifecycleDestroyTime_0100,
+    Function | SmallTest | Level1)
+{
+    auto &service = NotificationExtensionService::GetInstance();
+    constexpr uint32_t destroyTime = 4000;
+    service.SetLifecycleDestroyTime(destroyTime);
+    EXPECT_TRUE(service.hasLifecycleDestroyTime_);
+    EXPECT_EQ(service.lifecycleDestroyTime_, destroyTime);
+    EXPECT_EQ(service.InitService(nullptr, nullptr, nullptr), 0);
+    service.DestroyService();
+}
 } // namespace Notification
 } // namespace OHOS

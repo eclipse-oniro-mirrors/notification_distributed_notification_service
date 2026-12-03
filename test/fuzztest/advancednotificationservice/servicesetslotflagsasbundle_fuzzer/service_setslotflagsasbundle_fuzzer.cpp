@@ -26,7 +26,8 @@ namespace Notification {
         auto service = AdvancedNotificationService::GetInstance();
         sptr<NotificationBundleOption> bundleOption = ObjectBuilder<NotificationBundleOption>::Build(fuzzData);
         uint32_t slotFlags = fuzzData->ConsumeIntegral<uint32_t>();
-        service->SetSlotFlagsAsBundle(bundleOption, slotFlags);
+        int32_t notificationType = fuzzData->ConsumeIntegral<int32_t>();
+        service->SetSlotFlagsAsBundle(bundleOption, slotFlags, notificationType);
         return true;
     }
 }
@@ -44,7 +45,6 @@ extern "C" int LLVMFuzzerTestOneInput(const uint8_t* data, size_t size)
     };
     MockRandomToken(&fdp, requestPermission);
     OHOS::Notification::DoSomethingInterestingWithMyAPI(&fdp);
-    constexpr int sleepMs = 1000;
-    std::this_thread::sleep_for(std::chrono::milliseconds(sleepMs));
+    ENSURE_ANS_SERVICE_CLEANED_AT_EXIT();
     return 0;
 }

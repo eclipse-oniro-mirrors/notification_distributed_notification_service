@@ -189,6 +189,8 @@ public:
     static constexpr const char* RING_CHANNEL = "ring_channel";
     static constexpr const char* FORCE_DISTRIBUTED = "force_distributed";
     static constexpr const char* NOT_DISTRIBUTED = "not_distributed";
+    static constexpr const char* TIME_ZONE_TYPE = "time_zone_type";
+    static constexpr const char* NOTIFICATION_REQUEST_PROXY = "notification_request_proxy";
 
 public:
     static void InitDbColumns();
@@ -262,10 +264,13 @@ public:
     /*
      * reminder timer table field
      */
-    static const std::string REMINDER_ID;
-    static const std::string TRIGGER_SECOND;
-    static const std::string START_DATE_TIME;
-    static const std::string END_DATE_TIME;
+    static constexpr const char* REMINDER_ID = "reminder_id";
+    static constexpr const char* TRIGGER_SECOND = "trigger_second";
+    static constexpr const char* START_DATE_TIME = "start_date_time";
+    static constexpr const char* END_DATE_TIME = "end_date_time";
+    static constexpr const char* REPEAT_INTERVAL = "repeat_interval";
+    static constexpr const char* REPEAT_COUNT = "repeat_count";
+    static constexpr const char* REMAINED_REPEAT_COUNT = "remained_repeat_count";
 
 public:
     static void InitDbColumns();
@@ -284,6 +289,17 @@ public:
     static constexpr const char* UID = "uid";
     static constexpr const char* IS_RESEND = "is_resend";
     static constexpr const char* TIMESTAMP = "timestamp";
+
+public:
+    static std::string GetCreateColumns();
+};
+
+class ReminderConfigTable {
+public:
+    static constexpr const char* TABLE_NAME = "reminder_config";
+
+    static constexpr const char* KEY = "key";
+    static constexpr const char* VALUE = "value";
 
 public:
     static std::string GetCreateColumns();

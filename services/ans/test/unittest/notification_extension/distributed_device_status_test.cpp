@@ -14,10 +14,11 @@
  */
 
 #include "gtest/gtest.h"
+#include "singleton.h"
 
 #define private public
 
-#include "ans_inner_errors.h"
+#include "ans_service_errors.h"
 #include "distributed_data_define.h"
 #include "distributed_device_status.h"
 #include "mock_device_manager_impl.h"
@@ -80,10 +81,11 @@ HWTEST_F(DistributedDeviceStatusTest, DeviceData_00001, Function | SmallTest | L
         "pad", 1, 33, "udidNum", 100);
     ASSERT_EQ(result, 0);
 
+#ifdef ALL_SCENARIO_COLLABORATION
     DeviceTrigger::MockTransDeviceIdToUdid(true);
     result = DelayedSingleton<DistributedDeviceStatus>::GetInstance()->SetDeviceStatus(
         "pad", 0, 65537, "netWorkId", 100);
-    ASSERT_EQ(result, (int32_t)ERR_OK);
+    ASSERT_EQ(result, (int32_t)ERR_ANS_INNER_TASK_ERR);
     DeviceTrigger::MockTransDeviceIdToUdid(false);
 
     result = DelayedSingleton<DistributedDeviceStatus>::GetInstance()->SetDeviceStatus(
@@ -92,6 +94,7 @@ HWTEST_F(DistributedDeviceStatusTest, DeviceData_00001, Function | SmallTest | L
     deviceStatus = DelayedSingleton<DistributedDeviceStatus>::GetInstance()->GetMultiDeviceStatus(
         "pad", 1);
     ASSERT_EQ(deviceStatus.deviceType.empty(), false);
+#endif
 }
 }
 }

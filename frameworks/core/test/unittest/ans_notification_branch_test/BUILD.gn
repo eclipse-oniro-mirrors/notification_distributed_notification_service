@@ -36,7 +36,6 @@ ohos_unittest("ans_notification_branch_test") {
   ]
 
   sources = [
-    "../mock/mock_ans_manager_proxy.cpp",
     "ans_notification_branch_test.cpp",
   ]
   version_script = "../test.map"
@@ -59,9 +58,16 @@ ohos_unittest("ans_notification_branch_test") {
     "image_framework:image_native",
     "ipc:ipc_single",
     "relational_store:native_rdb",
+    "samgr:samgr_proxy",
   ]
+  defines = []
+
   if (build_variant == "root") {
     defines = [ "ANM_SUPPORT_DUMP" ]
+  }
+
+  if (notification_smart_reminder_supported) {
+    defines += [ "NOTIFICATION_SMART_REMINDER_SUPPORTED" ]
   }
 
   subsystem_name = "${subsystem_name}"

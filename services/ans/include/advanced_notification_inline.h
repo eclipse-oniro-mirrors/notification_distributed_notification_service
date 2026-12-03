@@ -25,6 +25,7 @@
 #include "notification_preferences.h"
 #include "notification_analytics_util.h"
 #include "ans_inner_errors.h"
+#include "ans_service_errors.h"
 
 namespace OHOS {
 namespace Notification {
@@ -43,16 +44,30 @@ inline std::string GetClientBundleNameByUid(int32_t callingUid)
 
 inline std::string __attribute__((weak)) GetClientBundleName()
 {
-    int32_t callingUid = IPCSkeleton::GetCallingUid();
+    int32_t callingUid = IPCSkeleton::GetCallingAppUid();
     return GetClientBundleNameByUid(callingUid);
 }
 
 inline int32_t CheckUserIdParams(const int userId)
 {
     if (userId != SUBSCRIBE_USER_INIT && !OsAccountManagerHelper::GetInstance().CheckUserExists(userId)) {
-        return ERROR_USER_NOT_EXIST;
+        return ERR_ANS_INNER_USER_NOT_EXIST;
     }
     return ERR_OK;
+}
+
+/*
+ * Returns whether the appUserId parameter of NotificationSubscribeInfo is a
+ * subscribe-all keyword: SUBSCRIBE_USER_ALL means all users and ZERO_USERID means the
+ * system-user broadcast scope, where the dispatch side (NotificationSubscriberManager::
+ * IsNeedNotifySubscribers) broadcasts without checking account existence. Other values
+ * denote concrete users and are validated via CheckUserIdParams. Publish/cancel paths
+ * keep validating 0 via CheckUserIdParams, where 0 (receiverUserId) is a real user
+ * space, not a broadcast scope.
+ */
+inline bool SubscribeAll(const int appUserId)
+{
+    return appUserId == SUBSCRIBE_USER_ALL || appUserId == ZERO_USERID;
 }
 
 inline int64_t ResetSeconds(int64_t date)
@@ -88,7 +103,7 @@ inline AnsStatus CheckPictureSize(const sptr<NotificationRequest> &request)
     }
 
     if (request->CheckImageOverSizeForPixelMap(request->GetLittleIcon(), MAX_ICON_SIZE)) {
-        return AnsStatus(ERR_ANS_ICON_OVER_SIZE, "Check little image size failed.",
+        return AnsStatus(ERR_ANS_INNER_ICON_OVER_SIZE, "Check little image size failed.",
             EventSceneId::SCENE_1, EventBranchId::BRANCH_1);
     }
 
@@ -100,7 +115,7 @@ inline AnsStatus CheckPictureSize(const sptr<NotificationRequest> &request)
     }
 
     if (request->CheckImageOverSizeForPixelMap(request->GetOverlayIcon(), MAX_ICON_SIZE)) {
-        return AnsStatus(ERR_ANS_ICON_OVER_SIZE, "Check overlay size failed.",
+        return AnsStatus(ERR_ANS_INNER_ICON_OVER_SIZE, "Check overlay size failed.",
             EventSceneId::SCENE_1, EventBranchId::BRANCH_1);
     }
 
@@ -119,7 +134,7 @@ inline OHOS::Notification::HaMetaMessage AddInformationInMessage(
     message += "reason:" + std::to_string(reason) + ".";
 
     std::string bundleName;
-    int32_t callingUid = IPCSkeleton::GetCallingUid();
+    int32_t callingUid = IPCSkeleton::GetCallingAppUid();
     message += "uid:" + std::to_string(callingUid) + ".";
     bundleName = GetClientBundleNameByUid(callingUid);
 
@@ -153,12 +168,12 @@ inline ErrCode PermissionVerification()
 {
     bool isSubsystem = AccessTokenHelper::VerifyNativeToken(IPCSkeleton::GetCallingTokenID());
     if (!isSubsystem && !AccessTokenHelper::IsSystemApp()) {
-        return ERR_ANS_NON_SYSTEM_APP;
+        return ERR_ANS_INNER_NON_SYSTEM_APP;
     }
 
     if (!AccessTokenHelper::CheckPermission(OHOS_PERMISSION_NOTIFICATION_CONTROLLER) ||
         !AccessTokenHelper::CheckPermission(OHOS_PERMISSION_NOTIFICATION_AGENT_CONTROLLER)) {
-        return ERR_ANS_PERMISSION_DENIED;
+        return ERR_ANS_INNER_PERMISSION_DENIED;
     }
     return ERR_OK;
 }
@@ -166,15 +181,15 @@ inline ErrCode PermissionVerification()
 inline std::chrono::seconds getCurrentTimezoneOffset()
 {
     std::time_t nowTime = std::time(nullptr);
-    
+
     std::tm local_tm;
     std::tm utc_tm;
     localtime_r(&nowTime, &local_tm);
     gmtime_r(&nowTime, &utc_tm);
-    
+
     std::time_t local_epoch = std::mktime(&local_tm);
     std::time_t utc_epoch = std::mktime(&utc_tm);
-    
+
     return std::chrono::seconds(local_epoch - utc_epoch);
 }
 

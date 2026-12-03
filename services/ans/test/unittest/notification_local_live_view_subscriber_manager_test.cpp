@@ -20,7 +20,9 @@
 #include "notification_local_live_view_subscriber.h"
 #include "notification_local_live_view_subscriber_manager.h"
 
+#include "advanced_notification_service.h"
 #include "ans_inner_errors.h"
+#include "ans_service_errors.h"
 
 using namespace testing::ext;
 using namespace testing;
@@ -67,6 +69,10 @@ void NotificationLocalLiveViewSubscriberManagerTest::SetUpTestCase()
 
 void NotificationLocalLiveViewSubscriberManagerTest::TearDownTestCase()
 {
+    sptr<AdvancedNotificationService> instance = AdvancedNotificationService::GetInstance();
+    if (instance != nullptr) {
+        instance->SelfClean(false);
+    }
     subscriber_ = nullptr;
     if (notificationLocalLiveViewSubscriberManager_ != nullptr) {
         notificationLocalLiveViewSubscriberManager_->ResetFfrtQueue();
@@ -141,7 +147,7 @@ HWTEST_F(NotificationLocalLiveViewSubscriberManagerTest,
 {
     sptr<NotificationSubscribeInfo> info = new NotificationSubscribeInfo();
     auto res = notificationLocalLiveViewSubscriberManager_->AddLocalLiveViewSubscriber(nullptr, info);
-    ASSERT_EQ(res, ERR_ANS_INVALID_PARAM);
+    ASSERT_EQ(res, ERR_ANS_INNER_INVALID_PARAM);
 }
 
 /**
@@ -154,8 +160,8 @@ HWTEST_F(NotificationLocalLiveViewSubscriberManagerTest,
     sptr<NotificationSubscribeInfo> info = new NotificationSubscribeInfo();
     notificationLocalLiveViewSubscriberManager_->notificationButtonQueue_ = nullptr;
     auto res = notificationLocalLiveViewSubscriberManager_->AddLocalLiveViewSubscriber(subscriber_, info);
-    
-    ASSERT_EQ(res, ERR_ANS_TASK_ERR);
+
+    ASSERT_EQ(res, ERR_ANS_INNER_TASK_ERR);
 }
 
 /**
@@ -167,7 +173,7 @@ HWTEST_F(NotificationLocalLiveViewSubscriberManagerTest,
 {
     sptr<NotificationSubscribeInfo> info = new NotificationSubscribeInfo();
     auto res = notificationLocalLiveViewSubscriberManager_->RemoveLocalLiveViewSubscriber(nullptr, info);
-    ASSERT_EQ(res, ERR_ANS_INVALID_PARAM);
+    ASSERT_EQ(res, ERR_ANS_INNER_INVALID_PARAM);
 }
 
 /**
@@ -180,7 +186,7 @@ HWTEST_F(NotificationLocalLiveViewSubscriberManagerTest,
     sptr<NotificationSubscribeInfo> info = new NotificationSubscribeInfo();
     notificationLocalLiveViewSubscriberManager_->notificationButtonQueue_ = nullptr;
     auto res = notificationLocalLiveViewSubscriberManager_->RemoveLocalLiveViewSubscriber(subscriber_, info);
-    ASSERT_EQ(res, ERR_ANS_TASK_ERR);
+    ASSERT_EQ(res, ERR_ANS_INNER_TASK_ERR);
 }
 
 /**
@@ -228,6 +234,20 @@ HWTEST_F(NotificationLocalLiveViewSubscriberManagerTest, IsSystemUser_001, Funct
 {
     auto res = notificationLocalLiveViewSubscriberManager_->IsSystemUser(100);
     ASSERT_FALSE(res);
+}
+
+/**
+ * @tc.name: AddSubscriberInner_NullRecipient_001
+ * @tc.desc: Test AddSubscriberInner when recipient_ is nullptr (no crash)
+ * @tc.type: FUNC
+ */
+HWTEST_F(NotificationLocalLiveViewSubscriberManagerTest, AddSubscriberInner_NullRecipient_001,
+    Function | SmallTest | Level1)
+{
+    notificationLocalLiveViewSubscriberManager_->recipient_ = nullptr;
+    auto bundleOption = sptr<NotificationBundleOption>(new NotificationBundleOption("test", 1));
+    auto result = notificationLocalLiveViewSubscriberManager_->AddSubscriberInner(subscriber_, bundleOption, 0);
+    EXPECT_EQ(result, ERR_OK);
 }
 }  // namespace Notification
 }  // namespace OHOS

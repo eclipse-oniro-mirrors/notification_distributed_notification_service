@@ -46,6 +46,8 @@ export interface NotificationSubscriber {
 
     onEnabledPriorityByBundleChanged?: (callbackData: EnabledPriorityNotificationByBundleCallbackData) => void;
 
+    onNotificationSwitchChanged?: NotificationSwitchChangedCallback;
+
     onBadgeChanged?: (data: BadgeNumberCallbackData) => void;
 
     onBadgeEnabledChanged?: BadgeEnabledChangedCallback;
@@ -78,6 +80,8 @@ export class NotificationSubscriberInner implements NotificationSubscriber {
 
     public onEnabledPriorityByBundleChanged?: (callbackData: EnabledPriorityNotificationByBundleCallbackData) => void;
 
+    public onNotificationSwitchChanged?: NotificationSwitchChangedCallback;
+
     public onBadgeChanged?: (data: BadgeNumberCallbackData) => void;
 
     public onBadgeEnabledChanged?: BadgeEnabledChangedCallback;
@@ -87,12 +91,32 @@ export class NotificationSubscriberInner implements NotificationSubscriber {
     public onSystemUpdate?: (data: SubscribeCallbackData) => void;
 }
 
+export interface VoiceContent {
+    textContent?: string;
+}
+
+export interface NotificationClassification {
+  readonly classification: string;
+  readonly subClassification: string;
+}
+
+class NotificationClassificationInner implements NotificationClassification {
+  public readonly classification: string = "";
+  public readonly subClassification: string = "";
+}
+
 export interface SubscribeCallbackData {
     readonly request: NotificationRequest;
     readonly sortingMap?: NotificationSortingMap;
     readonly reason?: int;
     readonly sound?: string;
     readonly vibrationValues?: Array<long>;
+    voiceContent?: VoiceContent;
+    readonly notificationClassification?: NotificationClassification;
+}
+
+class VoiceContentInner implements VoiceContent {
+    public textContent?: string;
 }
 
 class SubscribeCallbackDataInner implements SubscribeCallbackData {
@@ -153,6 +177,8 @@ class SubscribeCallbackDataInner implements SubscribeCallbackData {
     public readonly reason?: int;
     public readonly sound?: string;
     public readonly vibrationValues?: Array<long>;
+    public voiceContent?: VoiceContent;
+    public readonly notificationClassification?: NotificationClassification;
 }
 
 export interface EnabledNotificationCallbackData {
@@ -216,6 +242,20 @@ class BadgeNumberCallbackDataInner implements BadgeNumberCallbackData {
     public readonly appInstanceKey?: string;
 }
 
+export interface NotificationSwitchChangedCallbackData {
+  readonly userId: int;
+  readonly switchName: string;
+  readonly enableStatus: notificationManager.SwitchState;
+}
+
+class NotificationSwitchChangedCallbackDataInner implements NotificationSwitchChangedCallbackData {
+  public readonly userId: int = -1;
+  public readonly switchName: string = "";
+  public readonly enableStatus: notificationManager.SwitchState = notificationManager.SwitchState.SYSTEM_DEFAULT_OFF;
+}
+
 export type BadgeEnabledChangedCallback = (data: EnabledNotificationCallbackData) => void;
 
 export type EnabledSilentReminderChangedCallback = (data: EnabledSilentReminderCallbackData) => void;
+
+export type NotificationSwitchChangedCallback = (callbackData: NotificationSwitchChangedCallbackData) => void;

@@ -29,6 +29,7 @@
 #include "napi_geofence_enabled.h"
 #include "napi_get_active.h"
 #include "napi_get_notification_parameters.h"
+#include "napi_notification_switch.h"
 #include "napi_publish.h"
 #include "napi_remove_group.h"
 #include "napi_ringtone_info_by_bundle.h"
@@ -44,6 +45,7 @@
 #include "napi_reminder_info.h"
 #include "napi_badge_query_callback.h"
 #include "napi_statistics.h"
+#include "napi_snooze_notification.h"
 
 namespace OHOS {
 namespace NotificationNapi {
@@ -99,6 +101,7 @@ napi_value NotificationManagerInit(napi_env env, napi_value exports)
         DECLARE_NAPI_FUNCTION("getActiveNotifications", NapiGetActiveNotifications),
         DECLARE_NAPI_FUNCTION("getActiveNotificationCount", NapiGetActiveNotificationCount),
         DECLARE_NAPI_FUNCTION("getActiveNotificationByFilter", NapiGetActiveNotificationByFilter),
+        DECLARE_NAPI_FUNCTION("getActiveNotification", NapiGetActiveNotification),
         DECLARE_NAPI_FUNCTION("isSupportTemplate", NapiIsSupportTemplate),
         DECLARE_NAPI_FUNCTION("isNotificationEnabledSync", NapiIsNotificationEnabledSync),
         DECLARE_NAPI_FUNCTION("setDistributedEnabledBySlot", NapiSetDistributedEnabledBySlot),
@@ -107,6 +110,9 @@ napi_value NotificationManagerInit(napi_env env, napi_value exports)
         DECLARE_NAPI_FUNCTION("setTargetDeviceStatus", NapiSetTargetDeviceStatus),
         DECLARE_NAPI_FUNCTION("requestEnableNotification", NapiRequestEnableNotification),
         DECLARE_NAPI_FUNCTION("getNotificationSetting", NapiGetNotificationSettings),
+        DECLARE_NAPI_FUNCTION("setNotificationSwitch", NapiSetNotificationSwitch),
+        DECLARE_NAPI_FUNCTION("getNotificationSwitch", NapiGetNotificationSwitch),
+        DECLARE_NAPI_FUNCTION("getNotificationSwitchLimitedBundles", NapiGetNotificationSwitchLimitedBundles),
         DECLARE_NAPI_FUNCTION("setSilentReminderEnabled", NapiSetSilentReminderEnabled),
         DECLARE_NAPI_FUNCTION("isSilentReminderEnabled", NapiIsSilentReminderEnabled),
         DECLARE_NAPI_FUNCTION("setRingtoneInfoByBundle", NapiSetRingtoneInfoByBundle),
@@ -116,6 +122,7 @@ napi_value NotificationManagerInit(napi_env env, napi_value exports)
         DECLARE_NAPI_FUNCTION("setGeofenceEnabled", NapiSetGeofenceEnabled),
         DECLARE_NAPI_FUNCTION("isGeofenceEnabled", NapiIsGeofenceEnabled),
         DECLARE_NAPI_FUNCTION("setReminderInfoByBundles", NapiSetReminderInfoByBundles),
+        DECLARE_NAPI_FUNCTION("snoozeNotification", NapiSnoozeNotification),
 #ifdef ANS_FEATURE_NOTIFICATION_STATISTICS
         DECLARE_NAPI_FUNCTION("getNotificationStatisticsByBundle", NapiGetNotificationStatisticsByBundle),
 #else
@@ -170,8 +177,6 @@ napi_value NotificationManagerInit(napi_env env, napi_value exports)
         DECLARE_NAPI_FUNCTION("isSmartReminderEnabled", NapiIsSmartReminderEnabled),
         DECLARE_NAPI_FUNCTION("setDistributedEnabled", NapiSetDistributedEnabled),
         DECLARE_NAPI_FUNCTION("getDistributedDeviceList", NapiGetDistributedDeviceList),
-        DECLARE_NAPI_FUNCTION("getDistributedBundleListByType", NapiGetDistributedBundleListByType),
-        DECLARE_NAPI_FUNCTION("getDistributedBundleInfo", NapiGetDistributedBundleInfo),
 #else
         DECLARE_NAPI_FUNCTION("isDistributedEnabled", Common::NapiReturnCapErrCb),
         DECLARE_NAPI_FUNCTION("enableDistributedSelf", Common::NapiReturnCapErrCb),
@@ -181,8 +186,6 @@ napi_value NotificationManagerInit(napi_env env, napi_value exports)
         DECLARE_NAPI_FUNCTION("isSmartReminderEnabled", Common::NapiReturnCapErr),
         DECLARE_NAPI_FUNCTION("setDistributedEnabled", Common::NapiReturnCapErr),
         DECLARE_NAPI_FUNCTION("getDistributedDeviceList", Common::NapiReturnCapErr),
-        DECLARE_NAPI_FUNCTION("getDistributedBundleListByType", Common::NapiReturnCapErr),
-        DECLARE_NAPI_FUNCTION("getDistributedBundleInfo", Common::NapiReturnCapErr),
 #endif
         
 #ifdef ANS_FEATURE_DISTURB_MANAGER
@@ -208,6 +211,7 @@ napi_value NotificationManagerInit(napi_env env, napi_value exports)
         DECLARE_NAPI_FUNCTION("getSlotsByBundle", NapiGetSlotsByBundle),
         DECLARE_NAPI_FUNCTION("setNotificationEnableSlot", NapiEnableNotificationSlot),
         DECLARE_NAPI_FUNCTION("isNotificationSlotEnabled", NapiIsEnableNotificationSlot),
+        DECLARE_NAPI_FUNCTION("isNotificationSlotEnabledByBundles", NapiIsNotificationSlotEnabledByBundles),
         DECLARE_NAPI_FUNCTION("setSlotFlagsByBundle", NapiSetSlotFlagsByBundle),
         DECLARE_NAPI_FUNCTION("getSlotFlagsByBundle", NapiGetSlotFlagsByBundle),
         DECLARE_NAPI_FUNCTION("getSlotByBundle", NapiGetSlotByBundle),
@@ -217,6 +221,7 @@ napi_value NotificationManagerInit(napi_env env, napi_value exports)
         DECLARE_NAPI_FUNCTION("getSlotsByBundle", Common::NapiReturnCapErrCb),
         DECLARE_NAPI_FUNCTION("setNotificationEnableSlot", Common::NapiReturnCapErrCb),
         DECLARE_NAPI_FUNCTION("isNotificationSlotEnabled", Common::NapiReturnCapErrCb),
+        DECLARE_NAPI_FUNCTION("isNotificationSlotEnabledByBundles", Common::NapiReturnCapErrCb),
         DECLARE_NAPI_FUNCTION("setSlotFlagsByBundle", Common::NapiReturnCapErrCb),
         DECLARE_NAPI_FUNCTION("getSlotFlagsByBundle", Common::NapiReturnCapErrCb),
         DECLARE_NAPI_FUNCTION("getSlotByBundle", Common::NapiReturnCapErrCb),

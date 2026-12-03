@@ -18,6 +18,7 @@
 
 #include <memory>
 #include <string>
+#include <atomic>
 #include "ffrt_queue_impl.h"
 #include "socket.h"
 #include "distributed_subscriber.h"
@@ -52,7 +53,7 @@ public:
     void OnReceiveMsg(const void *data, uint32_t dataLen);
 #ifdef DISTRIBUTED_FEATURE_MASTER
     void HandleDeviceUsingChange(const DeviceStatueChangeInfo& changeInfo);
-    bool OnConsumedSetFlags(const std::shared_ptr<Notification> &request,
+    bool CheckDeviceReminderFlagsExist(const std::shared_ptr<Notification> &request,
         const DistributedDeviceInfo& peerDevice);
 #else
     void SyncDeviceStatus(int32_t status);
@@ -77,6 +78,7 @@ private:
 
 private:
     Infra::FfrtQueueImpl serviceQueue_;
+    std::atomic<bool> isDestroyed_ {false};
 };
 }
 }

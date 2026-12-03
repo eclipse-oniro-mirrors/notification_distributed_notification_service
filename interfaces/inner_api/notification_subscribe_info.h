@@ -20,6 +20,7 @@
 #include "notification_constant.h"
 #include "refbase.h"
 #include "voice_content_option.h"
+#include "picture_option.h"
 
 namespace OHOS {
 namespace Notification {
@@ -210,9 +211,29 @@ public:
 
     sptr<VoiceContentOption> GetVoiceContentOption() const;
 
+    void SetPictureOption(const sptr<PictureOption> &option);
+
+    sptr<PictureOption> GetPictureOption() const;
+
+    void SetEnableClassification(bool enableClassification);
+
+    bool GetEnableClassification() const;
+
+    void SetNeedSilentReplayOnSubscribe(bool needSilentReplayOnSubscribe);
+
+    bool GetNeedSilentReplayOnSubscribe() const;
+
+    void SetPriorityStrategy(int32_t priorityStrategy);
+
+    int32_t GetPriorityStrategy() const;
+
 private:
     bool ReadFromParcel(Parcel &parcel);
+    bool ReadSlotTypesFromParcel(Parcel &parcel);
+    bool ReadVoiceContentOptionFromParcel(Parcel &parcel);
+    bool ReadPictureOptionFromParcel(Parcel &parcel);
     bool MarshallingVoiceContentOption(Parcel &parcel) const;
+    bool MarshallingPictureOption(Parcel &parcel) const;
     void SetSubscriberBundleName(const std::string &bundleName);
     std::string GetSubscriberBundleName() const;
     /**
@@ -247,6 +268,10 @@ private:
     bool needNotifyResponse_ = false;
     bool isSubscribeSelf_ = false;
     sptr<VoiceContentOption> voiceContentOption_;
+    sptr<PictureOption> pictureOption_;
+    bool enableClassification_ = false;
+    bool needSilentReplayOnSubscribe_ = false;
+    int32_t priorityStrategy_ = 0;
     friend class NotificationSubscriberManager;
 };
 }  // namespace Notification

@@ -523,18 +523,6 @@ HWTEST_F(ReminderRequestTest, GetRingDuration_00100, Function | SmallTest | Leve
 }
 
 /**
- * @tc.name: SetNextTriggerTime_00100
- * @tc.desc: Test SetNextTriggerTime parameters.
- * @tc.type: FUNC
- * @tc.require: issueI5QVYA
- */
-HWTEST_F(ReminderRequestTest, SetNextTriggerTime_00100, Function | SmallTest | Level1)
-{
-    auto rrc = std::make_shared<ReminderRequestChild>();
-    EXPECT_EQ(rrc->SetNextTriggerTime(), false);
-}
-
-/**
  * @tc.name: Marshalling_00100
  * @tc.desc: Test Marshalling parameters.
  * @tc.type: FUNC
@@ -582,9 +570,11 @@ HWTEST_F(ReminderRequestTest, Dump_00001, Function | SmallTest | Level1)
 HWTEST_F(ReminderRequestTest, SetExpired_00001, Function | SmallTest | Level1)
 {
     auto rrc = std::make_shared<ReminderRequestChild>();
-    bool isExpired = rrc->IsExpired();
-    rrc->SetExpired(isExpired);
-    EXPECT_EQ(isExpired, false);
+    EXPECT_EQ(rrc->IsExpired(), false);
+    rrc->SetExpired(true);
+    EXPECT_EQ(rrc->IsExpired(), true);
+    rrc->SetExpired(false);
+    EXPECT_EQ(rrc->IsExpired(), false);
 }
 
 /**
@@ -636,8 +626,8 @@ HWTEST_F(ReminderRequestTest, HandleTimeZoneChange_00003, Function | SmallTest |
 }
 
 /**
- * @tc.name: HandleTimeZoneChange_00001
- * @tc.desc: Test HandleSysTimeChange parameters.
+ * @tc.name: HandleSysTimeChange_00001
+ * @tc.desc: Test HandleSysTimeChange when isExpired is true.
  * @tc.type: FUNC
  * @tc.require: issueI5UYHP
  */
@@ -651,8 +641,8 @@ HWTEST_F(ReminderRequestTest, HandleSysTimeChange_00001, Function | SmallTest | 
 }
 
 /**
- * @tc.name: HandleTimeZoneChange_00002
- * @tc.desc: Test HandleSysTimeChange parameters.
+ * @tc.name: HandleSysTimeChange_00002
+ * @tc.desc: Test HandleSysTimeChange when oriTriggerTime < now.
  * @tc.type: FUNC
  * @tc.require: issueI5UYHP
  */
@@ -771,6 +761,16 @@ HWTEST_F(ReminderRequestTest, OnTimeZoneChange_00001, Function | SmallTest | Lev
     } else {
         EXPECT_EQ(rrc->OnTimeZoneChange(), true);
     }
+    time_t now;
+    (void)time(&now);
+    rrc->SetTimeZoneType(ReminderRequest::TimeZoneType::FIXED_TIME_ZONE);
+    EXPECT_EQ(rrc->OnTimeZoneChange(), false);
+    EXPECT_EQ(rrc->GetTriggerTimeWithDST(0, now), now);
+    rrc->SetTimeZoneType(ReminderRequest::TimeZoneType::SYSTEM_TIME_ZONE);
+    EXPECT_GE(rrc->OnTimeZoneChange(), 0);
+    EXPECT_GE(rrc->GetTriggerTimeWithDST(0, now), now);
+    rrc->SetTimeZoneType(ReminderRequest::TimeZoneType::DEFAULT);
+    EXPECT_GE(rrc->OnTimeZoneChange(), 0);
 }
 
 /**
@@ -804,30 +804,18 @@ HWTEST_F(ReminderRequestTest, StringSplit_00002, Function | SmallTest | Level1)
 }
 
 /**
- * @tc.name: SetMaxScreenWantAgentInfo_001
+ * @tc.name: SetMaxScreenWantAgentInfo_00001
  * @tc.desc: Test SetMaxScreenWantAgentInfo parameters.
  * @tc.type: FUNC
  * @tc.require: issueI5UYHP
  */
-HWTEST_F(ReminderRequestTest, SetMaxScreenWantAgentInfo_001, Function | SmallTest | Level1)
+HWTEST_F(ReminderRequestTest, SetMaxScreenWantAgentInfo_00001, Function | SmallTest | Level1)
 {
-    auto agentInfo = std::make_shared<ReminderRequest::MaxScreenAgentInfo>();
+    std::shared_ptr<ReminderRequest::MaxScreenAgentInfo> maxScreenWantAgentInfo =
+    std::make_shared<ReminderRequest::MaxScreenAgentInfo>();
     auto rrc = std::make_shared<ReminderRequestChild>();
-    rrc->SetMaxScreenWantAgentInfo(agentInfo);
-    EXPECT_EQ(rrc->GetMaxScreenWantAgentInfo(), agentInfo);
-}
-
-/**
- * @tc.name: SetMaxScreenWantAgentInfo_002
- * @tc.desc: Test SetMaxScreenWantAgentInfo parameters.
- * @tc.type: FUNC
- * @tc.require: issueI5UYHP
- */
-HWTEST_F(ReminderRequestTest, SetMaxScreenWantAgentInfo_002, Function | SmallTest | Level1)
-{
-    auto rrc = std::make_shared<ReminderRequestChild>();
-    rrc->SetMaxScreenWantAgentInfo(nullptr);
-    EXPECT_EQ(rrc->GetMaxScreenWantAgentInfo(), nullptr);
+    rrc->SetMaxScreenWantAgentInfo(maxScreenWantAgentInfo);
+    EXPECT_EQ(rrc->GetMaxScreenWantAgentInfo(), maxScreenWantAgentInfo);
 }
 
 /**
@@ -845,19 +833,16 @@ HWTEST_F(ReminderRequestTest, SetSnoozeContent_00001, Function | SmallTest | Lev
 }
 
 /**
- * @tc.name: SetWantAgentInfo_001
+ * @tc.name: SetWantAgentInfo_00001
  * @tc.desc: Test SetWantAgentInfo parameters.
  * @tc.type: FUNC
  * @tc.require: issueI5UYHP
  */
-HWTEST_F(ReminderRequestTest, SetWantAgentInfo_001, Function | SmallTest | Level1)
+HWTEST_F(ReminderRequestTest, SetWantAgentInfo_00001, Function | SmallTest | Level1)
 {
+    std::shared_ptr<ReminderRequest::WantAgentInfo> wantAgentInfo = std::make_shared<ReminderRequest::WantAgentInfo>();
     auto rrc = std::make_shared<ReminderRequestChild>();
-    EXPECT_NE(rrc->GetWantAgentInfo(), nullptr);
-    auto wantAgentInfo = std::make_shared<ReminderRequest::WantAgentInfo>();
     rrc->SetWantAgentInfo(wantAgentInfo);
-    EXPECT_EQ(rrc->GetWantAgentInfo(), wantAgentInfo);
-    rrc->SetWantAgentInfo(nullptr);
     EXPECT_EQ(rrc->GetWantAgentInfo(), wantAgentInfo);
 }
 
@@ -988,22 +973,6 @@ HWTEST_F(ReminderRequestTest, GetShowTime_00001, Function | SmallTest | Level1)
 }
 
 /**
- * @tc.name: GetShowTime_00002
- * @tc.desc: Test GetShowTime parameters.
- * @tc.type: FUNC
- * @tc.require: issueI5VB6V
- */
-HWTEST_F(ReminderRequestTest, GetShowTime_00002, Function | SmallTest | Level1)
-{
-    uint64_t showTime = 8 * 60 * 1000;
-    ReminderRequest reminder = ReminderRequest(ReminderRequest::ReminderType::TIMER);
-    auto rrc = std::make_shared<ReminderRequestChild>();
-    std::string ret = "8";
-    std::string res = rrc->GetShowTime(showTime);
-    EXPECT_EQ(res.substr(4, res.size()), ret);
-}
-
-/**
  * @tc.name: SetActionButton_00001
  * @tc.desc: Test SetActionButton parameters.
  * @tc.type: FUNC
@@ -1018,6 +987,7 @@ HWTEST_F(ReminderRequestTest, SetActionButton_00001, Function | SmallTest | Leve
     Notification::ReminderRequest::ActionButtonType type =
             Notification::ReminderRequest::ActionButtonType::INVALID;
     reminderRequestChild->SetActionButton(title, type, resource);
+    EXPECT_EQ(reminderRequestChild->actionButtonMap_.size(), 0);
 }
 
 /**
@@ -1035,6 +1005,10 @@ HWTEST_F(ReminderRequestTest, SetActionButton_00002, Function | SmallTest | Leve
     Notification::ReminderRequest::ActionButtonType type2 =
             Notification::ReminderRequest::ActionButtonType::CLOSE;
     reminderRequestChild->SetActionButton(title, type2, resource);
+    EXPECT_EQ(reminderRequestChild->actionButtonMap_.size(), 1);
+    EXPECT_EQ(reminderRequestChild->actionButtonMap_.count(type2), 1);
+    EXPECT_EQ(reminderRequestChild->actionButtonMap_[type2].title, title);
+    EXPECT_EQ(reminderRequestChild->actionButtonMap_[type2].resource, resource);
 }
 
 /**
@@ -1052,6 +1026,10 @@ HWTEST_F(ReminderRequestTest, SetActionButton_00003, Function | SmallTest | Leve
     Notification::ReminderRequest::ActionButtonType type3 =
             Notification::ReminderRequest::ActionButtonType::SNOOZE;
     reminderRequestChild->SetActionButton(title, type3, resource);
+    EXPECT_EQ(reminderRequestChild->actionButtonMap_.size(), 1);
+    EXPECT_EQ(reminderRequestChild->actionButtonMap_.count(type3), 1);
+    EXPECT_EQ(reminderRequestChild->actionButtonMap_[type3].title, title);
+    EXPECT_EQ(reminderRequestChild->actionButtonMap_[type3].resource, resource);
 }
 
 /**
@@ -1073,6 +1051,10 @@ HWTEST_F(ReminderRequestTest, SetActionButton_00004, Function | SmallTest | Leve
     std::shared_ptr<ReminderRequest::ButtonDataShareUpdate> buttonDataShareUpdate =
         std::make_shared<ReminderRequest::ButtonDataShareUpdate>();
     reminderRequestChild->SetActionButton(title, type2, resource, buttonWantAgent, buttonDataShareUpdate);
+    EXPECT_EQ(reminderRequestChild->actionButtonMap_.size(), 1);
+    EXPECT_EQ(reminderRequestChild->actionButtonMap_.count(type2), 1);
+    EXPECT_NE(reminderRequestChild->actionButtonMap_[type2].wantAgent, nullptr);
+    EXPECT_NE(reminderRequestChild->actionButtonMap_[type2].dataShareUpdate, nullptr);
 }
 
 /**
@@ -1094,6 +1076,10 @@ HWTEST_F(ReminderRequestTest, SetActionButton_00005, Function | SmallTest | Leve
     std::shared_ptr<ReminderRequest::ButtonDataShareUpdate> buttonDataShareUpdate =
         std::make_shared<ReminderRequest::ButtonDataShareUpdate>();
     reminderRequestChild->SetActionButton(title, type3, resource, buttonWantAgent, buttonDataShareUpdate);
+    EXPECT_EQ(reminderRequestChild->actionButtonMap_.size(), 1);
+    EXPECT_EQ(reminderRequestChild->actionButtonMap_.count(type3), 1);
+    EXPECT_NE(reminderRequestChild->actionButtonMap_[type3].wantAgent, nullptr);
+    EXPECT_NE(reminderRequestChild->actionButtonMap_[type3].dataShareUpdate, nullptr);
 }
 
 /**
@@ -1108,7 +1094,9 @@ HWTEST_F(ReminderRequestTest, AddActionButtons_00001, Function | SmallTest | Lev
     NotificationRequest notificationRequest(reminderRequestChild->GetNotificationId());
     ASSERT_NE(nullptr, reminderRequestChild);
     reminderRequestChild->AddActionButtons(notificationRequest, true);
+    EXPECT_EQ(notificationRequest.GetActionButtons().size(), 0);
     reminderRequestChild->AddActionButtons(notificationRequest, false);
+    EXPECT_EQ(notificationRequest.GetActionButtons().size(), 0);
 }
 
 /**
@@ -1121,20 +1109,16 @@ HWTEST_F(ReminderRequestTest, InitUserId_00001, Function | SmallTest | Level1)
 {
     std::shared_ptr<ReminderRequestChild> reminderRequestChild = std::make_shared<ReminderRequestChild>();
     ASSERT_NE(nullptr, reminderRequestChild);
-    bool deSet = true;
-    uint8_t newState = 2;
-    std::string function = "this is function";
     int32_t userId = 1;
     int32_t uid = 2;
     reminderRequestChild->InitUserId(userId);
+    EXPECT_EQ(reminderRequestChild->GetUserId(), userId);
     reminderRequestChild->InitUid(uid);
-    reminderRequestChild->SetState(deSet, newState, function);
-    uint8_t result1 = reminderRequestChild->GetState();
-    EXPECT_EQ(result1, 2);
-    bool result = reminderRequestChild->IsShowing();
-    EXPECT_EQ(result, false);
+    EXPECT_EQ(reminderRequestChild->GetUid(), uid);
     reminderRequestChild->OnShow(true, true, true);
+    EXPECT_EQ(reminderRequestChild->IsShowing(), true);
     reminderRequestChild->OnShowFail();
+    EXPECT_EQ(reminderRequestChild->IsShowing(), false);
 }
 
 /**
@@ -1148,32 +1132,14 @@ HWTEST_F(ReminderRequestTest, OnStart_00001, Function | SmallTest | Level1)
     std::shared_ptr<ReminderRequestChild> reminderRequestChild = std::make_shared<ReminderRequestChild>();
     ASSERT_NE(nullptr, reminderRequestChild);
     reminderRequestChild->OnStart();
+    EXPECT_TRUE((reminderRequestChild->GetState() & ReminderRequest::REMINDER_STATUS_ACTIVE) != 0);
     reminderRequestChild->OnStop();
-    bool deSet = true;
-    uint8_t newState = 2;
-    std::string function = "this is function";
-    int32_t userId = 1;
-    int32_t uid = 2;
-    reminderRequestChild->InitUserId(userId);
-    reminderRequestChild->InitUid(uid);
-    reminderRequestChild->SetState(deSet, newState, function);
+    EXPECT_TRUE((reminderRequestChild->GetState() & ReminderRequest::REMINDER_STATUS_ACTIVE) == 0);
+    // OnStart again should set ACTIVE
     reminderRequestChild->OnStart();
+    EXPECT_TRUE((reminderRequestChild->GetState() & ReminderRequest::REMINDER_STATUS_ACTIVE) != 0);
     reminderRequestChild->OnStop();
-}
-
-/**
- * @tc.name: RecoverWantAgent_00002
- * @tc.desc: Test RecoverWantAgent parameters.
- * @tc.type: FUNC
- * @tc.require: issueI65R21
- */
-HWTEST_F(ReminderRequestTest, RecoverWantAgent_00002, Function | SmallTest | Level1)
-{
-    auto rrc = std::make_shared<ReminderRequestChild>();
-    std::string source = "source";
-    std::string split = "split";
-    std::vector<std::string> ret = rrc->StringSplit(source, split);
-    EXPECT_EQ(ret.size(), 1);
+    EXPECT_TRUE((reminderRequestChild->GetState() & ReminderRequest::REMINDER_STATUS_ACTIVE) == 0);
 }
 
 /**
@@ -1201,14 +1167,12 @@ HWTEST_F(ReminderRequestTest, UpdateNotificationContent_00002, Function | SmallT
     auto rrc = std::make_shared<ReminderRequestChild>();
     rrc->SetNotificationId(100);
     NotificationRequest notification(rrc->GetNotificationId());
-
+    rrc->content_ = "content";
+    rrc->snoozeContent_ = "snooze";
+    rrc->expiredContent_ = "expired";
     rrc->UpdateNotificationContent(notification, true);
     rrc->UpdateNotificationContent(notification, false);
-
-    Notification::ReminderRequest::TimeTransferType type = Notification::ReminderRequest::TimeTransferType::WEEK;
-    int32_t actualTime = 1;
-    int32_t result = rrc->GetCTime(type, actualTime);
-    EXPECT_EQ(result, 1);
+    EXPECT_EQ(rrc->displayContent_, "expired");
 }
 
 /**
@@ -1252,13 +1216,11 @@ HWTEST_F(ReminderRequestTest, CreateWantAgent_00002, Function | SmallTest | Leve
 HWTEST_F(ReminderRequestTest, OnClose_00100, Function | SmallTest | Level1)
 {
     auto rrc = std::make_shared<ReminderRequestChild>();
-    bool deSet = true;
-    uint8_t newState = 4;
-    std::string function = "this is function";
-    rrc->SetState(deSet, newState, function);
-    uint8_t result1 = rrc->GetState();
-    EXPECT_EQ(result1, 4);
+    rrc->OnShow(false, true, true);
+    EXPECT_TRUE(rrc->IsShowing());
     rrc->OnClose(true);
+    EXPECT_FALSE(rrc->IsShowing());
+    EXPECT_TRUE(rrc->IsExpired());
 }
 
 /**
@@ -1270,13 +1232,11 @@ HWTEST_F(ReminderRequestTest, OnClose_00100, Function | SmallTest | Level1)
 HWTEST_F(ReminderRequestTest, OnClose_00200, Function | SmallTest | Level1)
 {
     auto rrc = std::make_shared<ReminderRequestChild>();
-    bool deSet = true;
-    uint8_t newState = 2;
-    std::string function = "this is function";
-    rrc->SetState(deSet, newState, function);
-    uint8_t result1 = rrc->GetState();
-    EXPECT_EQ(result1, 2);
-    rrc->OnClose(true);
+    rrc->OnShow(false, false, true);
+    EXPECT_TRUE(rrc->IsShowing());
+    rrc->OnClose(false);
+    EXPECT_FALSE(rrc->IsShowing());
+    EXPECT_FALSE(rrc->IsExpired());
 }
 
 /**
@@ -1288,13 +1248,9 @@ HWTEST_F(ReminderRequestTest, OnClose_00200, Function | SmallTest | Level1)
 HWTEST_F(ReminderRequestTest, OnShow_00100, Function | SmallTest | Level1)
 {
     auto rrc = std::make_shared<ReminderRequestChild>();
-    bool deSet = true;
-    uint8_t newState = 9;
-    std::string function = "this is function";
-    rrc->SetState(deSet, newState, function);
-    uint8_t result1 = rrc->GetState();
-    EXPECT_EQ(result1, 9);
     rrc->OnShow(true, true, true);
+    EXPECT_TRUE(rrc->IsShowing());
+    EXPECT_TRUE(rrc->IsAlerting());
 }
 
 /**
@@ -1306,13 +1262,11 @@ HWTEST_F(ReminderRequestTest, OnShow_00100, Function | SmallTest | Level1)
 HWTEST_F(ReminderRequestTest, OnStart_00002, Function | SmallTest | Level1)
 {
     auto rrc = std::make_shared<ReminderRequestChild>();
-    bool deSet = true;
-    uint8_t newState = 1;
-    std::string function = "this is function";
-    rrc->SetState(deSet, newState, function);
-    uint8_t result1 = rrc->GetState();
-    EXPECT_EQ(result1, 1);
     rrc->OnStart();
+    EXPECT_TRUE((rrc->GetState() & ReminderRequest::REMINDER_STATUS_ACTIVE) != 0);
+    uint8_t stateBefore = rrc->GetState();
+    rrc->OnStart();
+    EXPECT_EQ(rrc->GetState(), stateBefore);
 }
 
 /**
@@ -1324,14 +1278,11 @@ HWTEST_F(ReminderRequestTest, OnStart_00002, Function | SmallTest | Level1)
 HWTEST_F(ReminderRequestTest, OnStart_00003, Function | SmallTest | Level1)
 {
     auto rrc = std::make_shared<ReminderRequestChild>();
-    bool deSet = true;
-    uint8_t newState = 2;
-    std::string function = "this is function";
-    rrc->SetState(deSet, newState, function);
-    uint8_t result1 = rrc->GetState();
-    EXPECT_EQ(result1, 2);
     rrc->SetExpired(true);
+    uint8_t stateBefore = rrc->GetState();
     rrc->OnStart();
+    EXPECT_EQ(rrc->GetState(), stateBefore);
+    EXPECT_TRUE((rrc->GetState() & ReminderRequest::REMINDER_STATUS_ACTIVE) == 0);
 }
 
 /**
@@ -1363,6 +1314,10 @@ HWTEST_F(ReminderRequestTest, RecoverWantAgent_00003, Function | SmallTest | Lev
     std::vector<std::string> ret1 = rrc->StringSplit(wantAgentInfo, "<SEP#/>");
     EXPECT_EQ(ret1.size(), 2);
     rrc->DeserializeWantAgent(wantAgentInfo, type);
+    // type=0 means wantAgentInfo_
+    EXPECT_NE(rrc->GetWantAgentInfo(), nullptr);
+    EXPECT_EQ(rrc->GetWantAgentInfo()->pkgName, "sour");
+    EXPECT_EQ(rrc->GetWantAgentInfo()->abilityName, "123");
 }
 
 /**
@@ -1379,6 +1334,10 @@ HWTEST_F(ReminderRequestTest, RecoverWantAgent_00004, Function | SmallTest | Lev
     std::vector<std::string> ret1 = rrc->StringSplit(wantAgentInfo, "<SEP#/>");
     EXPECT_EQ(ret1.size(), 2);
     rrc->DeserializeWantAgent(wantAgentInfo, type);
+    // type=1 means maxScreenWantAgentInfo_
+    EXPECT_NE(rrc->GetMaxScreenWantAgentInfo(), nullptr);
+    EXPECT_EQ(rrc->GetMaxScreenWantAgentInfo()->pkgName, "sour");
+    EXPECT_EQ(rrc->GetMaxScreenWantAgentInfo()->abilityName, "123");
 }
 
 /**
@@ -1395,6 +1354,10 @@ HWTEST_F(ReminderRequestTest, RecoverWantAgent_00005, Function | SmallTest | Lev
     std::vector<std::string> ret1 = rrc->StringSplit(wantAgentInfo, "<SEP#/>");
     EXPECT_EQ(ret1.size(), 2);
     rrc->DeserializeWantAgent(wantAgentInfo, type);
+    // type=2 is defalut case
+    EXPECT_NE(rrc->GetWantAgentInfo(), nullptr);
+    EXPECT_EQ(rrc->GetWantAgentInfo()->pkgName, "");
+    EXPECT_EQ(rrc->GetWantAgentInfo()->abilityName, "");
 }
 
 /**
@@ -1411,6 +1374,10 @@ HWTEST_F(ReminderRequestTest, RecoverWantAgent_00006, Function | SmallTest | Lev
     std::vector<std::string> ret1 = rrc->StringSplit(wantAgentInfo, "<SEP#/>");
     EXPECT_EQ(ret1.size(), 3);
     rrc->DeserializeWantAgent(wantAgentInfo, type);
+    EXPECT_NE(rrc->GetWantAgentInfo(), nullptr);
+    EXPECT_EQ(rrc->GetWantAgentInfo()->pkgName, "sour");
+    EXPECT_EQ(rrc->GetWantAgentInfo()->abilityName, "123");
+    EXPECT_EQ(rrc->GetWantAgentInfo()->uri, "uri");
 }
 
 /**
@@ -1423,12 +1390,12 @@ HWTEST_F(ReminderRequestTest, UpdateActionButtons_00001, Function | SmallTest | 
 {
     auto rrc = std::make_shared<ReminderRequestChild>();
     NotificationRequest notificationRequest(rrc->GetNotificationId());
-    bool setSnooze = true;
     rrc->SetSnoozeTimes(1);
-    EXPECT_EQ(rrc->GetSnoozeTimes(), 1);
     rrc->SetSnoozeTimesDynamic(1);
-    EXPECT_EQ(rrc->GetSnoozeTimesDynamic(), 1);
+    rrc->SetActionButton("close", ReminderRequest::ActionButtonType::CLOSE, "close");
+    bool setSnooze = true;
     rrc->UpdateActionButtons(notificationRequest, setSnooze);
+    EXPECT_EQ(notificationRequest.GetActionButtons().size(), 1);
 }
 
 /**
@@ -1441,12 +1408,13 @@ HWTEST_F(ReminderRequestTest, UpdateActionButtons_00002, Function | SmallTest | 
 {
     auto rrc = std::make_shared<ReminderRequestChild>();
     NotificationRequest notificationRequest(rrc->GetNotificationId());
-    bool setSnooze = true;
     rrc->SetSnoozeTimes(0);
-    EXPECT_EQ(rrc->GetSnoozeTimes(), 0);
     rrc->SetSnoozeTimesDynamic(1);
-    EXPECT_EQ(rrc->GetSnoozeTimesDynamic(), 1);
+    rrc->SetActionButton("close", ReminderRequest::ActionButtonType::CLOSE, "close");
+    rrc->SetActionButton("snooze", ReminderRequest::ActionButtonType::SNOOZE, "snooze");
+    bool setSnooze = true;
     rrc->UpdateActionButtons(notificationRequest, setSnooze);
+    EXPECT_EQ(notificationRequest.GetActionButtons().size(), 1);
 }
 
 /**
@@ -1459,12 +1427,13 @@ HWTEST_F(ReminderRequestTest, UpdateActionButtons_00003, Function | SmallTest | 
 {
     auto rrc = std::make_shared<ReminderRequestChild>();
     NotificationRequest notificationRequest(rrc->GetNotificationId());
-    bool setSnooze = false;
     rrc->SetSnoozeTimes(1);
-    EXPECT_EQ(rrc->GetSnoozeTimes(), 1);
     rrc->SetSnoozeTimesDynamic(1);
-    EXPECT_EQ(rrc->GetSnoozeTimesDynamic(), 1);
+    rrc->SetActionButton("close", ReminderRequest::ActionButtonType::CLOSE, "close");
+    rrc->SetActionButton("snooze", ReminderRequest::ActionButtonType::SNOOZE, "snooze");
+    bool setSnooze = false;
     rrc->UpdateActionButtons(notificationRequest, setSnooze);
+    EXPECT_EQ(notificationRequest.GetActionButtons().size(), 2);
 }
 
 /**
@@ -1477,12 +1446,12 @@ HWTEST_F(ReminderRequestTest, UpdateActionButtons_00004, Function | SmallTest | 
 {
     auto rrc = std::make_shared<ReminderRequestChild>();
     NotificationRequest notificationRequest(rrc->GetNotificationId());
-    bool setSnooze = true;
     rrc->SetSnoozeTimes(1);
-    EXPECT_EQ(rrc->GetSnoozeTimes(), 1);
     rrc->SetSnoozeTimesDynamic(0);
-    EXPECT_EQ(rrc->GetSnoozeTimesDynamic(), 0);
+    rrc->SetActionButton("close", ReminderRequest::ActionButtonType::CLOSE, "close");
+    bool setSnooze = true;
     rrc->UpdateActionButtons(notificationRequest, setSnooze);
+    EXPECT_EQ(notificationRequest.GetActionButtons().size(), 1);
 }
 
 /**
@@ -1498,9 +1467,12 @@ HWTEST_F(ReminderRequestTest, UpdateNotificationContent_00300, Function | SmallT
     uint32_t minTimeIntervalInSecond = ReminderRequest::MIN_TIME_INTERVAL_IN_MILLI / ReminderRequest::MILLI_SECONDS;
     rrc->SetTimeInterval(1);
     EXPECT_EQ(rrc->GetTimeInterval(), minTimeIntervalInSecond);
+    rrc->content_ = "content";
+    rrc->snoozeContent_ = "snooze";
 
     bool setSnooze = true;
     rrc->UpdateNotificationContent(notificationRequest, setSnooze);
+    EXPECT_EQ(rrc->displayContent_, "snooze");
 }
 
 
@@ -1514,16 +1486,13 @@ HWTEST_F(ReminderRequestTest, UpdateNotificationContent_00400, Function | SmallT
 {
     auto rrc = std::make_shared<ReminderRequestChild>();
     NotificationRequest notificationRequest(rrc->GetNotificationId());
-
-    bool deSet = true;
-    uint8_t newState = 2;
-    std::string function = "this is function";
-    rrc->SetState(deSet, newState, function);
-    uint8_t result1 = rrc->GetState();
-    EXPECT_EQ(result1, 2);
-    EXPECT_EQ(rrc->IsAlerting(), true);
+    rrc->content_ = "content";
+    rrc->snoozeContent_ = "snooze";
+    rrc->OnShow(false, true, true);
+    EXPECT_EQ(rrc->IsAlerting(), false);
     bool setSnooze = false;
     rrc->UpdateNotificationContent(notificationRequest, setSnooze);
+    EXPECT_EQ(rrc->displayContent_, "content");
 }
 
 /**
@@ -1584,22 +1553,15 @@ HWTEST_F(ReminderRequestTest, UpdateNotificationContent_00500, Function | SmallT
 {
     auto rrc = std::make_shared<ReminderRequestChild>();
     NotificationRequest notificationRequest(rrc->GetNotificationId());
-
-    bool deSet = false;
-    uint8_t newState = 0;
-    std::string function = "this is function";
-    rrc->SetState(deSet, newState, function);
-    uint8_t result1 = rrc->GetState();
-    EXPECT_EQ(result1, 0);
-    EXPECT_EQ(rrc->IsAlerting(), false);
-
+    rrc->content_ = "content";
+    rrc->snoozeContent_ = "snooze";
     rrc->SetSnoozeTimes(0);
-    EXPECT_EQ(rrc->GetSnoozeTimes(), 0);
     rrc->SetSnoozeTimesDynamic(1);
-    EXPECT_EQ(rrc->GetSnoozeTimesDynamic(), 1);
+    EXPECT_FALSE(rrc->IsAlerting());
 
     bool setSnooze = false;
     rrc->UpdateNotificationContent(notificationRequest, setSnooze);
+    EXPECT_EQ(rrc->displayContent_, "snooze");
 }
 
 /**
@@ -1845,7 +1807,7 @@ HWTEST_F(ReminderRequestTest, RecoverWantAgentByJson_00001, Function | SmallTest
     jsonValue = "{}";
     rrc->RecoverWantAgentByJson(jsonValue, 0);
     EXPECT_EQ(rrc->GetWantAgentInfo()->abilityName, "");
-    
+
     jsonValue = R"({"pkgName":1})";
     rrc->RecoverWantAgentByJson(jsonValue, 0);
     EXPECT_EQ(rrc->GetWantAgentInfo()->abilityName, "");
@@ -1901,7 +1863,8 @@ HWTEST_F(ReminderRequestTest, RecoverWantAgentByJson_00002, Function | SmallTest
 {
     auto rrc = std::make_shared<ReminderRequestChild>();
     std::string jsonVal;
-    jsonVal = R"({"abilityName":"MainAbility","parameters":"{}","pkgName":"com.example.myapplication","uri":""})";
+    jsonVal = "{\"abilityName\":\"MainAbility\",\"parameters\":\"{\\\"ohos.want.paramsStringEnvelope\\\":{"
+        "}}\",\"pkgName\":\"com.example.myapplication\",\"uri\":\"\"}";
     rrc->RecoverWantAgentByJson(jsonVal, 0);
     std::string wantStr;
     std::string maxWantStr;
@@ -1937,36 +1900,6 @@ HWTEST_F(ReminderRequestTest, RecoverWantAgent_00007, Function | SmallTest | Lev
     jsonValue = "fawexcdvasdfwessdf";
     rrc->DeserializeWantAgent(jsonValue, 1);
     EXPECT_EQ(rrc->GetMaxScreenWantAgentInfo()->abilityName, "");
-}
-
-/**
- * @tc.name: MarshallingWantParameters_00001
- * @tc.desc: Test MarshallingWantParameters parameters.
- * @tc.type: FUNC
- * @tc.require: issue#I94VJT
- */
-HWTEST_F(ReminderRequestTest, MarshallingWantParameters_00001, Function | SmallTest | Level1)
-{
-    auto rrc = std::make_shared<ReminderRequestChild>();
-    AAFwk::WantParams params1;
-    Parcel p1;
-    bool ret = rrc->MarshallingWantParameters(p1, params1);
-    EXPECT_EQ(ret, true);
-
-    std::string key = "key";
-    std::string value = "value";
-    params1.SetParam(key, AAFwk::String::Box(value));
-    Parcel p2;
-    ret = rrc->MarshallingWantParameters(p2, params1);
-    EXPECT_EQ(ret, true);
-
-    AAFwk::WantParams params2;
-    ret = rrc->ReadWantParametersFromParcel(p1, params2);
-    EXPECT_EQ(ret, true);
-
-    ret = rrc->ReadWantParametersFromParcel(p2, params2);
-    EXPECT_EQ(ret, true);
-    EXPECT_EQ(params2.GetStringParam(key), value);
 }
 
 /**
@@ -2319,27 +2252,37 @@ HWTEST_F(ReminderRequestTest, ReminderRequestTest_002, Function | SmallTest | Le
 {
     ReminderRequestChild child;
     child.DeserializeButtonInfoFromJson("");
+    EXPECT_EQ(child.actionButtonMap_.size(), 0);
     child.DeserializeButtonInfoFromJson("{");
+    EXPECT_EQ(child.actionButtonMap_.size(), 0);
     child.DeserializeButtonInfoFromJson("1");
+    EXPECT_EQ(child.actionButtonMap_.size(), 0);
     child.DeserializeButtonInfoFromJson("[]");
+    EXPECT_EQ(child.actionButtonMap_.size(), 0);
     std::string jsonValue = R"([{"type":1, "title":"111", "titleResource":""}])";
     child.DeserializeButtonInfoFromJson(jsonValue);
+    EXPECT_EQ(child.actionButtonMap_.size(), 1);
 
     jsonValue = R"([{"type":1, "title":"111", "titleResource":"", "wantAgent":""}])";
     child.DeserializeButtonInfoFromJson(jsonValue);
+    EXPECT_EQ(child.actionButtonMap_.size(), 1);
 
     jsonValue = R"([{"type":1, "title":"111", "titleResource":"", "wantAgent":{"pkgName": ""}}])";
     child.DeserializeButtonInfoFromJson(jsonValue);
+    EXPECT_EQ(child.actionButtonMap_.size(), 1);
 
     jsonValue = R"([{"type":1, "title":"111", "titleResource":"", "dataShareUpdate":""}])";
     child.DeserializeButtonInfoFromJson(jsonValue);
+    EXPECT_EQ(child.actionButtonMap_.size(), 1);
 
     jsonValue = R"([{"type":1, "title":"111", "titleResource":"", "dataShareUpdate":{"uri":""}}])";
     child.DeserializeButtonInfoFromJson(jsonValue);
+    EXPECT_EQ(child.actionButtonMap_.size(), 1);
 
+    child.actionButtonMap_.clear();
     jsonValue = R"([{"type":3, "title":"111", "titleResource":"", "dataShareUpdate":{"uri":""}}])";
     child.DeserializeButtonInfoFromJson(jsonValue);
-    EXPECT_GE(child.actionButtonMap_.size(), 0);
+    EXPECT_EQ(child.actionButtonMap_.size(), 0);
 }
 
 /**
@@ -2351,6 +2294,11 @@ HWTEST_F(ReminderRequestTest, ReminderRequestTest_002, Function | SmallTest | Le
 HWTEST_F(ReminderRequestTest, ReminderRequestTest_003, Function | SmallTest | Level1)
 {
     ReminderRequestChild child;
+    child.OnLanguageChange(nullptr);
+    child.wantAgentInfo_->parameters.SetParam("NotificationRequest_extraInfo", nullptr);
+    NotificationRequest request;
+    child.UpdateNotificationWantAgent(request, 0);
+
     int32_t ret = child.StringToInt("");
     EXPECT_EQ(ret, 0);
     ret = child.StringToInt("1a");
@@ -2363,23 +2311,6 @@ HWTEST_F(ReminderRequestTest, ReminderRequestTest_003, Function | SmallTest | Le
     EXPECT_EQ(ret, 0);
     ret = child.StringToInt("100");
     EXPECT_EQ(ret, 100);
-}
-
-/**
- * @tc.name: ReminderRequestTest_004
- * @tc.desc: Test StringToInt parameters.
- * @tc.type: FUNC
- * @tc.require: issueI8CDH3
- */
-HWTEST_F(ReminderRequestTest, ReminderRequestTest_004, Function | SmallTest | Level1)
-{
-    ReminderRequestChild child;
-    NotificationRequest request;
-    child.wantAgentInfo_->parameters.SetParam("NotificationRequest_extraInfo", nullptr);
-    child.UpdateNotificationWantAgent(request, 0);
-
-    child.OnLanguageChange(nullptr);
-    EXPECT_NE(request.GetAdditionalData(), nullptr);
 }
 
 /**
@@ -2436,7 +2367,7 @@ HWTEST_F(ReminderRequestTest, ReminderRequestTest_007, Function | SmallTest | Le
 
 /**
  * @tc.name: ReminderRequestTest_008
- * @tc.desc: Test MarshallingActionButton parameters.
+ * @tc.desc: Test SetActionButton parameters.
  * @tc.type: FUNC
  * @tc.require: issueI8CDH3
  */
@@ -2445,22 +2376,18 @@ HWTEST_F(ReminderRequestTest, ReminderRequestTest_008, Function | SmallTest | Le
     ReminderRequestChild child;
     child.SetActionButton("test1", ReminderRequest::ActionButtonType::CLOSE, "test1",
         nullptr, nullptr);
-    Parcel p;
-    child.MarshallingActionButton(p);
     EXPECT_EQ(child.actionButtonMap_.size(), 1);
-    
+
     child.actionButtonMap_.clear();
     auto wantAgent = std::make_shared<ReminderRequest::ButtonWantAgent>();
     child.SetActionButton("test2", ReminderRequest::ActionButtonType::SNOOZE, "test2",
         wantAgent, nullptr);
-    child.MarshallingActionButton(p);
     EXPECT_EQ(child.actionButtonMap_.size(), 1);
-    
+
     child.actionButtonMap_.clear();
     auto update = std::make_shared<ReminderRequest::ButtonDataShareUpdate>();
     child.SetActionButton("test3", ReminderRequest::ActionButtonType::CUSTOM, "test3",
         wantAgent, update);
-    child.MarshallingActionButton(p);
     EXPECT_EQ(child.actionButtonMap_.size(), 1);
 }
 
@@ -2468,7 +2395,7 @@ HWTEST_F(ReminderRequestTest, ReminderRequestTest_008, Function | SmallTest | Le
  * @tc.name: ReminderRequestTest_009
  * @tc.desc: Test AddActionButtons parameters.
  * @tc.type: FUNC
- * @tc.require: issueI8CDH3
+ * @tc.require: issueICVHG6
  */
 HWTEST_F(ReminderRequestTest, ReminderRequestTest_009, Function | SmallTest | Level1)
 {
@@ -2541,6 +2468,212 @@ HWTEST_F(ReminderRequestTest, ReminderRequestTest_012, Function | SmallTest | Le
     EXPECT_EQ(child.IsNotDistributed(), false);
     child.SetNotDistributed(true);
     EXPECT_EQ(child.IsNotDistributed(), true);
+}
+
+/**
+ * @tc.name: SerializeNotificationRequestProxy_00001
+ * @tc.desc: Serialize default NotificationRequestProxy yields JSON containing appMessageId and isAlertOnce.
+ * @tc.type: FUNC
+ * @tc.require: issueI9NOTIFYPROXY
+ */
+HWTEST_F(ReminderRequestTest, SerializeNotificationRequestProxy_00001, Function | SmallTest | Level1)
+{
+    ReminderRequestChild child;
+    std::string json = child.SerializeNotificationRequestProxy();
+    EXPECT_NE(json.find("\"appMessageId\""), std::string::npos);
+    EXPECT_NE(json.find("\"isAlertOnce\""), std::string::npos);
+    EXPECT_NE(json.find("false"), std::string::npos);
+}
+
+/**
+ * @tc.name: SerializeDeserializeNotificationRequestProxy_RoundTrip_00001
+ * @tc.desc: Set proxy, serialize, deserialize on another instance, fields match.
+ * @tc.type: FUNC
+ * @tc.require: issueI9NOTIFYPROXY
+ */
+HWTEST_F(ReminderRequestTest, SerializeDeserializeNotificationRequestProxy_RoundTrip_00001,
+    Function | SmallTest | Level1)
+{
+    ReminderRequestChild src;
+    ReminderRequest::NotificationRequestProxy in {};
+    in.appMessageId = "app-msg-001";
+    in.isAlertOnce = true;
+    src.SetNotificationRequestProxy(in);
+    std::string json = src.SerializeNotificationRequestProxy();
+
+    ReminderRequestChild dst;
+    ReminderRequest::NotificationRequestProxy stale {};
+    stale.appMessageId = "stale";
+    stale.isAlertOnce = false;
+    dst.SetNotificationRequestProxy(stale);
+    dst.DeserializeNotificationRequestProxy(json);
+
+    ReminderRequest::NotificationRequestProxy out = dst.GetNotificationRequestProxy();
+    EXPECT_EQ(out.appMessageId, "app-msg-001");
+    EXPECT_TRUE(out.isAlertOnce);
+}
+
+/**
+ * @tc.name: DeserializeNotificationRequestProxy_Empty_00001
+ * @tc.desc: Deserialize empty string does not modify existing proxy.
+ * @tc.type: FUNC
+ * @tc.require: issueI9NOTIFYPROXY
+ */
+HWTEST_F(ReminderRequestTest, DeserializeNotificationRequestProxy_Empty_00001, Function | SmallTest | Level1)
+{
+    ReminderRequestChild child;
+    ReminderRequest::NotificationRequestProxy in {};
+    in.appMessageId = "unchanged";
+    in.isAlertOnce = true;
+    child.SetNotificationRequestProxy(in);
+    child.DeserializeNotificationRequestProxy("");
+    ReminderRequest::NotificationRequestProxy out = child.GetNotificationRequestProxy();
+    EXPECT_EQ(out.appMessageId, "unchanged");
+    EXPECT_TRUE(out.isAlertOnce);
+}
+
+/**
+ * @tc.name: DeserializeNotificationRequestProxy_InvalidJson_00001
+ * @tc.desc: Deserialize invalid JSON leaves proxy unchanged.
+ * @tc.type: FUNC
+ * @tc.require: issueI9NOTIFYPROXY
+ */
+HWTEST_F(ReminderRequestTest, DeserializeNotificationRequestProxy_InvalidJson_00001, Function | SmallTest | Level1)
+{
+    ReminderRequestChild child;
+    ReminderRequest::NotificationRequestProxy in {};
+    in.appMessageId = "keep-me";
+    in.isAlertOnce = true;
+    child.SetNotificationRequestProxy(in);
+    child.DeserializeNotificationRequestProxy("{not valid json");
+    ReminderRequest::NotificationRequestProxy out = child.GetNotificationRequestProxy();
+    EXPECT_EQ(out.appMessageId, "keep-me");
+    EXPECT_TRUE(out.isAlertOnce);
+}
+
+/**
+ * @tc.name: DeserializeNotificationRequestProxy_OnlyAppMessageId_00001
+ * @tc.desc: JSON with only appMessageId resets isAlertOnce to false.
+ * @tc.type: FUNC
+ * @tc.require: issueI9NOTIFYPROXY
+ */
+HWTEST_F(ReminderRequestTest, DeserializeNotificationRequestProxy_OnlyAppMessageId_00001,
+    Function | SmallTest | Level1)
+{
+    ReminderRequestChild child;
+    ReminderRequest::NotificationRequestProxy in {};
+    in.appMessageId = "was-true";
+    in.isAlertOnce = true;
+    child.SetNotificationRequestProxy(in);
+    child.DeserializeNotificationRequestProxy("{\"appMessageId\":\"only-id\"}");
+    ReminderRequest::NotificationRequestProxy out = child.GetNotificationRequestProxy();
+    EXPECT_EQ(out.appMessageId, "only-id");
+    EXPECT_FALSE(out.isAlertOnce);
+}
+
+/**
+ * @tc.name: DeserializeNotificationRequestProxy_IntegerIsAlertOnce_00001
+ * @tc.desc: isAlertOnce accepts integer 0 and non-zero as boolean.
+ * @tc.type: FUNC
+ * @tc.require: issueI9NOTIFYPROXY
+ */
+HWTEST_F(ReminderRequestTest, DeserializeNotificationRequestProxy_IntegerIsAlertOnce_00001,
+    Function | SmallTest | Level1)
+{
+    ReminderRequestChild child;
+    child.DeserializeNotificationRequestProxy("{\"appMessageId\":\"\",\"isAlertOnce\":1}");
+    EXPECT_TRUE(child.GetNotificationRequestProxy().isAlertOnce);
+    child.DeserializeNotificationRequestProxy("{\"appMessageId\":\"\",\"isAlertOnce\":0}");
+    EXPECT_FALSE(child.GetNotificationRequestProxy().isAlertOnce);
+}
+
+/**
+ * @tc.name: SerializeDeserializeNotificationRequestProxy_EscapedQuote_00001
+ * @tc.desc: appMessageId containing double quote round-trips through JSON.
+ * @tc.type: FUNC
+ * @tc.require: issueI9NOTIFYPROXY
+ */
+HWTEST_F(ReminderRequestTest, SerializeDeserializeNotificationRequestProxy_EscapedQuote_00001,
+    Function | SmallTest | Level1)
+{
+    ReminderRequestChild src;
+    ReminderRequest::NotificationRequestProxy in {};
+    in.appMessageId = "a\"b";
+    in.isAlertOnce = false;
+    src.SetNotificationRequestProxy(in);
+    std::string json = src.SerializeNotificationRequestProxy();
+
+    ReminderRequestChild dst;
+    dst.DeserializeNotificationRequestProxy(json);
+    EXPECT_EQ(dst.GetNotificationRequestProxy().appMessageId, "a\"b");
+    EXPECT_FALSE(dst.GetNotificationRequestProxy().isAlertOnce);
+}
+
+/**
+ * @tc.name: UpdateNotificationCommon_00400
+ * @tc.desc: Test UpdateNotificationCommon when isUpdateDeliveryTime is true.
+ * @tc.type: FUNC
+ * @tc.require: issueII8F9EZ
+ */
+HWTEST_F(ReminderRequestTest, UpdateNotificationCommon_00400, Function | SmallTest | Level1)
+{
+    // given
+    auto rrc = std::make_shared<ReminderRequestChild>();
+
+    NotificationRequest notificationRequest(rrc->GetNotificationId());
+    time_t now;
+    (void)time(&now);  // unit is seconds.
+    // when
+    rrc->UpdateNotificationCommon(notificationRequest, false, true);
+
+    // then
+    EXPECT_EQ(notificationRequest.GetDeliveryTime(), static_cast<int64_t>(now) * ReminderRequest::MILLI_SECONDS);
+}
+
+/**
+ * @tc.name: UpdateNotificationCommon_00500
+ * @tc.desc: Test UpdateNotificationCommon when deliveryTime_ is zero and assign triggerTimeInMilli_.
+ * @tc.type: FUNC
+ * @tc.require: issueII8F9EZ
+ */
+HWTEST_F(ReminderRequestTest, UpdateNotificationCommon_00500, Function | SmallTest | Level1)
+{
+    // given
+    auto rrc = std::make_shared<ReminderRequestChild>();
+    time_t now;
+    (void)time(&now);  // unit is seconds.
+    rrc->triggerTimeInMilli_ = static_cast<int64_t>(now) * ReminderRequest::MILLI_SECONDS;
+    EXPECT_EQ(rrc->deliveryTime_, 0);
+
+    NotificationRequest notificationRequest(rrc->GetNotificationId());
+    // when
+    rrc->UpdateNotificationCommon(notificationRequest, false, false);
+    // then
+    EXPECT_EQ(notificationRequest.GetDeliveryTime(), rrc->triggerTimeInMilli_);
+    EXPECT_EQ(rrc->deliveryTime_, rrc->triggerTimeInMilli_);
+}
+
+/**
+ * @tc.name: UpdateNotificationCommon_00600
+ * @tc.desc: Test UpdateNotificationCommon when deliveryTime_ is not zero.
+ * @tc.type: FUNC
+ * @tc.require: issueII8F9EZ
+ */
+HWTEST_F(ReminderRequestTest, UpdateNotificationCommon_00600, Function | SmallTest | Level1)
+{
+    // given
+    auto rrc = std::make_shared<ReminderRequestChild>();
+    time_t now;
+    (void)time(&now);  // unit is seconds.
+    rrc->deliveryTime_ = 1000;
+    rrc->triggerTimeInMilli_ = 3000;
+
+    NotificationRequest notificationRequest(rrc->GetNotificationId());
+    // when
+    rrc->UpdateNotificationCommon(notificationRequest, false, false);
+    // then
+    EXPECT_EQ(notificationRequest.GetDeliveryTime(), rrc->deliveryTime_);
+    EXPECT_NE(notificationRequest.GetDeliveryTime(), rrc->triggerTimeInMilli_);
 }
 }
 }

@@ -35,8 +35,8 @@ ohos_unittest("ans_notification_test") {
   ]
 
   sources = [
-    "../mock/mock_ans_manager_proxy.cpp",
     "../mock/mock_message_parcel.cpp",
+    "ans_notification_resubscribe_unit_test.cpp",
     "ans_notification_unit_test.cpp",
   ]
   version_script = "../test.map"
@@ -58,9 +58,17 @@ ohos_unittest("ans_notification_test") {
     "image_framework:image_native",
     "ipc:ipc_single",
     "relational_store:native_rdb",
+    "samgr:samgr_proxy",
   ]
+
+  defines = []
+
   if (build_variant == "root") {
     defines = [ "ANM_SUPPORT_DUMP" ]
+  }
+
+  if (notification_smart_reminder_supported) {
+    defines += [ "NOTIFICATION_SMART_REMINDER_SUPPORTED" ]
   }
 
   subsystem_name = "${subsystem_name}"
@@ -71,5 +79,7 @@ group("unittest") {
   testonly = true
   deps = []
 
-  deps += [ ":ans_notification_test" ]
+  if (!is_emulator) {
+    deps += [ ":ans_notification_test" ]
+  }
 }

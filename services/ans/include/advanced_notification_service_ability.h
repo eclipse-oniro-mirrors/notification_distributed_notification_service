@@ -17,6 +17,7 @@
 #define BASE_NOTIFICATION_DISTRIBUTED_NOTIFICATION_SERVICE_SERVICES_ANS_INCLUDE_NOTIFICATION_SERVICE_ABILITY_H
 
 #include "system_ability.h"
+#include "nocopyable.h"
 
 #include "advanced_datashare_observer.h"
 #include "advanced_notification_service.h"
@@ -46,12 +47,18 @@ public:
 private:
     void OnStart() final;
     void OnStop() final;
+    void RecoverLiveViewOnStart();
     bool SubscribeCommonEvent();
     void UnsubscribeCommonEvent();
     void OnAddSystemAbility(int32_t systemAbilityId, const std::string& deviceId) override;
     void OnRemoveSystemAbility(int32_t systemAbilityId, const std::string& deviceId) override;
     void OnReceiveEvent(const EventFwk::CommonEventData &data);
     int32_t OnExtension(const std::string& extension, MessageParcel& data, MessageParcel& reply) override;
+    bool IsBopdMode();
+    bool IsBopdOrRescueMode();
+    bool IsSafeBootMode();
+    bool IsCleanupModeEnabled();
+    void ProcessRegisterReady();
 
 private:
     std::atomic<bool> isDatashaReready_ {false};

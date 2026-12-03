@@ -17,21 +17,16 @@
 #define private public
 #include <gtest/gtest.h>
 
+#include "ans_service_errors.h"
 #define private public
 #define protected public
 #include "notification_preferences_database.h"
+#include "ans_common_utils.h"
+#include "mock_notification_rdb_data_mgr.h"
 #undef private
 #undef protected
 
-extern void MockInit(bool mockRet);
-extern void MockQueryData(int32_t mockRet);
-extern void MockInsertData(bool mockRet);
-extern void MockInsertBatchData(bool mockRet);
-extern void MockQueryDataBeginWithKey(bool mockRet);
-extern void MockDeleteBatchData(bool mockRet);
-extern void MockDeleteData(bool mockRet);
-extern void MockDropTable(bool mockRet);
-extern void MockSetDataValue(std::string value);
+extern void MockIsOsAccountExists(bool mockRet);
 
 using namespace testing::ext;
 namespace OHOS {
@@ -623,9 +618,10 @@ HWTEST_F(NotificationPreferencesDatabaseBranchTest, NotificationPreferences_0370
     MockInit(false);
     // set type is BUNDLE_NAME_TYPE
     BundleType type = BundleType::BUNDLE_NAME_TYPE;
-    // test PutBundlePropertyToDisturbeDB function
+    // test PutBundlePropertyToDisturbeDB function, unknown type is rejected with ERR_ANS_INNER_INVALID_PARAM
     std::string bundleKey = "<bundleKey>";
-    ASSERT_EQ(preferncesDB_->PutBundlePropertyToDisturbeDB(bundleKey, type, true, 0), false);
+    ASSERT_EQ(preferncesDB_->PutBundlePropertyToDisturbeDB(bundleKey, type, true, 0),
+        (int32_t)ERR_ANS_INNER_INVALID_PARAM);
 }
 
 /**
@@ -759,7 +755,7 @@ HWTEST_F(NotificationPreferencesDatabaseBranchTest, NotificationPreferences_0440
 HWTEST_F(NotificationPreferencesDatabaseBranchTest, NotificationPreferences_04500, Function | SmallTest | Level1)
 {
     std::string str = "";
-    ASSERT_EQ(preferncesDB_->StringToInt(str), 0);
+    ASSERT_EQ(AnsCommonUtils::StringToInt(str), 0);
 }
 
 /**
@@ -770,7 +766,7 @@ HWTEST_F(NotificationPreferencesDatabaseBranchTest, NotificationPreferences_0450
 HWTEST_F(NotificationPreferencesDatabaseBranchTest, NotificationPreferences_04600, Function | SmallTest | Level1)
 {
     std::string str = "";
-    ASSERT_EQ(preferncesDB_->StringToInt64(str), 0);
+    ASSERT_EQ(AnsCommonUtils::StringToInt64(str), 0);
 }
 
 /**
@@ -1028,6 +1024,9 @@ HWTEST_F(NotificationPreferencesDatabaseBranchTest, DropUserTable_00200, Functio
 HWTEST_F(NotificationPreferencesDatabaseBranchTest, PutSlotFlags_00100, Function | SmallTest | Level1)
 {
     NotificationPreferencesInfo::BundleInfo bundleInfo;
+    bundleInfo.SetBundleName("<SetBundleName>");
+    MockInit(true);
+    MockInsertData(true);
     ASSERT_EQ(preferncesDB_->PutSlotFlags(bundleInfo, 0), true);
 }
 
@@ -1176,6 +1175,452 @@ HWTEST_F(NotificationPreferencesDatabaseBranchTest, UpdateCustomTimeDbData_00100
 {
     MockInit(false);
     EXPECT_FALSE(preferncesDB_->UpdateCustomTimeDbData(1));
+}
+
+/**
+ * @tc.name      : StringToInt_00100
+ * @tc.number    :
+ * @tc.desc      : test StringToInt function with empty string
+ */
+HWTEST_F(NotificationPreferencesDatabaseBranchTest, StringToInt_00100, Function | SmallTest | Level1)
+{
+    std::string str = "";
+    ASSERT_EQ(AnsCommonUtils::StringToInt(str), 0);
+}
+
+/**
+ * @tc.name      : StringToInt_00200
+ * @tc.number    :
+ * @tc.desc      : test StringToInt function with valid string
+ */
+HWTEST_F(NotificationPreferencesDatabaseBranchTest, StringToInt_00200, Function | SmallTest | Level1)
+{
+    std::string str = "123";
+    ASSERT_EQ(AnsCommonUtils::StringToInt(str), 123);
+}
+
+/**
+ * @tc.name      : StringToInt64_00100
+ * @tc.number    :
+ * @tc.desc      : test StringToInt64 function with empty string
+ */
+HWTEST_F(NotificationPreferencesDatabaseBranchTest, StringToInt64_00100, Function | SmallTest | Level1)
+{
+    std::string str = "";
+    ASSERT_EQ(AnsCommonUtils::StringToInt64(str), 0);
+}
+
+/**
+ * @tc.name      : StringToInt64_00200
+ * @tc.number    :
+ * @tc.desc      : test StringToInt64 function with valid string
+ */
+HWTEST_F(NotificationPreferencesDatabaseBranchTest, StringToInt64_00200, Function | SmallTest | Level1)
+{
+    std::string str = "123456789";
+    ASSERT_EQ(AnsCommonUtils::StringToInt64(str), 123456789);
+}
+
+/**
+ * @tc.name      : ParseDistributedInfoFromDB_00100
+ * @tc.number    :
+ * @tc.desc      : test ParseDistributedInfoFromDB skips entry when QueryDataBeginWithKey returns E_ERROR
+ */
+HWTEST_F(NotificationPreferencesDatabaseBranchTest, ParseDistributedInfoFromDB_00100,
+    Function | SmallTest | Level1)
+{
+    // set CheckRdbStore is true
+    MockInit(true);
+    // set QueryDataBeginWithKey returns E_ERROR
+    MockQueryDataBeginWithKey(false);
+    std::unordered_map<std::string, std::string> values = { {"k", "com.demo.test20020001"} };
+    std::vector<NotificationDistributedBundle> bundles;
+    preferncesDB_->ParseDistributedInfoFromDB("tablet", 100, values, bundles);
+    ASSERT_EQ(bundles.empty(), true);
+    // reset to default for subsequent tests
+    MockQueryDataBeginWithKey(true);
+}
+
+/**
+ * @tc.name      : GetUserDisableNotificationInfo_0200
+ * @tc.number    :
+ * @tc.desc      : test GetUserDisableNotificationInfo returns false when value is empty
+ */
+HWTEST_F(NotificationPreferencesDatabaseBranchTest, GetUserDisableNotificationInfo_0200,
+    Function | SmallTest | Level1)
+{
+    // set CheckRdbStore is true
+    MockInit(true);
+    // set QueryData returns E_OK with empty value
+    MockQueryData(NativeRdb::E_OK);
+    MockSetDataValue("");
+    NotificationDisable disable;
+    ASSERT_EQ(preferncesDB_->GetUserDisableNotificationInfo(100, disable), false);
+    // reset to default for subsequent tests
+    MockSetDataValue("");
+}
+
+/**
+ * @tc.name      : GetUserDisableNotificationInfo_0300
+ * @tc.number    :
+ * @tc.desc      : test GetUserDisableNotificationInfo returns false when value is not valid JSON
+ */
+HWTEST_F(NotificationPreferencesDatabaseBranchTest, GetUserDisableNotificationInfo_0300,
+    Function | SmallTest | Level1)
+{
+    // set CheckRdbStore is true
+    MockInit(true);
+    // set QueryData returns E_OK with an invalid JSON value
+    MockQueryData(NativeRdb::E_OK);
+    MockSetDataValue("not-a-json");
+    NotificationDisable disable;
+    ASSERT_EQ(preferncesDB_->GetUserDisableNotificationInfo(100, disable), false);
+    // reset to default for subsequent tests
+    MockSetDataValue("");
+}
+
+/**
+ * @tc.name      : GetClonePriorityInfos_0200
+ * @tc.number    :
+ * @tc.desc      : test GetClonePriorityInfos skips invalid JSON entries and entries
+ *                 whose FromJson fails, and keeps valid entries
+ */
+HWTEST_F(NotificationPreferencesDatabaseBranchTest, GetClonePriorityInfos_0200,
+    Function | SmallTest | Level1)
+{
+    // set CheckRdbStore is true
+    MockInit(true);
+    // set QueryDataBeginWithKey returns E_OK
+    MockQueryDataBeginWithKey(true);
+    std::unordered_map<std::string, std::string> values;
+    values.emplace("k1", "invalid-json"); // not valid JSON, skipped
+    values.emplace("k2", "{\"name\":\"noType\"}"); // valid JSON but missing "type", FromJson fails
+    values.emplace("k3", "{\"type\":1,\"name\":\"okBundle\"}"); // valid entry
+    MockSetDataValues(values);
+    std::vector<NotificationClonePriorityInfo> cloneInfos;
+    preferncesDB_->GetClonePriorityInfos(100, cloneInfos);
+    ASSERT_EQ(cloneInfos.size(), 1);
+    EXPECT_EQ(cloneInfos[0].GetBundleName(), "okBundle");
+    // reset to default for subsequent tests
+    std::unordered_map<std::string, std::string> emptyValues;
+    MockSetDataValues(emptyValues);
+}
+
+/**
+ * @tc.name      : SetLiveViewRebuildFlag_00100
+ * @tc.desc      : test SetLiveViewRebuildFlag when user does not exist, return false
+ * @tc.type      : FUNC
+ * @tc.require   : I00001
+ */
+HWTEST_F(NotificationPreferencesDatabaseBranchTest, SetLiveViewRebuildFlag_00100, Function | SmallTest | Level1)
+{
+    // set CheckRdbStore is true and InsertData success, but user does not exist
+    MockInit(true);
+    MockInsertData(true);
+    MockIsOsAccountExists(false);
+    int32_t userId = 100;
+    ASSERT_FALSE(preferncesDB_->SetLiveViewRebuildFlag(userId));
+    // reset to default for subsequent tests
+    MockIsOsAccountExists(true);
+}
+
+/**
+ * @tc.name      : SetLiveViewRebuildFlag_00200
+ * @tc.desc      : test SetLiveViewRebuildFlag when user exists and insert success, return true
+ * @tc.type      : FUNC
+ * @tc.require   : I00001
+ */
+HWTEST_F(NotificationPreferencesDatabaseBranchTest, SetLiveViewRebuildFlag_00200, Function | SmallTest | Level1)
+{
+    // set CheckRdbStore is true, user exists and InsertData returns E_OK
+    MockInit(true);
+    MockInsertData(true);
+    MockIsOsAccountExists(true);
+    int32_t userId = 100;
+    ASSERT_TRUE(preferncesDB_->SetLiveViewRebuildFlag(userId));
+}
+
+/**
+ * @tc.name      : SetLiveViewRebuildFlag_00300
+ * @tc.desc      : test SetLiveViewRebuildFlag when user exists but insert fails, return false
+ * @tc.type      : FUNC
+ * @tc.require   : I00001
+ */
+HWTEST_F(NotificationPreferencesDatabaseBranchTest, SetLiveViewRebuildFlag_00300, Function | SmallTest | Level2)
+{
+    // set CheckRdbStore is true, user exists, but InsertData returns E_ERROR
+    MockInit(true);
+    MockInsertData(false);
+    MockIsOsAccountExists(true);
+    int32_t userId = 100;
+    ASSERT_FALSE(preferncesDB_->SetLiveViewRebuildFlag(userId));
+    // reset to default for subsequent tests
+    MockInsertData(true);
+}
+
+/**
+ * @tc.name      : IsSilentReminderEnabled_00100
+ * @tc.desc      : test IsSilentReminderEnabled with E_OK and value 1, enableStatus is USER_MODIFIED_ON
+ * @tc.type      : FUNC
+ * @tc.require   : I00001
+ */
+HWTEST_F(NotificationPreferencesDatabaseBranchTest, IsSilentReminderEnabled_00100, Function | SmallTest | Level1)
+{
+    // set CheckRdbStore is true and QueryData returns E_OK with value 1
+    MockInit(true);
+    MockQueryData(NativeRdb::E_OK);
+    MockSetDataValue("1");
+    NotificationPreferencesInfo::SilentReminderInfo info;
+    info.bundleName = "bundleName";
+    info.uid = 2001;
+    ASSERT_TRUE(preferncesDB_->IsSilentReminderEnabled(info));
+    EXPECT_EQ(info.enableStatus, NotificationConstant::SWITCH_STATE::USER_MODIFIED_ON);
+    // reset to default for subsequent tests
+    MockSetDataValue("");
+}
+
+/**
+ * @tc.name      : IsSilentReminderEnabled_00200
+ * @tc.desc      : test IsSilentReminderEnabled with E_OK and value 0, enableStatus is USER_MODIFIED_OFF
+ * @tc.type      : FUNC
+ * @tc.require   : I00001
+ */
+HWTEST_F(NotificationPreferencesDatabaseBranchTest, IsSilentReminderEnabled_00200, Function | SmallTest | Level1)
+{
+    // set CheckRdbStore is true and QueryData returns E_OK with value 0
+    MockInit(true);
+    MockQueryData(NativeRdb::E_OK);
+    MockSetDataValue("0");
+    NotificationPreferencesInfo::SilentReminderInfo info;
+    info.bundleName = "bundleName";
+    info.uid = 2001;
+    ASSERT_TRUE(preferncesDB_->IsSilentReminderEnabled(info));
+    EXPECT_EQ(info.enableStatus, NotificationConstant::SWITCH_STATE::USER_MODIFIED_OFF);
+    // reset to default for subsequent tests
+    MockSetDataValue("");
+}
+
+/**
+ * @tc.name      : IsSilentReminderEnabled_00300
+ * @tc.desc      : test IsSilentReminderEnabled with E_OK and value 3 out of valid range, enableStatus unchanged
+ * @tc.type      : FUNC
+ * @tc.require   : I00001
+ */
+HWTEST_F(NotificationPreferencesDatabaseBranchTest, IsSilentReminderEnabled_00300, Function | SmallTest | Level1)
+{
+    // set QueryData returns E_OK with value 3 (SYSTEM_DEFAULT_ON, greater than USER_MODIFIED_ON, out of valid range)
+    MockInit(true);
+    MockQueryData(NativeRdb::E_OK);
+    MockSetDataValue("3");
+    NotificationPreferencesInfo::SilentReminderInfo info;
+    info.bundleName = "bundleName";
+    info.uid = 2001;
+    info.enableStatus = NotificationConstant::SWITCH_STATE::USER_MODIFIED_ON;
+    ASSERT_TRUE(preferncesDB_->IsSilentReminderEnabled(info));
+    EXPECT_EQ(info.enableStatus, NotificationConstant::SWITCH_STATE::USER_MODIFIED_ON);
+    // reset to default for subsequent tests
+    MockSetDataValue("");
+}
+
+/**
+ * @tc.name      : IsSilentReminderEnabled_00400
+ * @tc.desc      : test IsSilentReminderEnabled with E_OK and value 99 out of range, enableStatus unchanged
+ * @tc.type      : FUNC
+ * @tc.require   : I00001
+ */
+HWTEST_F(NotificationPreferencesDatabaseBranchTest, IsSilentReminderEnabled_00400, Function | SmallTest | Level1)
+{
+    // set QueryData returns E_OK with value 99 (greater than SYSTEM_DEFAULT_ON)
+    MockInit(true);
+    MockQueryData(NativeRdb::E_OK);
+    MockSetDataValue("99");
+    NotificationPreferencesInfo::SilentReminderInfo info;
+    info.bundleName = "bundleName";
+    info.uid = 2001;
+    info.enableStatus = NotificationConstant::SWITCH_STATE::USER_MODIFIED_ON;
+    ASSERT_TRUE(preferncesDB_->IsSilentReminderEnabled(info));
+    EXPECT_EQ(info.enableStatus, NotificationConstant::SWITCH_STATE::USER_MODIFIED_ON);
+    // reset to default for subsequent tests
+    MockSetDataValue("");
+}
+
+/**
+ * @tc.name      : IsSilentReminderEnabled_00500
+ * @tc.desc      : test IsSilentReminderEnabled with E_OK and value -1 out of range, enableStatus unchanged
+ * @tc.type      : FUNC
+ * @tc.require   : I00001
+ */
+HWTEST_F(NotificationPreferencesDatabaseBranchTest, IsSilentReminderEnabled_00500, Function | SmallTest | Level1)
+{
+    // set QueryData returns E_OK with value -1 (less than USER_MODIFIED_OFF)
+    MockInit(true);
+    MockQueryData(NativeRdb::E_OK);
+    MockSetDataValue("-1");
+    NotificationPreferencesInfo::SilentReminderInfo info;
+    info.bundleName = "bundleName";
+    info.uid = 2001;
+    info.enableStatus = NotificationConstant::SWITCH_STATE::USER_MODIFIED_ON;
+    ASSERT_TRUE(preferncesDB_->IsSilentReminderEnabled(info));
+    EXPECT_EQ(info.enableStatus, NotificationConstant::SWITCH_STATE::USER_MODIFIED_ON);
+    // reset to default for subsequent tests
+    MockSetDataValue("");
+}
+
+/**
+ * @tc.name      : IsSilentReminderEnabled_00600
+ * @tc.desc      : test IsSilentReminderEnabled with E_EMPTY_VALUES_BUCKET, enableStatus is SYSTEM_DEFAULT_OFF
+ * @tc.type      : FUNC
+ * @tc.require   : I00001
+ */
+HWTEST_F(NotificationPreferencesDatabaseBranchTest, IsSilentReminderEnabled_00600, Function | SmallTest | Level1)
+{
+    // set QueryData returns E_EMPTY_VALUES_BUCKET
+    MockInit(true);
+    MockQueryData(NativeRdb::E_EMPTY_VALUES_BUCKET);
+    MockSetDataValue("");
+    NotificationPreferencesInfo::SilentReminderInfo info;
+    info.bundleName = "bundleName";
+    info.uid = 2001;
+    ASSERT_TRUE(preferncesDB_->IsSilentReminderEnabled(info));
+    EXPECT_EQ(info.enableStatus, NotificationConstant::SWITCH_STATE::SYSTEM_DEFAULT_OFF);
+    // reset to default for subsequent tests
+    MockQueryData(NativeRdb::E_OK);
+}
+
+/**
+ * @tc.name      : IsSilentReminderEnabled_00700
+ * @tc.desc      : test IsSilentReminderEnabled with E_ERROR, result is false
+ * @tc.type      : FUNC
+ * @tc.require   : I00001
+ */
+HWTEST_F(NotificationPreferencesDatabaseBranchTest, IsSilentReminderEnabled_00700, Function | SmallTest | Level1)
+{
+    // set QueryData returns E_ERROR
+    MockInit(true);
+    MockQueryData(NativeRdb::E_ERROR);
+    NotificationPreferencesInfo::SilentReminderInfo info;
+    info.bundleName = "bundleName";
+    info.uid = 2001;
+    ASSERT_FALSE(preferncesDB_->IsSilentReminderEnabled(info));
+    // reset to default for subsequent tests
+    MockQueryData(NativeRdb::E_OK);
+}
+
+/**
+ * @tc.name      : IsSilentReminderEnabled_00800
+ * @tc.desc      : test IsSilentReminderEnabled when RdbStore check fails, result is false
+ * @tc.type      : FUNC
+ * @tc.require   : I00001
+ */
+HWTEST_F(NotificationPreferencesDatabaseBranchTest, IsSilentReminderEnabled_00800, Function | SmallTest | Level1)
+{
+    // set CheckRdbStore is false
+    MockInit(false);
+    NotificationPreferencesInfo::SilentReminderInfo info;
+    info.bundleName = "bundleName";
+    info.uid = 2001;
+    ASSERT_FALSE(preferncesDB_->IsSilentReminderEnabled(info));
+    // reset to default for subsequent tests
+    MockInit(true);
+}
+
+/**
+ * @tc.name      : IsSilentReminderEnabled_00900
+ * @tc.desc      : test IsSilentReminderEnabled with E_OK and value 2 out of valid range, enableStatus unchanged
+ * @tc.type      : FUNC
+ * @tc.require   : I00001
+ */
+HWTEST_F(NotificationPreferencesDatabaseBranchTest, IsSilentReminderEnabled_00900, Function | SmallTest | Level1)
+{
+    // set QueryData returns E_OK with value 2 (SYSTEM_DEFAULT_OFF, greater than USER_MODIFIED_ON, out of valid range)
+    MockInit(true);
+    MockQueryData(NativeRdb::E_OK);
+    MockSetDataValue("2");
+    NotificationPreferencesInfo::SilentReminderInfo info;
+    info.bundleName = "bundleName";
+    info.uid = 2001;
+    info.enableStatus = NotificationConstant::SWITCH_STATE::USER_MODIFIED_ON;
+    ASSERT_TRUE(preferncesDB_->IsSilentReminderEnabled(info));
+    EXPECT_EQ(info.enableStatus, NotificationConstant::SWITCH_STATE::USER_MODIFIED_ON);
+    // reset to default for subsequent tests
+    MockSetDataValue("");
+}
+
+/**
+ * @tc.name      : NotificationSilentAuth_00100
+ * @tc.number    :
+ * @tc.desc      : test SetSilentAuthNotificationInfo with null info and rdb failures
+ */
+HWTEST_F(NotificationPreferencesDatabaseBranchTest, NotificationSilentAuth_00100, Function | SmallTest | Level1)
+{
+    sptr<NotificationSilentAuth> info = new NotificationSilentAuth();
+    info->SetBundleList({"sa_db"});
+    info->SetUserId(100);
+    // null info is rejected before the db layer
+    ASSERT_EQ(preferncesDB_->SetSilentAuthNotificationInfo(nullptr), false);
+    // rdb store unavailable
+    MockInit(false);
+    ASSERT_EQ(preferncesDB_->SetSilentAuthNotificationInfo(info), false);
+    // insert failure
+    MockInit(true);
+    MockInsertData(false);
+    ASSERT_EQ(preferncesDB_->SetSilentAuthNotificationInfo(info), false);
+    // insert success, including the -1 (SUBSCRIBE_USER_INIT) to user-0 remap
+    MockInsertData(true);
+    info->SetUserId(-1);
+    ASSERT_EQ(preferncesDB_->SetSilentAuthNotificationInfo(info), true);
+}
+
+/**
+ * @tc.name      : NotificationSilentAuth_00200
+ * @tc.number    :
+ * @tc.desc      : test GetUserSilentAuthNotificationInfo query result branches
+ */
+HWTEST_F(NotificationPreferencesDatabaseBranchTest, NotificationSilentAuth_00200, Function | SmallTest | Level1)
+{
+    NotificationSilentAuth out;
+    // rdb store unavailable
+    MockInit(false);
+    ASSERT_EQ(preferncesDB_->GetUserSilentAuthNotificationInfo(100, out), false);
+    // query failure
+    MockInit(true);
+    MockQueryData(NativeRdb::E_ERROR);
+    ASSERT_EQ(preferncesDB_->GetUserSilentAuthNotificationInfo(100, out), false);
+    // empty result means unmanaged, an empty list is returned
+    MockQueryData(NativeRdb::E_EMPTY_VALUES_BUCKET);
+    ASSERT_EQ(preferncesDB_->GetUserSilentAuthNotificationInfo(100, out), true);
+    ASSERT_TRUE(out.GetBundleList().empty());
+    // valid stored value is parsed
+    MockSetDataValue(R"({"bundleList":["sa_db"],"userId":100})");
+    MockQueryData(NativeRdb::E_OK);
+    ASSERT_EQ(preferncesDB_->GetUserSilentAuthNotificationInfo(100, out), true);
+    ASSERT_EQ(out.GetBundleList(), std::vector<std::string>({"sa_db"}));
+    ASSERT_EQ(out.GetUserId(), 100);
+    // reset to default for subsequent tests
+    MockSetDataValue("");
+}
+
+/**
+ * @tc.name      : NotificationSilentAuth_00300
+ * @tc.number    :
+ * @tc.desc      : test GetUserSilentAuthNotificationInfo invalid json and the global delegation
+ */
+HWTEST_F(NotificationPreferencesDatabaseBranchTest, NotificationSilentAuth_00300, Function | SmallTest | Level1)
+{
+    NotificationSilentAuth out;
+    MockInit(true);
+    // invalid json value stored in the db
+    MockSetDataValue("not-a-json");
+    MockQueryData(NativeRdb::E_OK);
+    ASSERT_EQ(preferncesDB_->GetUserSilentAuthNotificationInfo(100, out), false);
+    // the global query delegates to the user-0 row
+    MockSetDataValue(R"({"bundleList":["sa_global"],"userId":0})");
+    MockQueryData(NativeRdb::E_OK);
+    ASSERT_EQ(preferncesDB_->GetSilentAuthNotificationInfo(out), true);
+    ASSERT_EQ(out.GetBundleList(), std::vector<std::string>({"sa_global"}));
+    ASSERT_EQ(out.GetUserId(), 0);
+    // reset to default for subsequent tests
+    MockSetDataValue("");
 }
 }  // namespace Notification
 }  // namespace OHOS

@@ -71,7 +71,7 @@ public:
             ANS_LOGE("Converter : Cannot convert to JSON object");
             return false;
         }
-        jsonString = jsonObject.dump();
+        jsonString = jsonObject.dump(-1, ' ', false, nlohmann::json::error_handler_t::replace);
 
         return true;
     }
@@ -90,7 +90,12 @@ public:
             return nullptr;
         }
 
-        return T::FromJson(jsonObject);
+        T *result = T::FromJson(jsonObject);
+        if (result == nullptr) {
+            ANS_LOGE("ConvertFromJson returned null");
+            return nullptr;
+        }
+        return result;
     }
 
     /**
@@ -107,8 +112,8 @@ public:
             return nullptr;
         }
 
-        auto jsonObject = nlohmann::json::parse(jsonString);
-        if (jsonObject.is_null() or !jsonObject.is_object()) {
+        auto jsonObject = nlohmann::json::parse(jsonString, nullptr, false);
+        if (jsonObject.is_discarded() || jsonObject.is_null() or !jsonObject.is_object()) {
             ANS_LOGE("Converter : Invalid JSON object");
             return nullptr;
         }

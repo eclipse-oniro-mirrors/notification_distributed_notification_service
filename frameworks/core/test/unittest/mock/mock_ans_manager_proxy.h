@@ -18,45 +18,36 @@
 
 #include "gmock/gmock.h"
 
-#include <iremote_proxy.h>
+#include "iremote_stub.h"
 #include "ians_manager.h"
 #include "ibadge_query_callback.h"
+#include "notification_bundle_option.h"
+#include "notification_bundle_icon_info.h"
 
 namespace OHOS {
 namespace Notification {
-class MockAnsManagerProxy : public IAnsManager {
+class MockAnsManagerProxy : public IRemoteStub<IAnsManager> {
 public:
     MockAnsManagerProxy() = default;
     virtual ~MockAnsManagerProxy() {};
 
-    sptr<IRemoteObject> AsObject() override
-    {
-        return nullptr;
-    }
+    int32_t mockBundleImportance_ = NotificationSlot::LEVEL_HIGH + 1;
+    ErrCode mockBundleImportanceRet_ = ERR_OK;
 
     ErrCode GetBundleImportance(int32_t& importance)
     {
-        importance = NotificationSlot::LEVEL_HIGH + 1;
-        return ERR_OK;
+        importance = mockBundleImportance_;
+        return mockBundleImportanceRet_;
     }
 
     MOCK_METHOD2(Publish, ErrCode(const std::string&, const sptr<NotificationRequest>&));
     MOCK_METHOD2(PublishWithMaxCapacity, ErrCode(const std::string&, const sptr<NotificationRequest>&));
     MOCK_METHOD1(PublishNotificationForIndirectProxy, ErrCode(const sptr<NotificationRequest>&));
     MOCK_METHOD1(PublishNotificationForIndirectProxyWithMaxCapacity, ErrCode(const sptr<NotificationRequest>&));
-    MOCK_METHOD4(Cancel, ErrCode(int32_t, const std::string&, const std::string&,
-        const sptr<IAnsResultDataSynchronizer>&));
     MOCK_METHOD3(Cancel, ErrCode(int32_t, const std::string&, const std::string&));
-    MOCK_METHOD2(CancelAll, ErrCode(const std::string&, const sptr<IAnsResultDataSynchronizer>&));
     MOCK_METHOD1(CancelAll, ErrCode(const std::string&));
-    MOCK_METHOD4(CancelAsBundle, ErrCode(int32_t, const std::string&, int32_t,
-        const sptr<IAnsResultDataSynchronizer>&));
     MOCK_METHOD3(CancelAsBundle, ErrCode(int32_t, const std::string&, int32_t));
-    MOCK_METHOD3(CancelAsBundle, ErrCode(const sptr<NotificationBundleOption>&, int32_t,
-        const sptr<IAnsResultDataSynchronizer>&));
     MOCK_METHOD2(CancelAsBundle, ErrCode(const sptr<NotificationBundleOption>&, int32_t));
-    MOCK_METHOD4(CancelAsBundle, ErrCode(const sptr<NotificationBundleOption>&, int32_t, int32_t,
-        const sptr<IAnsResultDataSynchronizer>&));
     MOCK_METHOD3(CancelAsBundle, ErrCode(const sptr<NotificationBundleOption>&, int32_t, int32_t));
     MOCK_METHOD1(AddSlotByType, ErrCode(int32_t));
     MOCK_METHOD1(AddSlots, ErrCode(const std::vector<sptr<NotificationSlot>>&));
@@ -65,10 +56,8 @@ public:
     MOCK_METHOD2(GetSlotByType, ErrCode(int32_t, sptr<NotificationSlot>&));
     MOCK_METHOD1(GetSlots, ErrCode(std::vector<sptr<NotificationSlot>>&));
     MOCK_METHOD2(GetSlotNumAsBundle, ErrCode(const sptr<NotificationBundleOption>&, uint64_t&));
-    MOCK_METHOD2(GetActiveNotifications, ErrCode(const std::string&, const sptr<IAnsResultDataSynchronizer>&));
     MOCK_METHOD2(GetActiveNotifications, ErrCode(std::vector<sptr<NotificationRequest>>&, const std::string&));
     MOCK_METHOD1(GetActiveNotificationNums, ErrCode(uint64_t&));
-    MOCK_METHOD1(GetAllActiveNotifications, ErrCode(const sptr<IAnsResultDataSynchronizer>&));
     MOCK_METHOD1(GetAllActiveNotifications, ErrCode(std::vector<sptr<Notification>>&));
     MOCK_METHOD2(GetAllNotificationsBySlotType, ErrCode(std::vector<sptr<Notification>>&, int32_t));
     MOCK_METHOD3(GetAllNotificationsBySlotType, ErrCode(std::vector<sptr<Notification>>&, int32_t, int32_t userId));
@@ -96,6 +85,8 @@ public:
         const sptr<NotificationBundleOption>&, int32_t, const std::string&, int32_t));
     MOCK_METHOD1(RemoveAllNotifications, ErrCode(const sptr<NotificationBundleOption>&));
     MOCK_METHOD2(RemoveNotifications, ErrCode(const std::vector<std::string>&, int32_t));
+    MOCK_METHOD1(RemoveNotificationAsAdmin, ErrCode(const std::string&));
+    MOCK_METHOD1(RemoveAllNotificationsAsAdmin, ErrCode(int32_t));
     MOCK_METHOD2(Delete, ErrCode(const std::string&, int32_t));
     MOCK_METHOD1(DeleteByBundle, ErrCode(const sptr<NotificationBundleOption>&));
     MOCK_METHOD0(DeleteAll, ErrCode());
@@ -113,10 +104,7 @@ public:
     MOCK_METHOD4(SetNotificationsEnabledForSpecialBundle,
         ErrCode(const std::string&, const sptr<NotificationBundleOption>&, bool, bool));
     MOCK_METHOD2(SetShowBadgeEnabledForBundle, ErrCode(const sptr<NotificationBundleOption>&, bool));
-    MOCK_METHOD2(GetShowBadgeEnabledForBundle, ErrCode(const sptr<NotificationBundleOption>&,
-        const sptr<IAnsResultDataSynchronizer>&));
     MOCK_METHOD2(GetShowBadgeEnabledForBundle, ErrCode(const sptr<NotificationBundleOption>&, bool&));
-    MOCK_METHOD1(GetShowBadgeEnabled, ErrCode(const sptr<IAnsResultDataSynchronizer>&));
     MOCK_METHOD1(GetShowBadgeEnabled, ErrCode(bool&));
     MOCK_METHOD2(Subscribe, ErrCode(const sptr<IAnsSubscriber>&, uint32_t));
     MOCK_METHOD3(Subscribe, ErrCode(const sptr<IAnsSubscriber>&, const sptr<NotificationSubscribeInfo>&, uint32_t));
@@ -168,6 +156,8 @@ public:
         ErrCode(const sptr<NotificationBundleOption>& bundleOption, int32_t, bool, bool));
     MOCK_METHOD3(GetEnabledForBundleSlot, ErrCode(const sptr<NotificationBundleOption>&, int32_t, bool&));
     MOCK_METHOD2(GetEnabledForBundleSlotSelf, ErrCode(int32_t, bool&));
+    MOCK_METHOD3(GetEnabledForBundleSlots, ErrCode(const std::vector<sptr<NotificationBundleOption>> &,
+        int32_t, std::map<sptr<NotificationBundleOption>, bool> &));
 #ifdef ANM_SUPPORT_DUMP
     MOCK_METHOD5(ShellDump,
         ErrCode(const std::string&, const std::string&, int32_t, int32_t, std::vector<std::string>&));
@@ -177,8 +167,8 @@ public:
     MOCK_METHOD2(SetBadgeNumber, ErrCode(int32_t, const std::string&));
     MOCK_METHOD2(SetBadgeNumberByBundle, ErrCode(const sptr<NotificationBundleOption>&, int32_t));
     MOCK_METHOD2(SetBadgeNumberForDhByBundle, ErrCode(const sptr<NotificationBundleOption>&, int32_t));
-    MOCK_METHOD2(GetSlotFlagsAsBundle, ErrCode(const sptr<NotificationBundleOption>&, uint32_t&));
-    MOCK_METHOD2(SetSlotFlagsAsBundle, ErrCode(const sptr<NotificationBundleOption>&, uint32_t));
+    MOCK_METHOD3(GetSlotFlagsAsBundle, ErrCode(const sptr<NotificationBundleOption>&, uint32_t&, int32_t));
+    MOCK_METHOD3(SetSlotFlagsAsBundle, ErrCode(const sptr<NotificationBundleOption>&, uint32_t, int32_t));
     MOCK_METHOD1(GetNotificationSettings, ErrCode(uint32_t&));
     MOCK_METHOD1(GetAllNotificationEnabledBundles, ErrCode(std::vector<NotificationBundleOption>&));
     MOCK_METHOD2(GetAllNotificationEnabledBundles,
@@ -189,6 +179,7 @@ public:
     MOCK_METHOD2(RegisterPushCallback, ErrCode(const sptr<IRemoteObject>&, const sptr<NotificationCheckRequest>&));
     MOCK_METHOD0(UnregisterPushCallback, ErrCode());
     MOCK_METHOD2(SetAdditionConfig, ErrCode(const std::string&, const std::string&));
+    MOCK_METHOD2(UpdateInnerConfig, ErrCode(const std::string&, const std::string&));
     MOCK_METHOD1(SetPriorityEnabled, ErrCode(const bool));
     MOCK_METHOD2(SetPriorityEnabledByBundle, ErrCode(const sptr<NotificationBundleOption> &, const int32_t));
     MOCK_METHOD1(IsPriorityEnabled, ErrCode(bool &));
@@ -226,8 +217,6 @@ public:
     MOCK_METHOD2(SetSmartReminderEnabled, ErrCode(const std::string&, bool));
     MOCK_METHOD4(IsDistributedEnabledByBundle,
         ErrCode(const sptr<NotificationBundleOption>&, const std::string&, const bool, int32_t&));
-    MOCK_METHOD3(CancelAsBundleWithAgent, ErrCode(const sptr<NotificationBundleOption>&, int32_t,
-        const sptr<IAnsResultDataSynchronizer>&));
     MOCK_METHOD2(CancelAsBundleWithAgent, ErrCode(const sptr<NotificationBundleOption>&, int32_t));
     MOCK_METHOD3(SetTargetDeviceStatus, ErrCode(const std::string&, uint32_t, const std::string&));
     MOCK_METHOD5(SetTargetDeviceStatus, ErrCode(const std::string&, uint32_t, uint32_t, const std::string&, int32_t));
@@ -238,6 +227,9 @@ public:
     MOCK_METHOD3(AllowUseReminder, ErrCode(const std::string&, const int32_t userId, bool&));
     MOCK_METHOD2(UpdateNotificationTimerByUid, ErrCode(int32_t, bool));
     MOCK_METHOD1(DisableNotificationFeature, ErrCode(const sptr<NotificationDisable>&));
+    MOCK_METHOD1(SetSilentAuthNotificationInfo, ErrCode(const sptr<NotificationSilentAuth>&));
+    MOCK_METHOD2(GetNotificationSwitchLimitedBundles, ErrCode(int32_t, std::map<std::string, bool>&));
+    MOCK_METHOD2(GetSilentAuthNotificationBundles, ErrCode(int32_t, std::vector<std::string>&));
     MOCK_METHOD2(GetTargetDeviceStatus, ErrCode(const std::string&, int32_t&));
     MOCK_METHOD2(DistributeOperation,
         ErrCode(const sptr<NotificationOperationInfo>&, const sptr<IAnsOperationCallback>&));
@@ -264,6 +256,7 @@ public:
     MOCK_METHOD1(NotificationExtensionSubscribe,
         ErrCode(const std::vector<sptr<NotificationExtensionSubscriptionInfo>>&));
     MOCK_METHOD0(NotificationExtensionUnsubscribe, ErrCode());
+    MOCK_METHOD1(NotificationExtensionSubscribe, ErrCode(int32_t));
     MOCK_METHOD1(GetSubscribeInfo, ErrCode(std::vector<sptr<NotificationExtensionSubscriptionInfo>>&));
     MOCK_METHOD1(IsUserGranted, ErrCode(bool &enabled));
     MOCK_METHOD2(GetUserGrantedState, ErrCode(const sptr<NotificationBundleOption> &targetBundle, bool &enabled));
@@ -280,6 +273,9 @@ public:
     MOCK_METHOD1(GetUserGrantedEnabledBundlesForSelf, ErrCode(std::vector<sptr<NotificationBundleOption>>& bundles));
     MOCK_METHOD3(SetUserGrantedBundleState, ErrCode(const sptr<NotificationBundleOption>& bundleOption,
         const std::vector<sptr<NotificationBundleOption>>& enabledBundles, bool enabled));
+    MOCK_METHOD2(GetUserGrantedBundleIcon, ErrCode(const std::string& bundleName,
+        sptr<NotificationBundleIconInfo>& bundleIcon));
+    MOCK_METHOD1(DisableUserGrantedByBundle, ErrCode(const sptr<NotificationBundleOption>& bundle));
     MOCK_METHOD1(SetShowBadgeEnabledForBundles,
         ErrCode(const std::map<sptr<NotificationBundleOption>, bool> &bundleOptions));
     MOCK_METHOD2(GetShowBadgeEnabledForBundles, ErrCode(const std::vector<sptr<NotificationBundleOption>> &bundles,
@@ -300,8 +296,13 @@ public:
     MOCK_METHOD1(RegisterBadgeQueryCallback, ErrCode(const sptr<IBadgeQueryCallback>&));
     MOCK_METHOD0(UnRegisterBadgeQueryCallback, ErrCode());
     MOCK_METHOD2(GetNotificationSwitch, ErrCode(const sptr<NotificationBundleOption>&, int32_t&));
+    MOCK_METHOD3(GetNotificationSwitch, ErrCode(const std::string&, int32_t, int32_t&));
+    MOCK_METHOD3(SetNotificationSwitch, ErrCode(const std::string&, bool, int32_t));
+    MOCK_METHOD2(TriggerUpdateAiExtNotification,
+        ErrCode(const sptr<NotificationRequest>&, const sptr<NotificationClassification>&));
     MOCK_METHOD2(GetStatisticsByBundle, ErrCode(
         const std::vector<sptr<NotificationBundleOption>>&, std::vector<NotificationStatistics>&));
+    MOCK_METHOD2(SnoozeNotification, ErrCode(const std::string&, const int64_t));
 };
 } // namespace Notification
 } // namespace OHOS

@@ -14,8 +14,10 @@
  */
 #include "sts_subscribe.h"
 
+#include "pixelmap_cache_manager.h"
+#include "subscriber_image_util.h"
 #include "ans_log_wrapper.h"
-#include "notification_helper.h"
+#include "ans_notification.h"
 #include "sts_throw_erro.h"
 #include "sts_common.h"
 #include "sts_sorting_map.h"
@@ -28,7 +30,7 @@ namespace NotificationSts {
 using namespace arkts::ani_signature;
 
 StsDistributedOperationCallback::StsDistributedOperationCallback(ani_object promise, ani_resolver resolver)
-    : resolver_(resolver)
+    : etsVm_(nullptr), resolver_(resolver)
 {
 }
 
@@ -68,21 +70,19 @@ void StsDistributedOperationCallback::OnStsOperationCallback(ani_env *env, const
         return;
     }
     ani_status status = ANI_OK;
-    int32_t externalErrCode = (operationResult == ERR_OK) ? operationResult : GetExternalCode(operationResult);
-    ANS_LOGD("operationResult %{public}d, externalCode %{public}d", operationResult, externalErrCode);
+    ANS_LOGD("operationResult %{public}d", operationResult);
 
-    if (externalErrCode == ERR_OK) {
+    if (operationResult == ERR_OK) {
         ANS_LOGD("OnStsOperationCallback resolve");
-        ani_object ret = OHOS::AppExecFwk::CreateInt(env, externalErrCode);
+        ani_object ret = OHOS::AppExecFwk::CreateInt(env, operationResult);
         if (ANI_OK != (status = env->PromiseResolver_Resolve(resolver_, static_cast<ani_ref>(ret)))) {
             ANS_LOGE("PromiseResolver_Resolve faild. status %{public}d", status);
             return;
         }
     } else {
         ANS_LOGD("OnStsOperationCallback reject");
-        std::string errMsg = FindAnsErrMsg(externalErrCode);
         ani_error rejection =
-            static_cast<ani_error>(OHOS::NotificationSts::CreateError(env, externalErrCode, errMsg));
+            static_cast<ani_error>(OHOS::NotificationSts::CreateError(env, operationResult));
         if (ANI_OK != (status = env->PromiseResolver_Reject(resolver_, rejection))) {
             ANS_LOGE("PromiseResolver_Resolve faild. status %{public}d", status);
         }
@@ -101,6 +101,10 @@ void StsSubscriberInstance::OnCanceled(
     int32_t deleteReason)
 {
     ANS_LOGD("enter");
+    auto cacheManager = PixelMapCacheManager::GetInstance();
+    if (request != nullptr) {
+        cacheManager->RemoveCache(request->GetNotificationRequest().GetKey());
+    }
     ani_env* etsEnv;
     ani_status aniResult = ANI_ERROR;
     ani_options aniArgs { 0, nullptr };
@@ -124,6 +128,35 @@ void StsSubscriberInstance::OnCanceled(
     }
     ANS_LOGD("done");
 }
+
+void StsSubscriberInstance::OnNotificationSwitchChanged(
+    const std::shared_ptr<NotificationSwitchChangedCallbackData> &callbackData)
+{
+    ANS_LOGD("OnNotificationSwitchChanged enter");
+    ani_env* etsEnv;
+    ani_status aniResult = ANI_ERROR;
+    ani_options aniArgs { 0, nullptr };
+    aniResult = vm_->AttachCurrentThread(&aniArgs, ANI_VERSION_1, &etsEnv);
+    if (aniResult != ANI_OK) {
+        ANS_LOGE("AttachCurrentThread error. result: %{public}d.", aniResult);
+        return;
+    }
+    std::vector<ani_ref> vec;
+    ani_object obj;
+    if (WrapNotificationSwitchChangedCallbackData(etsEnv, callbackData, obj)) {
+        vec.push_back(obj);
+        CallFunction(etsEnv, "onNotificationSwitchChanged", vec);
+    } else {
+        ANS_LOGE("WrapNotificationSwitchChangedCallbackData failed");
+    }
+    aniResult = vm_->DetachCurrentThread();
+    if (aniResult != ANI_OK) {
+        ANS_LOGE("DetachCurrentThread error. result: %{public}d.", aniResult);
+        return;
+    }
+    ANS_LOGD("OnNotificationSwitchChanged done");
+}
+
 void StsSubscriberInstance::OnConsumed(
     const std::shared_ptr<OHOS::Notification::Notification> &request,
     const std::shared_ptr<NotificationSortingMap> &sortingMap)
@@ -137,6 +170,7 @@ void StsSubscriberInstance::OnConsumed(
         ANS_LOGE("AttachCurrentThread error. result: %{public}d.", aniResult);
         return;
     }
+    SubscriberImageUtil::ProcessPictureOption(request, GetPictureOption());
     std::vector<ani_ref> vec;
     ani_object obj;
     if (WarpSubscribeCallbackData(etsEnv, request, sortingMap, -1, obj)) {
@@ -442,6 +476,12 @@ void StsSubscriberInstance::OnBatchCanceled(
     const std::shared_ptr<NotificationSortingMap> &sortingMap, int32_t deleteReason)
 {
     ANS_LOGD("enter");
+    auto cacheManager = PixelMapCacheManager::GetInstance();
+    for (auto& notification : requestList) {
+        if (notification != nullptr) {
+            cacheManager->RemoveCache(notification->GetNotificationRequest().GetKey());
+        }
+    }
     ani_env* etsEnv;
     ani_status aniResult = ANI_ERROR;
     ani_options aniArgs { 0, nullptr };
@@ -507,13 +547,19 @@ bool StsSubscriberInstance::HasOnBatchCancelCallback()
     aniResult = etsEnv->Object_GetPropertyByName_Ref(static_cast<ani_object>(ref_), "onBatchCancel", &fn_ref);
     if (ANI_OK != aniResult) {
         ANS_LOGD("Object_GetFieldByName_Ref 'onBatchCancel' error. result: %{public}d.", aniResult);
-        vm_->DetachCurrentThread();
+        ani_status status = vm_->DetachCurrentThread();
+        if (status != ANI_OK) {
+            ANS_LOGW("DetachCurrentThread failed, status: %{public}d", status);
+        }
         return false;
     }
     ani_boolean isUndefined = true;
     if (ANI_OK != etsEnv->Reference_IsUndefined(fn_ref, &isUndefined)) {
         ANS_LOGD("Reference_IsUndefined  faild");
-        vm_->DetachCurrentThread();
+        ani_status status = vm_->DetachCurrentThread();
+        if (status != ANI_OK) {
+            ANS_LOGW("DetachCurrentThread failed, status: %{public}d", status);
+        }
         return false;
     }
     aniResult = vm_->DetachCurrentThread();
@@ -561,8 +607,14 @@ bool StsSubscriberInstance::Compare(ani_env *env, ani_object obj)
         return false;
     }
     ani_boolean result = ANI_FALSE;
-    env->Reference_StrictEquals(ref, ref_, &result);
-    env->GlobalReference_Delete(ref);
+    ani_status status = env->Reference_StrictEquals(ref, ref_, &result);
+    if (status != ANI_OK) {
+        ANS_LOGW("Reference_StrictEquals failed, status: %{public}d", status);
+    }
+    status = env->GlobalReference_Delete(ref);
+    if (status != ANI_OK) {
+        ANS_LOGW("GlobalReference_Delete failed, status: %{public}d", status);
+    }
     return (result == ANI_TRUE) ? true : false;
 }
 bool StsSubscriberInstance::Compare(ani_env *env, ani_ref ref)
@@ -575,7 +627,10 @@ bool StsSubscriberInstance::Compare(ani_env *env, ani_ref ref)
         return false;
     }
     ani_boolean result = ANI_FALSE;
-    env->Reference_StrictEquals(ref, ref_, &result);
+    ani_status status = env->Reference_StrictEquals(ref, ref_, &result);
+    if (status != ANI_OK) {
+        ANS_LOGW("Reference_StrictEquals failed, status: %{public}d", status);
+    }
     return (result == ANI_TRUE) ? true : false;
 }
 bool StsSubscriberInstance::CallFunction(ani_env *env, const char *func, std::vector<ani_ref> &parm)
@@ -731,6 +786,9 @@ void SubscriberInstanceManager::FillSubscribedFlags(
     if (subscriberInfo->HasFunctionImplemented(env, "onSystemUpdate")) {
         subscribedFlags |= NotificationConstant::SubscribedFlag::SUBSCRIBE_ON_SYSTEM_UPDATE;
     }
+    if (subscriberInfo->HasFunctionImplemented(env, "onNotificationSwitchChanged")) {
+        subscribedFlags |= NotificationConstant::SubscribedFlag::SUBSCRIBE_ON_NOTIFICATION_SWITCH_CHANGED;
+    }
 }
 
 bool SubscriberInstanceManager::AddDeletingSubscriber(std::shared_ptr<StsSubscriberInstance> subscriber)
@@ -769,13 +827,15 @@ bool SubscriberInstanceManager::ParseSubscriberInfo(ani_env *env, ani_object sub
     bool isSubscribeUndefine = IsUndefine(env, subscriber);
     if (isSubscribeUndefine) {
         ANS_LOGD("subscriber notification is undefine");
-        OHOS::NotificationSts::ThrowError(env, ERROR_PARAM_INVALID, "subscriber notification is undefine");
+        OHOS::NotificationSts::ThrowErrorWithCode(env, ERR_ANS_INNER_INVALID_PARAM,
+            "subscriber notification is undefine");
         return false;
     }
     if (!isInfoUndefine) {
         if (!UnwarpNotificationSubscribeInfo(env, info, *SubscribeInfo)) {
             ANS_LOGD("SubscribeNotification UnwarpNotificationSubscribeInfo faild");
-            OHOS::NotificationSts::ThrowError(env, ERROR_PARAM_INVALID, "UnwarpNotificationSubscribeInfo faild");
+            OHOS::NotificationSts::ThrowErrorWithCode(env, ERR_ANS_INNER_INVALID_PARAM,
+                "UnwarpNotificationSubscribeInfo faild");
             return false;
         }
     }
@@ -797,34 +857,32 @@ bool SubscriberInstanceManager::SubscribeNotificationWithInfo(ani_env *env, ani_
     if (!HasNotificationSubscriber(env, subscriber, stsSubscriber)) {
         if (!GetNotificationSubscriber(env, subscriber, stsSubscriber)) {
             ANS_LOGD("SubscribeNotification GetNotificationSubscriber faild");
-            OHOS::NotificationSts::ThrowError(env, ERROR_INTERNAL_ERROR, "GetNotificationSubscriber faild");
+            OHOS::NotificationSts::ThrowErrorWithCode(env, ERR_ANS_INNER_TASK_ERR, "GetNotificationSubscriber faild");
             return false;
         }
         if (!AddSubscriberInstancesInfo(env, stsSubscriber)) {
             ANS_LOGD("SubscribeNotification AddSubscriberInstancesInfo faild");
-            OHOS::NotificationSts::ThrowError(env, ERROR_INTERNAL_ERROR, "AddSubscriberInstancesInfo faild");
+            OHOS::NotificationSts::ThrowErrorWithCode(env, ERR_ANS_INNER_TASK_ERR, "AddSubscriberInstancesInfo faild");
             return false;
         }
     }
-    ErrCode status = ERR_OK;
+    OHOS::Notification::InnerErrorCode status = OHOS::Notification::ERR_ANS_INNER_OK;
     if (info == nullptr) {
-        status = NotificationHelper::SubscribeNotificationV26(stsSubscriber);
+        status = OHOS::Notification::AnsNotification::GetInstance()->SubscribeNotificationV26(
+            stsSubscriber);
     } else {
-        status = NotificationHelper::SubscribeNotificationV26(stsSubscriber, SubscribeInfo);
+        status = OHOS::Notification::AnsNotification::GetInstance()->SubscribeNotificationV26(
+            stsSubscriber, SubscribeInfo);
     }
-    if (status != ERR_OK) {
-        int32_t externalErrorCode = GetExternalCode(status);
-        externalErrorCode = (externalErrorCode == ERR_OK) ? status : externalErrorCode;
-        ANS_LOGE("SubscribeNotification faild. status %{public}d ErrorToExternal %{public}d",
-            status, externalErrorCode);
-        std::string msg = OHOS::NotificationSts::FindAnsErrMsg(externalErrorCode);
-        if (status == ERROR_USER_NOT_EXIST) {
-            OHOS::NotificationSts::ThrowError(env, externalErrorCode,
-                OHOS::NotificationSts::FindAnsErrMsg(ERROR_USER_NOT_EXIST));
-        } else if (status == ERR_ANS_NO_MEMORY) {
-            OHOS::NotificationSts::ThrowError(env, ERROR_INTERNAL_ERROR, msg);
+    if (status != OHOS::Notification::ERR_ANS_INNER_OK) {
+        ANS_LOGE("SubscribeNotification faild. status %{public}d", status);
+        if (status == OHOS::Notification::ERR_ANS_INNER_GET_ACTIVE_USER_FAILED) {
+            OHOS::NotificationSts::ThrowErrorWithCode(env, OHOS::Notification::ERR_ANS_INNER_GET_ACTIVE_USER_FAILED);
+        } else if (status == OHOS::Notification::ERR_ANS_INNER_NO_MEMORY) {
+            std::string msg = OHOS::NotificationSts::FindAnsErrMsg(static_cast<int32_t>(status));
+            OHOS::NotificationSts::ThrowErrorWithCode(env, OHOS::Notification::ERR_ANS_INNER_TASK_ERR, msg);
         } else {
-            OHOS::NotificationSts::ThrowError(env, externalErrorCode, msg);
+            OHOS::NotificationSts::ThrowErrorWithCode(env, static_cast<int32_t>(status));
         }
         return false;
     }
@@ -837,7 +895,7 @@ bool SubscriberInstanceManager::Subscribe(ani_env *env, ani_object subscriber, a
     bool isInfoUndefine = IsUndefine(env, info);
     if (isSubscribeUndefine) {
         ANS_LOGD("subscriber is undefine");
-        OHOS::NotificationSts::ThrowError(env, ERROR_PARAM_INVALID, "subscriber is undefine");
+        OHOS::NotificationSts::ThrowErrorWithCode(env, ERR_ANS_INNER_INVALID_PARAM, "subscriber is undefine");
         return false;
     }
     sptr<OHOS::Notification::NotificationSubscribeInfo> SubscribeInfo =
@@ -848,7 +906,8 @@ bool SubscriberInstanceManager::Subscribe(ani_env *env, ani_object subscriber, a
     if (!isInfoUndefine) {
         if (!UnwarpNotificationSubscribeInfo(env, info, *SubscribeInfo)) {
             ANS_LOGD("UnwarpNotificationSubscribeInfo faild");
-            OHOS::NotificationSts::ThrowError(env, ERROR_PARAM_INVALID, "UnwarpNotificationSubscribeInfo faild");
+            OHOS::NotificationSts::ThrowErrorWithCode(env, ERR_ANS_INNER_INVALID_PARAM,
+                "UnwarpNotificationSubscribeInfo faild");
             return false;
         }
     }
@@ -856,28 +915,26 @@ bool SubscriberInstanceManager::Subscribe(ani_env *env, ani_object subscriber, a
     if (!HasNotificationSubscriber(env, subscriber, stsSubscriber)) {
         if (!GetNotificationSubscriber(env, subscriber, stsSubscriber)) {
             ANS_LOGD("GetNotificationSubscriber faild");
-            OHOS::NotificationSts::ThrowError(env, ERROR_INTERNAL_ERROR, "GetNotificationSubscriber faild");
+            OHOS::NotificationSts::ThrowErrorWithCode(env, ERR_ANS_INNER_TASK_ERR, "GetNotificationSubscriber faild");
             return false;
         }
         if (!AddSubscriberInstancesInfo(env, stsSubscriber)) {
             ANS_LOGD("AddSubscriberInstancesInfo faild");
-            OHOS::NotificationSts::ThrowError(env, ERROR_INTERNAL_ERROR, "AddSubscriberInstancesInfo faild");
+            OHOS::NotificationSts::ThrowErrorWithCode(env, ERR_ANS_INNER_TASK_ERR, "AddSubscriberInstancesInfo faild");
             return false;
         }
     }
-    ErrCode status = ERR_OK;
+    OHOS::Notification::InnerErrorCode status = OHOS::Notification::ERR_ANS_INNER_OK;
     if (!isInfoUndefine) {
-        status = NotificationHelper::SubscribeNotification(stsSubscriber, SubscribeInfo);
+        status = OHOS::Notification::AnsNotification::GetInstance()->SubscribeNotification(
+            stsSubscriber, SubscribeInfo);
     } else {
-        status = NotificationHelper::SubscribeNotification(stsSubscriber);
+        status = OHOS::Notification::AnsNotification::GetInstance()->SubscribeNotification(
+            stsSubscriber);
     }
-    if (status != ERR_OK) {
-        int32_t externalErrorCode = GetExternalCode(status);
-        externalErrorCode = (externalErrorCode == ERR_OK) ? status : externalErrorCode;
-        ANS_LOGD("SubscribeNotification faild. status %{public}d ErrorToExternal %{public}d",
-            status, externalErrorCode);
-        std::string msg = OHOS::NotificationSts::FindAnsErrMsg(externalErrorCode);
-        OHOS::NotificationSts::ThrowError(env, externalErrorCode, msg);
+    if (status != OHOS::Notification::ERR_ANS_INNER_OK) {
+        ANS_LOGD("SubscribeNotification faild. status %{public}d", status);
+        OHOS::NotificationSts::ThrowErrorWithCode(env, static_cast<int32_t>(status));
         return false;
     }
     return true;
@@ -888,31 +945,27 @@ bool SubscriberInstanceManager::UnSubscribe(ani_env *env, ani_object subscriber)
     ANS_LOGD("enter");
     if (IsUndefine(env, subscriber)) {
         ANS_LOGD("Subscriber is undefine");
-        std::string msg = OHOS::NotificationSts::FindAnsErrMsg(ERROR_PARAM_INVALID);
-        OHOS::NotificationSts::ThrowError(env, ERROR_PARAM_INVALID, msg);
+        OHOS::NotificationSts::ThrowErrorWithCode(env, ERR_ANS_INNER_INVALID_PARAM);
         return false;
     }
     std::shared_ptr<StsSubscriberInstance> stsSubscriber = nullptr;
     if (!HasNotificationSubscriber(env, subscriber, stsSubscriber)) {
         ANS_LOGD("Subscriber not found");
-        std::string msg = OHOS::NotificationSts::FindAnsErrMsg(ERROR_PARAM_INVALID);
-        OHOS::NotificationSts::ThrowError(env, ERROR_PARAM_INVALID, msg);
+        OHOS::NotificationSts::ThrowErrorWithCode(env, ERR_ANS_INNER_INVALID_PARAM);
         return false;
     }
     bool ret = AddDeletingSubscriber(stsSubscriber);
     if (ret) {
-        int32_t status = NotificationHelper::UnSubscribeNotification(stsSubscriber);
-        if (status != ERR_OK) {
-            int32_t externalErrorCode = GetExternalCode(status);
-            externalErrorCode = (externalErrorCode == ERR_OK) ? status : externalErrorCode;
-            ANS_LOGD("UnSubscribe faild. status %{public}d ErrorToExternal %{public}d",
-                status, externalErrorCode);
-            std::string msg = OHOS::NotificationSts::FindAnsErrMsg(externalErrorCode);
-            OHOS::NotificationSts::ThrowError(env, externalErrorCode, msg);
+        OHOS::Notification::InnerErrorCode status =
+            OHOS::Notification::AnsNotification::GetInstance()->UnSubscribeNotification(
+                stsSubscriber);
+        if (status != OHOS::Notification::ERR_ANS_INNER_OK) {
+            ANS_LOGD("UnSubscribe faild. status %{public}d", status);
+            OHOS::NotificationSts::ThrowErrorWithCode(env, static_cast<int32_t>(status));
             DelDeletingSubscriber(stsSubscriber);
         }
     } else {
-        OHOS::NotificationSts::ThrowError(env, ERROR_INTERNAL_ERROR, "Subscriber is deleting");
+        OHOS::NotificationSts::ThrowErrorWithCode(env, ERR_ANS_INNER_TASK_ERR, "Subscriber is deleting");
         return false;
     }
     return true;
@@ -924,31 +977,28 @@ bool SubscriberInstanceManager::SubscribeSelf(ani_env *env, ani_object subscribe
     bool isSubscribeUndefine = IsUndefine(env, subscriber);
     if (isSubscribeUndefine) {
         ANS_LOGD("subscriber is undefine");
-        OHOS::NotificationSts::ThrowError(env, ERROR_PARAM_INVALID, "subscriber is undefine");
+        OHOS::NotificationSts::ThrowErrorWithCode(env, ERR_ANS_INNER_INVALID_PARAM, "subscriber is undefine");
         return false;
     }
     std::shared_ptr<StsSubscriberInstance> stsSubscriber = nullptr;
     if (!HasNotificationSubscriber(env, subscriber, stsSubscriber)) {
         if (!GetNotificationSubscriber(env, subscriber, stsSubscriber)) {
             ANS_LOGD("GetNotificationSubscriber faild");
-            OHOS::NotificationSts::ThrowError(env, ERROR_INTERNAL_ERROR, "GetNotificationSubscriber faild");
+            OHOS::NotificationSts::ThrowErrorWithCode(env, ERR_ANS_INNER_TASK_ERR, "GetNotificationSubscriber faild");
             return false;
         }
         if (!AddSubscriberInstancesInfo(env, stsSubscriber)) {
             ANS_LOGD("AddSubscriberInstancesInfo faild");
-            OHOS::NotificationSts::ThrowError(env, ERROR_INTERNAL_ERROR, "GetNotificationSubscriber faild");
+            OHOS::NotificationSts::ThrowErrorWithCode(env, ERR_ANS_INNER_TASK_ERR, "GetNotificationSubscriber faild");
             return false;
         }
     }
-    ErrCode status = ERR_OK;
-    status = NotificationHelper::SubscribeNotificationSelf(stsSubscriber);
-    if (status != ERR_OK) {
-        int32_t externalErrorCode = GetExternalCode(status);
-        externalErrorCode = (externalErrorCode == ERR_OK) ? status : externalErrorCode;
-        ANS_LOGD("SubscribeNotificationSelf faild. status %{public}d ErrorToExternal %{public}d",
-            status, externalErrorCode);
-        std::string msg = OHOS::NotificationSts::FindAnsErrMsg(externalErrorCode);
-        OHOS::NotificationSts::ThrowError(env, externalErrorCode, msg);
+    OHOS::Notification::InnerErrorCode status = OHOS::Notification::ERR_ANS_INNER_OK;
+    status = OHOS::Notification::AnsNotification::GetInstance()->SubscribeNotificationSelf(
+        stsSubscriber);
+    if (status != OHOS::Notification::ERR_ANS_INNER_OK) {
+        ANS_LOGD("SubscribeNotificationSelf faild. status %{public}d", status);
+        OHOS::NotificationSts::ThrowErrorWithCode(env, static_cast<int32_t>(status));
         return false;
     }
     return true;
@@ -1088,6 +1138,7 @@ sptr<StsNotificationOperationInfo> GetOperationInfoForDistributeOperation(
         ANS_LOGD("hashCode is valid");
         return nullptr;
     }
+    hashCodeStd = GetResizeStr(hashCodeStd, STR_MAX_SIZE);
     if (hashCodeStd.empty()) {
         ANS_LOGD("hashCode is empty");
         return nullptr;
@@ -1099,8 +1150,8 @@ sptr<StsNotificationOperationInfo> GetOperationInfoForDistributeOperation(
             ANS_LOGD("operationInfo is valid");
             return nullptr;
         }
-        ANS_LOGD("OperationInfo %{public}s, %{public}s, %{public}d, %{public}d",
-            info->GetActionName().c_str(), info->GetUserInput().c_str(),
+        ANS_LOGD("OperationInfo %{public}s, %{public}d, %{public}d",
+            info->GetActionName().c_str(),
             info->GetOperationType(), info->GetBtnIndex());
     } else {
         info->SetOperationType(OperationType::DISTRIBUTE_OPERATION_JUMP);

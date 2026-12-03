@@ -112,7 +112,7 @@ namespace {
         service->OnNotifyDelayedNotificationInner(parameter, record);
     }
 
-    void CallRecordRelatedFunctions(FuzzedDataProvider *fuzzData,
+    void CallRecordRelatedFunctions(
         const std::shared_ptr<NotificationRecord> &record,
         const sptr<AdvancedNotificationService> &service)
     {
@@ -122,7 +122,7 @@ namespace {
         service->TriggerNotificationRecordFilter(record);
     }
 
-    void CallRequestRelatedFunctions(FuzzedDataProvider *fuzzData,
+    void CallRequestRelatedFunctions(
         const sptr<NotificationRequest> &request,
         const sptr<NotificationBundleOption> bundleOption,
         const sptr<AdvancedNotificationService> &service)
@@ -182,8 +182,8 @@ namespace {
         auto isUpdateByOwner = fuzzData->ConsumeBool();
         service->GeneratePublishNotificationParameter(request, bundleOption, isUpdateByOwner, outParameter);
         CallParameterRelatedFunctions(fuzzData, record, service);
-        CallRecordRelatedFunctions(fuzzData, record, service);
-        CallRequestRelatedFunctions(fuzzData, request, bundleOption, service);
+        CallRecordRelatedFunctions(record, service);
+        CallRequestRelatedFunctions(request, bundleOption, service);
         service->SelfClean();
         return true;
     }
@@ -295,7 +295,6 @@ namespace {
             bundle->SetBundleName(fuzzData->ConsumeRandomLengthString());
             bundle->SetUid(fuzzData->ConsumeIntegralInRange<int32_t>(0, INTEGRAL_RANGE_SIZE));
         }
-        service->RemoveAllFromTriggerNotificationList(bundle);
         sptr<NotificationSlot> slot;
         if (fuzzData->ConsumeBool()) {
             slot = nullptr;
@@ -455,7 +454,6 @@ namespace {
         service->GetRecordFromTriggerNotificationList(parameter1);
         record = GenerateTriggerNotificationRecord(fuzzData);
         service->triggerNotificationList_.push_back(record);
-        service->RemoveAllFromTriggerNotificationList(record->bundleOption);
         record = GenerateTriggerNotificationRecord(fuzzData);
         service->triggerNotificationList_.push_back(record);
         auto slot = sptr<NotificationSlot>::MakeSptr();
@@ -484,7 +482,6 @@ extern "C" int LLVMFuzzerTestOneInput(const uint8_t* data, size_t size)
     OHOS::Notification::DoSomethingInterestingWithMyAPIFourth(&fdp);
     OHOS::Notification::DoSomethingInterestingWithMyAPIFive(&fdp);
     OHOS::Notification::DoSomethingInterestingWithMyAPISix(&fdp);
-    constexpr int sleepMs = 1000;
-    std::this_thread::sleep_for(std::chrono::milliseconds(sleepMs));
+    ENSURE_ANS_SERVICE_CLEANED_AT_EXIT();
     return 0;
 }

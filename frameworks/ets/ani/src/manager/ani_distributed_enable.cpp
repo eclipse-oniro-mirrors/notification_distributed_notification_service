@@ -14,7 +14,7 @@
  */
 #include "ani_distributed_enable.h"
 
-#include "notification_helper.h"
+#include "ans_notification.h"
 #include "ans_log_wrapper.h"
 #include "sts_throw_erro.h"
 #include "sts_common.h"
@@ -23,6 +23,8 @@
 namespace OHOS {
 namespace NotificationManagerSts {
 using namespace arkts::concurrency_helpers;
+using namespace OHOS::Notification;
+using OHOS::Notification::AnsNotification;
 void DeleteCallBackInfoWithoutPromise(ani_env* env, AsyncCallbackDistributedInfo* asyncCallbackInfo)
 {
     ANS_LOGD("Delete AsyncCallbackDistributedInfo Without Promise");
@@ -31,7 +33,10 @@ void DeleteCallBackInfoWithoutPromise(ani_env* env, AsyncCallbackDistributedInfo
     }
     if (asyncCallbackInfo->info.callback != nullptr) {
         ANS_LOGD("Delete callback reference");
-        env->GlobalReference_Delete(asyncCallbackInfo->info.callback);
+        ani_status status = env->GlobalReference_Delete(asyncCallbackInfo->info.callback);
+        if (status != ANI_OK) {
+            ANS_LOGW("GlobalReference_Delete failed, status: %{public}d", status);
+        }
     }
     if (asyncCallbackInfo->asyncWork != nullptr) {
         ANS_LOGD("DeleteAsyncWork");
@@ -50,7 +55,10 @@ void DeleteCallBackInfo(ani_env* env, AsyncCallbackDistributedInfo* asyncCallbac
     }
     if (asyncCallbackInfo->info.resolve != nullptr) {
         ANS_LOGD("Delete resolve reference");
-        env->GlobalReference_Delete(reinterpret_cast<ani_ref>(asyncCallbackInfo->info.resolve));
+        ani_status status = env->GlobalReference_Delete(reinterpret_cast<ani_ref>(asyncCallbackInfo->info.resolve));
+        if (status != ANI_OK) {
+            ANS_LOGW("GlobalReference_Delete failed, status: %{public}d", status);
+        }
     }
     DeleteCallBackInfoWithoutPromise(env, asyncCallbackInfo);
 }
@@ -70,8 +78,10 @@ bool SetCallbackObject(ani_env* env, ani_object callback, AsyncCallbackDistribut
 
 bool CheckCompleteEnvironment(ani_env **envCurr, AsyncCallbackDistributedInfo* asyncCallbackInfo)
 {
-    if (asyncCallbackInfo->vm->GetEnv(ANI_VERSION_1, envCurr) != ANI_OK || envCurr == nullptr) {
+    if (asyncCallbackInfo->vm->GetEnv(ANI_VERSION_1, envCurr) != ANI_OK || *envCurr == nullptr) {
         ANS_LOGE("GetEnv failed");
+        delete asyncCallbackInfo;
+        asyncCallbackInfo = nullptr;
         return false;
     }
     if (asyncCallbackInfo->info.returnCode != ERR_OK) {
@@ -105,7 +115,7 @@ void HandleDistribCallbackComplete(ani_env* env, WorkStatus status, void* data)
                 NotificationSts::CreateBoolean(envCurr, asyncCallbackInfo->isEnabled);
             if (asyncCallbackInfo->info.result == nullptr) {
                 ANS_LOGE("CreateBoolean for isEnabled failed");
-                asyncCallbackInfo->info.returnCode = Notification::ERROR_INTERNAL_ERROR;
+                asyncCallbackInfo->info.returnCode = ERR_ANS_INNER_TASK_ERR;
             }
             break;
         }
@@ -114,7 +124,7 @@ void HandleDistribCallbackComplete(ani_env* env, WorkStatus status, void* data)
                 envCurr, asyncCallbackInfo->deviceList);
             if (asyncCallbackInfo->info.result == nullptr) {
                 ANS_LOGE("GetAniStringArrayByVectorString for deviceList failed");
-                asyncCallbackInfo->info.returnCode = Notification::ERROR_INTERNAL_ERROR;
+                asyncCallbackInfo->info.returnCode = ERR_ANS_INNER_TASK_ERR;
             }
             break;
         }
@@ -137,17 +147,24 @@ ani_object AniIsDistributedEnabled(ani_env* env, ani_object callback)
         DeleteCallBackInfo(env, asyncCallbackInfo);
         return nullptr;
     }
-    ani_object promise;
+    ani_object promise = nullptr;
     NotificationSts::PaddingCallbackPromiseInfo(env, asyncCallbackInfo->info.callback,
         asyncCallbackInfo->info, promise);
-    env->GetVM(&asyncCallbackInfo->vm);
+    ani_status vmStatus = env->GetVM(&asyncCallbackInfo->vm);
+    if (vmStatus != ANI_OK) {
+        ANS_LOGE("GetVM failed, status: %{public}d", vmStatus);
+        NotificationSts::ThrowInternerErrorWithLogE(env, "GetVM failed");
+        DeleteCallBackInfo(env, asyncCallbackInfo);
+        return nullptr;
+    }
     asyncCallbackInfo->functionType = IS_DISTURB_ENABLED;
     WorkStatus status = CreateAsyncWork(env,
         [](ani_env* env, void* data) {
             auto asyncCallbackInfo = static_cast<AsyncCallbackDistributedInfo*>(data);
             if (asyncCallbackInfo) {
-                asyncCallbackInfo->info.returnCode = Notification::NotificationHelper::IsDistributedEnabled(
-                    asyncCallbackInfo->isEnabled);
+                asyncCallbackInfo->info.returnCode =
+                    AnsNotification::GetInstance()->IsDistributedEnabled(
+                        asyncCallbackInfo->isEnabled);
             }
         },
         HandleDistribCallbackComplete, (void*)asyncCallbackInfo, &(asyncCallbackInfo->asyncWork));
@@ -179,17 +196,24 @@ ani_object AniIsDistributedEnabledByBundle(ani_env* env, ani_object obj, ani_obj
         DeleteCallBackInfo(env, asyncCallbackInfo);
         return nullptr;
     }
-    ani_object promise;
+    ani_object promise = nullptr;
     NotificationSts::PaddingCallbackPromiseInfo(env, asyncCallbackInfo->info.callback,
         asyncCallbackInfo->info, promise);
-    env->GetVM(&asyncCallbackInfo->vm);
+    ani_status vmStatus = env->GetVM(&asyncCallbackInfo->vm);
+    if (vmStatus != ANI_OK) {
+        ANS_LOGE("GetVM failed, status: %{public}d", vmStatus);
+        NotificationSts::ThrowInternerErrorWithLogE(env, "GetVM failed");
+        DeleteCallBackInfo(env, asyncCallbackInfo);
+        return nullptr;
+    }
     asyncCallbackInfo->functionType = IS_DISTURB_ENABLED_BY_BUNDLE;
     WorkStatus status = CreateAsyncWork(env,
         [](ani_env* env, void* data) {
             auto asyncCallbackInfo = static_cast<AsyncCallbackDistributedInfo*>(data);
             if (asyncCallbackInfo) {
-                asyncCallbackInfo->info.returnCode = Notification::NotificationHelper::IsDistributedEnableByBundle(
-                    asyncCallbackInfo->option, asyncCallbackInfo->isEnabled);
+                asyncCallbackInfo->info.returnCode =
+                    AnsNotification::GetInstance()->IsDistributedEnableByBundle(
+                        asyncCallbackInfo->option, asyncCallbackInfo->isEnabled);
             }
         },
         HandleDistribCallbackComplete, (void*)asyncCallbackInfo, &(asyncCallbackInfo->asyncWork));
@@ -218,31 +242,39 @@ ani_object AniIsDistributedEnabledByBundleType(ani_env* env, ani_object obj, ani
         DeleteCallBackInfo(env, asyncCallbackInfo);
         return nullptr;
     }
-    std::string deviceTypeStr;
     if (NotificationSts::GetStringByAniString(env, deviceType, asyncCallbackInfo->deviceTypeStr) != ANI_OK) {
         NotificationSts::ThrowInternerErrorWithLogE(env, "deviceType parse failed!");
         DeleteCallBackInfo(env, asyncCallbackInfo);
         return nullptr;
     }
+    asyncCallbackInfo->deviceTypeStr =
+        NotificationSts::GetResizeStr(asyncCallbackInfo->deviceTypeStr, NotificationSts::STR_MAX_SIZE);
     if (!SetCallbackObject(env, callback, asyncCallbackInfo)) {
         DeleteCallBackInfo(env, asyncCallbackInfo);
         return nullptr;
     }
-    ani_object promise;
+    ani_object promise = nullptr;
     NotificationSts::PaddingCallbackPromiseInfo(env, asyncCallbackInfo->info.callback,
         asyncCallbackInfo->info, promise);
-    env->GetVM(&asyncCallbackInfo->vm);
+    ani_status vmStatus = env->GetVM(&asyncCallbackInfo->vm);
+    if (vmStatus != ANI_OK) {
+        ANS_LOGE("GetVM failed, status: %{public}d", vmStatus);
+        NotificationSts::ThrowInternerErrorWithLogE(env, "GetVM failed");
+        DeleteCallBackInfo(env, asyncCallbackInfo);
+        return nullptr;
+    }
     asyncCallbackInfo->functionType = IS_DISTURB_ENABLED_BY_BUNDLE_TYPE;
     WorkStatus status = CreateAsyncWork(env,
         [](ani_env* env, void* data) {
             int32_t enabled = 0;
             auto asyncCallbackInfo = static_cast<AsyncCallbackDistributedInfo*>(data);
             if (asyncCallbackInfo) {
-                asyncCallbackInfo->info.returnCode = Notification::NotificationHelper::IsDistributedEnabledByBundle(
-                    asyncCallbackInfo->option, asyncCallbackInfo->deviceTypeStr, true, enabled);
+                asyncCallbackInfo->info.returnCode =
+                    AnsNotification::GetInstance()->IsDistributedEnabledByBundle(
+                        asyncCallbackInfo->option, asyncCallbackInfo->deviceTypeStr, true, enabled);
                 asyncCallbackInfo->isEnabled =
-                (enabled == static_cast<int32_t>(Notification::NotificationConstant::SWITCH_STATE::USER_MODIFIED_ON) ||
-                enabled == static_cast<int32_t>(Notification::NotificationConstant::SWITCH_STATE::SYSTEM_DEFAULT_ON));
+                (enabled == static_cast<int32_t>(NotificationConstant::SWITCH_STATE::USER_MODIFIED_ON) ||
+                enabled == static_cast<int32_t>(NotificationConstant::SWITCH_STATE::SYSTEM_DEFAULT_ON));
             }
         },
         HandleDistribCallbackComplete, (void*)asyncCallbackInfo, &(asyncCallbackInfo->asyncWork));
@@ -270,16 +302,23 @@ ani_object AniSetDistributedEnable(ani_env* env, ani_boolean enabled, ani_object
         DeleteCallBackInfo(env, asyncCallbackInfo);
         return nullptr;
     }
-    ani_object promise;
+    ani_object promise = nullptr;
     NotificationSts::PaddingCallbackPromiseInfo(env, asyncCallbackInfo->info.callback,
         asyncCallbackInfo->info, promise);
-    env->GetVM(&asyncCallbackInfo->vm);
+    ani_status aniStatus = env->GetVM(&asyncCallbackInfo->vm);
+    if (aniStatus != ANI_OK) {
+        ANS_LOGE("GetVM failed, status: %{public}d", aniStatus);
+        NotificationSts::ThrowInternerErrorWithLogE(env, "GetVM failed");
+        DeleteCallBackInfo(env, asyncCallbackInfo);
+        return nullptr;
+    }
     WorkStatus status = CreateAsyncWork(env,
         [](ani_env* env, void* data) {
             auto asyncCallbackInfo = static_cast<AsyncCallbackDistributedInfo*>(data);
             if (asyncCallbackInfo) {
-                asyncCallbackInfo->info.returnCode = Notification::NotificationHelper::EnableDistributed(
-                    asyncCallbackInfo->isEnabled);
+                asyncCallbackInfo->info.returnCode =
+                    AnsNotification::GetInstance()->EnableDistributed(
+                        asyncCallbackInfo->isEnabled);
             }
         },
         HandleDistribCallbackComplete, (void*)asyncCallbackInfo, &(asyncCallbackInfo->asyncWork));
@@ -312,16 +351,23 @@ ani_object AniSetDistributedEnableByBundle(ani_env* env, ani_object obj, ani_boo
         DeleteCallBackInfo(env, asyncCallbackInfo);
         return nullptr;
     }
-    ani_object promise;
+    ani_object promise = nullptr;
     NotificationSts::PaddingCallbackPromiseInfo(env, asyncCallbackInfo->info.callback,
         asyncCallbackInfo->info, promise);
-    env->GetVM(&asyncCallbackInfo->vm);
+    ani_status aniStatus = env->GetVM(&asyncCallbackInfo->vm);
+    if (aniStatus != ANI_OK) {
+        ANS_LOGE("GetVM failed, status: %{public}d", aniStatus);
+        NotificationSts::ThrowInternerErrorWithLogE(env, "GetVM failed");
+        DeleteCallBackInfo(env, asyncCallbackInfo);
+        return nullptr;
+    }
     WorkStatus status = CreateAsyncWork(env,
         [](ani_env* env, void* data) {
             auto asyncCallbackInfo = static_cast<AsyncCallbackDistributedInfo*>(data);
             if (asyncCallbackInfo) {
-                asyncCallbackInfo->info.returnCode = Notification::NotificationHelper::EnableDistributedByBundle(
-                    asyncCallbackInfo->option, asyncCallbackInfo->isEnabled);
+                asyncCallbackInfo->info.returnCode =
+                    AnsNotification::GetInstance()->EnableDistributedByBundle(
+                        asyncCallbackInfo->option, asyncCallbackInfo->isEnabled);
             }
         },
         HandleDistribCallbackComplete, (void*)asyncCallbackInfo, &(asyncCallbackInfo->asyncWork));
@@ -351,6 +397,8 @@ ani_object AniSetDistributedEnableByBundleAndType(ani_env* env, ani_object obj, 
         DeleteCallBackInfo(env, asyncCallbackInfo);
         return nullptr;
     }
+    asyncCallbackInfo->deviceTypeStr =
+        NotificationSts::GetResizeStr(asyncCallbackInfo->deviceTypeStr, NotificationSts::STR_MAX_SIZE);
 
     if (!NotificationSts::UnwrapBundleOption(env, obj, asyncCallbackInfo->option)) {
         NotificationSts::ThrowInternerErrorWithLogE(env, "UnwrapBundleOption failed");
@@ -362,16 +410,23 @@ ani_object AniSetDistributedEnableByBundleAndType(ani_env* env, ani_object obj, 
         DeleteCallBackInfo(env, asyncCallbackInfo);
         return nullptr;
     }
-    ani_object promise;
+    ani_object promise = nullptr;
     NotificationSts::PaddingCallbackPromiseInfo(env, asyncCallbackInfo->info.callback,
         asyncCallbackInfo->info, promise);
-    env->GetVM(&asyncCallbackInfo->vm);
+    ani_status aniStatus = env->GetVM(&asyncCallbackInfo->vm);
+    if (aniStatus != ANI_OK) {
+        ANS_LOGE("GetVM failed, status: %{public}d", aniStatus);
+        NotificationSts::ThrowInternerErrorWithLogE(env, "GetVM failed");
+        DeleteCallBackInfo(env, asyncCallbackInfo);
+        return nullptr;
+    }
     WorkStatus status = CreateAsyncWork(env,
         [](ani_env* env, void* data) {
             auto asyncCallbackInfo = static_cast<AsyncCallbackDistributedInfo*>(data);
             if (asyncCallbackInfo) {
-                asyncCallbackInfo->info.returnCode = Notification::NotificationHelper::SetDistributedEnabledByBundle(
-                    asyncCallbackInfo->option, asyncCallbackInfo->deviceTypeStr, asyncCallbackInfo->isEnabled);
+                asyncCallbackInfo->info.returnCode =
+                    AnsNotification::GetInstance()->SetDistributedEnabledByBundle(
+                        asyncCallbackInfo->option, asyncCallbackInfo->deviceTypeStr, asyncCallbackInfo->isEnabled);
             }
         },
         HandleDistribCallbackComplete, (void*)asyncCallbackInfo, &(asyncCallbackInfo->asyncWork));
@@ -405,25 +460,34 @@ ani_object AniIsDistributedEnabledBySlot(ani_env* env, ani_enum_item slot, ani_s
         DeleteCallBackInfo(env, asyncCallbackInfo);
         return nullptr;
     }
+    asyncCallbackInfo->deviceTypeStr =
+        NotificationSts::GetResizeStr(asyncCallbackInfo->deviceTypeStr, NotificationSts::STR_MAX_SIZE);
     if (!SetCallbackObject(env, callback, asyncCallbackInfo)) {
         DeleteCallBackInfo(env, asyncCallbackInfo);
         return nullptr;
     }
-    ani_object promise;
+    ani_object promise = nullptr;
     NotificationSts::PaddingCallbackPromiseInfo(env, asyncCallbackInfo->info.callback,
         asyncCallbackInfo->info, promise);
-    env->GetVM(&asyncCallbackInfo->vm);
+    ani_status status = env->GetVM(&asyncCallbackInfo->vm);
+    if (status != ANI_OK) {
+        ANS_LOGE("GetVM failed, status: %{public}d", status);
+        NotificationSts::ThrowInternerErrorWithLogE(env, "GetVM failed");
+        DeleteCallBackInfo(env, asyncCallbackInfo);
+        return nullptr;
+    }
     asyncCallbackInfo->functionType = IS_DISTURB_ENABLED_BY_SLOT;
-    WorkStatus status = CreateAsyncWork(env,
+    WorkStatus workStatus = CreateAsyncWork(env,
         [](ani_env* env, void* data) {
             auto asyncCallbackInfo = static_cast<AsyncCallbackDistributedInfo*>(data);
             if (asyncCallbackInfo) {
-                asyncCallbackInfo->info.returnCode = Notification::NotificationHelper::IsDistributedEnabledBySlot(
-                    asyncCallbackInfo->slotType, asyncCallbackInfo->deviceTypeStr, asyncCallbackInfo->isEnabled);
+                asyncCallbackInfo->info.returnCode =
+                    AnsNotification::GetInstance()->IsDistributedEnabledBySlot(
+                        asyncCallbackInfo->slotType, asyncCallbackInfo->deviceTypeStr, asyncCallbackInfo->isEnabled);
             }
         },
         HandleDistribCallbackComplete, (void*)asyncCallbackInfo, &(asyncCallbackInfo->asyncWork));
-    if (status != WorkStatus::OK || WorkStatus::OK != QueueAsyncWork(env, asyncCallbackInfo->asyncWork)) {
+    if (workStatus != WorkStatus::OK || WorkStatus::OK != QueueAsyncWork(env, asyncCallbackInfo->asyncWork)) {
         NotificationSts::ThrowInternerErrorWithLogE(env, "CreateAsyncWork or QueueAsyncWork failed");
         DeleteCallBackInfo(env, asyncCallbackInfo);
         return nullptr;
@@ -453,21 +517,30 @@ ani_object AniSetDistributedEnableBySlot(ani_env *env, ani_enum_item slot, ani_s
         DeleteCallBackInfo(env, asyncCallbackInfo);
         return nullptr;
     }
+    asyncCallbackInfo->deviceTypeStr =
+        NotificationSts::GetResizeStr(asyncCallbackInfo->deviceTypeStr, NotificationSts::STR_MAX_SIZE);
     asyncCallbackInfo->isEnabled = NotificationSts::AniBooleanToBool(enable);
     if (!SetCallbackObject(env, callback, asyncCallbackInfo)) {
         DeleteCallBackInfo(env, asyncCallbackInfo);
         return nullptr;
     }
-    ani_object promise;
+    ani_object promise = nullptr;
     NotificationSts::PaddingCallbackPromiseInfo(env, asyncCallbackInfo->info.callback,
         asyncCallbackInfo->info, promise);
-    env->GetVM(&asyncCallbackInfo->vm);
+    ani_status aniStatus = env->GetVM(&asyncCallbackInfo->vm);
+    if (aniStatus != ANI_OK) {
+        ANS_LOGE("GetVM failed, status: %{public}d", aniStatus);
+        NotificationSts::ThrowInternerErrorWithLogE(env, "GetVM failed");
+        DeleteCallBackInfo(env, asyncCallbackInfo);
+        return nullptr;
+    }
     WorkStatus status = CreateAsyncWork(env,
         [](ani_env* env, void* data) {
             auto asyncCallbackInfo = static_cast<AsyncCallbackDistributedInfo*>(data);
             if (asyncCallbackInfo) {
-                asyncCallbackInfo->info.returnCode = Notification::NotificationHelper::SetDistributedEnabledBySlot(
-                    asyncCallbackInfo->slotType, asyncCallbackInfo->deviceTypeStr, asyncCallbackInfo->isEnabled);
+                asyncCallbackInfo->info.returnCode =
+                    AnsNotification::GetInstance()->SetDistributedEnabledBySlot(
+                        asyncCallbackInfo->slotType, asyncCallbackInfo->deviceTypeStr, asyncCallbackInfo->isEnabled);
             }
         },
         HandleDistribCallbackComplete, (void*)asyncCallbackInfo, &(asyncCallbackInfo->asyncWork));
@@ -495,25 +568,34 @@ ani_object AniIsDistributedEnabledByDeviceType(ani_env* env, ani_string deviceTy
         DeleteCallBackInfo(env, asyncCallbackInfo);
         return nullptr;
     }
-    ani_object promise;
+    asyncCallbackInfo->deviceTypeStr =
+        NotificationSts::GetResizeStr(asyncCallbackInfo->deviceTypeStr, NotificationSts::STR_MAX_SIZE);
+    ani_object promise = nullptr;
     if (!SetCallbackObject(env, callback, asyncCallbackInfo)) {
         DeleteCallBackInfo(env, asyncCallbackInfo);
         return nullptr;
     }
     NotificationSts::PaddingCallbackPromiseInfo(env, asyncCallbackInfo->info.callback,
         asyncCallbackInfo->info, promise);
-    env->GetVM(&asyncCallbackInfo->vm);
+    ani_status status = env->GetVM(&asyncCallbackInfo->vm);
+    if (status != ANI_OK) {
+        ANS_LOGE("GetVM failed, status: %{public}d", status);
+        NotificationSts::ThrowInternerErrorWithLogE(env, "GetVM failed");
+        DeleteCallBackInfo(env, asyncCallbackInfo);
+        return nullptr;
+    }
     asyncCallbackInfo->functionType = IS_DISTURB_ENABLED_BY_DEVICE_TYPE;
-    WorkStatus status = CreateAsyncWork(env,
+    WorkStatus workStatus = CreateAsyncWork(env,
         [](ani_env* env, void* data) {
             auto asyncCallbackInfo = static_cast<AsyncCallbackDistributedInfo*>(data);
             if (asyncCallbackInfo) {
-                asyncCallbackInfo->info.returnCode = Notification::NotificationHelper::IsDistributedEnabled(
-                    asyncCallbackInfo->deviceTypeStr, asyncCallbackInfo->isEnabled);
+                asyncCallbackInfo->info.returnCode =
+                    AnsNotification::GetInstance()->IsDistributedEnabled(
+                        asyncCallbackInfo->deviceTypeStr, asyncCallbackInfo->isEnabled);
             }
         },
         HandleDistribCallbackComplete, (void*)asyncCallbackInfo, &(asyncCallbackInfo->asyncWork));
-    if (status != WorkStatus::OK || WorkStatus::OK != QueueAsyncWork(env, asyncCallbackInfo->asyncWork)) {
+    if (workStatus != WorkStatus::OK || WorkStatus::OK != QueueAsyncWork(env, asyncCallbackInfo->asyncWork)) {
         NotificationSts::ThrowInternerErrorWithLogE(env, "CreateAsyncWork or QueueAsyncWork failed");
         DeleteCallBackInfo(env, asyncCallbackInfo);
         return nullptr;
@@ -538,21 +620,30 @@ ani_object AniSetDistributedEnabledByDeviceType(ani_env* env,
         DeleteCallBackInfo(env, asyncCallbackInfo);
         return nullptr;
     }
+    asyncCallbackInfo->deviceTypeStr =
+        NotificationSts::GetResizeStr(asyncCallbackInfo->deviceTypeStr, NotificationSts::STR_MAX_SIZE);
     asyncCallbackInfo->isEnabled = NotificationSts::AniBooleanToBool(enable);
     if (!SetCallbackObject(env, callback, asyncCallbackInfo)) {
         DeleteCallBackInfo(env, asyncCallbackInfo);
         return nullptr;
     }
-    ani_object promise;
+    ani_object promise = nullptr;
     NotificationSts::PaddingCallbackPromiseInfo(env, asyncCallbackInfo->info.callback,
         asyncCallbackInfo->info, promise);
-    env->GetVM(&asyncCallbackInfo->vm);
+    ani_status aniStatus = env->GetVM(&asyncCallbackInfo->vm);
+    if (aniStatus != ANI_OK) {
+        ANS_LOGE("GetVM failed, status: %{public}d", aniStatus);
+        NotificationSts::ThrowInternerErrorWithLogE(env, "GetVM failed");
+        DeleteCallBackInfo(env, asyncCallbackInfo);
+        return nullptr;
+    }
     WorkStatus status = CreateAsyncWork(env,
         [](ani_env* env, void* data) {
             auto asyncCallbackInfo = static_cast<AsyncCallbackDistributedInfo*>(data);
             if (asyncCallbackInfo) {
-                asyncCallbackInfo->info.returnCode = Notification::NotificationHelper::SetDistributedEnabled(
-                    asyncCallbackInfo->deviceTypeStr, asyncCallbackInfo->isEnabled);
+                asyncCallbackInfo->info.returnCode =
+                    AnsNotification::GetInstance()->SetDistributedEnabled(
+                        asyncCallbackInfo->deviceTypeStr, asyncCallbackInfo->isEnabled);
             }
         },
         HandleDistribCallbackComplete, (void*)asyncCallbackInfo, &(asyncCallbackInfo->asyncWork));
@@ -580,6 +671,8 @@ ani_object AniSetDistributedEnableByBundles(ani_env* env, ani_object obj, ani_st
         DeleteCallBackInfo(env, asyncCallbackInfo);
         return nullptr;
     }
+    asyncCallbackInfo->deviceTypeStr =
+        NotificationSts::GetResizeStr(asyncCallbackInfo->deviceTypeStr, NotificationSts::STR_MAX_SIZE);
     if (!NotificationSts::UnwrapArrayDistributedBundleOption(env, obj, asyncCallbackInfo->bundles)) {
         NotificationSts::ThrowInternerErrorWithLogE(env, "UnwrapArrayDistributedBundleOption failed");
         DeleteCallBackInfo(env, asyncCallbackInfo);
@@ -589,16 +682,23 @@ ani_object AniSetDistributedEnableByBundles(ani_env* env, ani_object obj, ani_st
         DeleteCallBackInfo(env, asyncCallbackInfo);
         return nullptr;
     }
-    ani_object promise;
+    ani_object promise = nullptr;
     NotificationSts::PaddingCallbackPromiseInfo(env, asyncCallbackInfo->info.callback,
         asyncCallbackInfo->info, promise);
-    env->GetVM(&asyncCallbackInfo->vm);
+    ani_status aniStatus = env->GetVM(&asyncCallbackInfo->vm);
+    if (aniStatus != ANI_OK) {
+        ANS_LOGE("GetVM failed, status: %{public}d", aniStatus);
+        NotificationSts::ThrowInternerErrorWithLogE(env, "GetVM failed");
+        DeleteCallBackInfo(env, asyncCallbackInfo);
+        return nullptr;
+    }
     WorkStatus status = CreateAsyncWork(env,
         [](ani_env* env, void* data) {
             auto asyncCallbackInfo = static_cast<AsyncCallbackDistributedInfo*>(data);
             if (asyncCallbackInfo) {
-                asyncCallbackInfo->info.returnCode = Notification::NotificationHelper::SetDistributedBundleOption(
-                    asyncCallbackInfo->bundles, asyncCallbackInfo->deviceTypeStr);
+                asyncCallbackInfo->info.returnCode =
+                    AnsNotification::GetInstance()->SetDistributedBundleOption(
+                        asyncCallbackInfo->bundles, asyncCallbackInfo->deviceTypeStr);
             }
         },
         HandleDistribCallbackComplete, (void*)asyncCallbackInfo, &(asyncCallbackInfo->asyncWork));
@@ -625,21 +725,28 @@ ani_object AniGetDistributedDeviceList(ani_env* env, ani_object callback)
         DeleteCallBackInfo(env, asyncCallbackInfo);
         return nullptr;
     }
-    ani_object promise;
+    ani_object promise = nullptr;
     NotificationSts::PaddingCallbackPromiseInfo(env, asyncCallbackInfo->info.callback,
         asyncCallbackInfo->info, promise);
-    env->GetVM(&asyncCallbackInfo->vm);
+    ani_status status = env->GetVM(&asyncCallbackInfo->vm);
+    if (status != ANI_OK) {
+        ANS_LOGE("GetVM failed, status: %{public}d", status);
+        NotificationSts::ThrowInternerErrorWithLogE(env, "GetVM failed");
+        DeleteCallBackInfo(env, asyncCallbackInfo);
+        return nullptr;
+    }
     asyncCallbackInfo->functionType = GET_DISTURB_ENABLED_DEVICE_LIST;
-    WorkStatus status = CreateAsyncWork(env,
+    WorkStatus workStatus = CreateAsyncWork(env,
         [](ani_env* env, void* data) {
             auto asyncCallbackInfo = static_cast<AsyncCallbackDistributedInfo*>(data);
             if (asyncCallbackInfo) {
-                asyncCallbackInfo->info.returnCode = Notification::NotificationHelper::GetDistributedDevicelist(
-                    asyncCallbackInfo->deviceList);
+                asyncCallbackInfo->info.returnCode =
+                    AnsNotification::GetInstance()->GetDistributedDevicelist(
+                        asyncCallbackInfo->deviceList);
             }
         },
         HandleDistribCallbackComplete, (void*)asyncCallbackInfo, &(asyncCallbackInfo->asyncWork));
-    if (status != WorkStatus::OK || WorkStatus::OK != QueueAsyncWork(env, asyncCallbackInfo->asyncWork)) {
+    if (workStatus != WorkStatus::OK || WorkStatus::OK != QueueAsyncWork(env, asyncCallbackInfo->asyncWork)) {
         NotificationSts::ThrowInternerErrorWithLogE(env, "CreateAsyncWork or QueueAsyncWork failed");
         DeleteCallBackInfo(env, asyncCallbackInfo);
         return nullptr;
@@ -663,21 +770,30 @@ ani_object AniSetTargetDeviceStatus(ani_env* env, ani_string deviceType, ani_lon
         DeleteCallBackInfo(env, asyncCallbackInfo);
         return nullptr;
     }
+    asyncCallbackInfo->deviceTypeStr =
+        NotificationSts::GetResizeStr(asyncCallbackInfo->deviceTypeStr, NotificationSts::STR_MAX_SIZE);
     asyncCallbackInfo->status = static_cast<int32_t>(deviceStatus);
     if (!SetCallbackObject(env, callback, asyncCallbackInfo)) {
         DeleteCallBackInfo(env, asyncCallbackInfo);
         return nullptr;
     }
-    ani_object promise;
+    ani_object promise = nullptr;
     NotificationSts::PaddingCallbackPromiseInfo(env, asyncCallbackInfo->info.callback,
         asyncCallbackInfo->info, promise);
-    env->GetVM(&asyncCallbackInfo->vm);
+    ani_status aniStatus = env->GetVM(&asyncCallbackInfo->vm);
+    if (aniStatus != ANI_OK) {
+        ANS_LOGE("GetVM failed, status: %{public}d", aniStatus);
+        NotificationSts::ThrowInternerErrorWithLogE(env, "GetVM failed");
+        DeleteCallBackInfo(env, asyncCallbackInfo);
+        return nullptr;
+    }
     WorkStatus status = CreateAsyncWork(env,
         [](ani_env* env, void* data) {
             auto asyncCallbackInfo = static_cast<AsyncCallbackDistributedInfo*>(data);
             if (asyncCallbackInfo) {
-                asyncCallbackInfo->info.returnCode = Notification::NotificationHelper::SetTargetDeviceStatus(
-                    asyncCallbackInfo->deviceTypeStr, asyncCallbackInfo->status, DISTURB_DEFAULT_FLAG);
+                asyncCallbackInfo->info.returnCode =
+                    AnsNotification::GetInstance()->SetTargetDeviceStatus(
+                        asyncCallbackInfo->deviceTypeStr, asyncCallbackInfo->status, DISTURB_DEFAULT_FLAG);
             }
         },
         HandleDistribCallbackComplete, (void*)asyncCallbackInfo, &(asyncCallbackInfo->asyncWork));
@@ -705,25 +821,34 @@ ani_object AniIsSmartReminderEnabled(ani_env* env, ani_string deviceType, ani_ob
         DeleteCallBackInfo(env, asyncCallbackInfo);
         return nullptr;
     }
+    asyncCallbackInfo->deviceTypeStr =
+        NotificationSts::GetResizeStr(asyncCallbackInfo->deviceTypeStr, NotificationSts::STR_MAX_SIZE);
     if (!SetCallbackObject(env, callback, asyncCallbackInfo)) {
         DeleteCallBackInfo(env, asyncCallbackInfo);
         return nullptr;
     }
-    ani_object promise;
+    ani_object promise = nullptr;
     NotificationSts::PaddingCallbackPromiseInfo(env, asyncCallbackInfo->info.callback,
         asyncCallbackInfo->info, promise);
-    env->GetVM(&asyncCallbackInfo->vm);
+    ani_status status = env->GetVM(&asyncCallbackInfo->vm);
+    if (status != ANI_OK) {
+        ANS_LOGE("GetVM failed, status: %{public}d", status);
+        NotificationSts::ThrowInternerErrorWithLogE(env, "GetVM failed");
+        DeleteCallBackInfo(env, asyncCallbackInfo);
+        return nullptr;
+    }
     asyncCallbackInfo->functionType = IS_SMART_REMINDER_ENABLE;
-    WorkStatus status = CreateAsyncWork(env,
+    WorkStatus workStatus = CreateAsyncWork(env,
         [](ani_env* env, void* data) {
             auto asyncCallbackInfo = static_cast<AsyncCallbackDistributedInfo*>(data);
             if (asyncCallbackInfo) {
-                asyncCallbackInfo->info.returnCode = Notification::NotificationHelper::IsSmartReminderEnabled(
-                    asyncCallbackInfo->deviceTypeStr, asyncCallbackInfo->isEnabled);
+                asyncCallbackInfo->info.returnCode =
+                    AnsNotification::GetInstance()->IsSmartReminderEnabled(
+                        asyncCallbackInfo->deviceTypeStr, asyncCallbackInfo->isEnabled);
             }
         },
         HandleDistribCallbackComplete, (void*)asyncCallbackInfo, &(asyncCallbackInfo->asyncWork));
-    if (status != WorkStatus::OK || WorkStatus::OK != QueueAsyncWork(env, asyncCallbackInfo->asyncWork)) {
+    if (workStatus != WorkStatus::OK || WorkStatus::OK != QueueAsyncWork(env, asyncCallbackInfo->asyncWork)) {
         NotificationSts::ThrowInternerErrorWithLogE(env, "CreateAsyncWork or QueueAsyncWork failed");
         DeleteCallBackInfo(env, asyncCallbackInfo);
         return nullptr;
@@ -747,21 +872,30 @@ ani_object AniSetSmartReminderEnable(ani_env* env, ani_string deviceType, ani_bo
         DeleteCallBackInfo(env, asyncCallbackInfo);
         return nullptr;
     }
+    asyncCallbackInfo->deviceTypeStr =
+        NotificationSts::GetResizeStr(asyncCallbackInfo->deviceTypeStr, NotificationSts::STR_MAX_SIZE);
     asyncCallbackInfo->isEnabled = NotificationSts::AniBooleanToBool(enable);
     if (!SetCallbackObject(env, callback, asyncCallbackInfo)) {
         DeleteCallBackInfo(env, asyncCallbackInfo);
         return nullptr;
     }
-    ani_object promise;
+    ani_object promise = nullptr;
     NotificationSts::PaddingCallbackPromiseInfo(env, asyncCallbackInfo->info.callback,
         asyncCallbackInfo->info, promise);
-    env->GetVM(&asyncCallbackInfo->vm);
+    ani_status aniStatus = env->GetVM(&asyncCallbackInfo->vm);
+    if (aniStatus != ANI_OK) {
+        ANS_LOGE("GetVM failed, status: %{public}d", aniStatus);
+        NotificationSts::ThrowInternerErrorWithLogE(env, "GetVM failed");
+        DeleteCallBackInfo(env, asyncCallbackInfo);
+        return nullptr;
+    }
     WorkStatus status = CreateAsyncWork(env,
         [](ani_env* env, void* data) {
             auto asyncCallbackInfo = static_cast<AsyncCallbackDistributedInfo*>(data);
             if (asyncCallbackInfo) {
-                asyncCallbackInfo->info.returnCode = Notification::NotificationHelper::SetSmartReminderEnabled(
-                    asyncCallbackInfo->deviceTypeStr, asyncCallbackInfo->isEnabled);
+                asyncCallbackInfo->info.returnCode =
+                    AnsNotification::GetInstance()->SetSmartReminderEnabled(
+                        asyncCallbackInfo->deviceTypeStr, asyncCallbackInfo->isEnabled);
             }
         },
         HandleDistribCallbackComplete, (void*)asyncCallbackInfo, &(asyncCallbackInfo->asyncWork));

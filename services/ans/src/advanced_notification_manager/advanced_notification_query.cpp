@@ -14,6 +14,8 @@
  */
 
 #include "advanced_notification_service.h"
+#include "singleton.h"
+#include "ans_service_errors.h"
 
 #include "ans_log_wrapper.h"
 #include "ans_permission_def.h"
@@ -47,55 +49,30 @@ inline bool IsContained(const std::vector<std::string> &vec, const std::string &
     return isContained;
 }
 
-ErrCode AdvancedNotificationService::GetActiveNotifications(const std::string &instanceKey,
-    const sptr<IAnsResultDataSynchronizer> &synchronizer)
-{
-    ANS_LOGD("called");
-    if (synchronizer == nullptr) {
-        ANS_LOGE("synchronizer is null");
-        return ERR_ANS_INVALID_PARAM;
-    }
-
-    sptr<NotificationBundleOption> bundleOption = GenerateBundleOption();
-    if (bundleOption == nullptr) {
-        return ERR_ANS_INVALID_BUNDLE;
-    }
-    bundleOption->SetAppInstanceKey(instanceKey);
-    auto submitResult = notificationSvrQueue_.Submit(std::bind([=]() {
-        ANS_LOGD("called");
-        std::vector<sptr<NotificationRequest>> requests;
-        for (auto record : notificationList_) {
-            if ((record->bundleOption->GetBundleName() == bundleOption->GetBundleName()) &&
-                (record->bundleOption->GetUid() == bundleOption->GetUid()) &&
-                (record->notification->GetInstanceKey() == bundleOption->GetAppInstanceKey())) {
-                requests.push_back(sptr<NotificationRequest>(new NotificationRequest(*record->request)));
-                GetUri(requests.back());
-            }
-        }
-        synchronizer->TransferResultData(ERR_OK, requests);
-    }));
-    ANS_COND_DO_ERR(submitResult != ERR_OK, return submitResult, "Get active notifications.");
-    return ERR_OK;
-}
-
 ErrCode AdvancedNotificationService::GetActiveNotifications(
     std::vector<sptr<NotificationRequest>> &notifications, const std::string &instanceKey)
 {
     ANS_LOGD("called");
     sptr<NotificationBundleOption> bundleOption = GenerateBundleOption();
     if (bundleOption == nullptr) {
-        return ERR_ANS_INVALID_BUNDLE;
+        return ERR_ANS_INNER_INVALID_BUNDLE;
     }
     bundleOption->SetAppInstanceKey(instanceKey);
     auto submitResult = notificationSvrQueue_.SyncSubmit(std::bind([&]() {
         ANS_LOGD("called");
         notifications.clear();
         for (auto record : notificationList_) {
-            if ((record->bundleOption->GetBundleName() == bundleOption->GetBundleName()) &&
-                (record->bundleOption->GetUid() == bundleOption->GetUid()) &&
-                (record->notification->GetInstanceKey() == bundleOption->GetAppInstanceKey())) {
-                notifications.push_back(sptr<NotificationRequest>(new NotificationRequest(*record->request)));
-                GetUri(notifications.back());
+            if (record->request == nullptr || IsTransientLiveView(record->request)) {
+                continue;
+            }
+            if ((record->bundleOption->GetBundleName() != bundleOption->GetBundleName()) ||
+                (record->bundleOption->GetUid() != bundleOption->GetUid()) ||
+                (record->notification->GetInstanceKey() != bundleOption->GetAppInstanceKey())) {
+                continue;
+            }
+            auto request = BuildRequestWithUri(record->request);
+            if (request != nullptr) {
+                notifications.push_back(request);
             }
         }
     }));
@@ -110,13 +87,16 @@ ErrCode AdvancedNotificationService::GetActiveNotificationNums(uint64_t &num)
     sptr<NotificationBundleOption> bundleOption = GenerateBundleOption();
     if (bundleOption == nullptr) {
         ANS_LOGE("null bundleOption");
-        return ERR_ANS_INVALID_BUNDLE;
+        return ERR_ANS_INNER_INVALID_BUNDLE;
     }
 
     auto submitResult = notificationSvrQueue_.SyncSubmit(std::bind([&]() {
         ANS_LOGD("called");
         size_t count = 0;
         for (auto record : notificationList_) {
+            if (IsTransientLiveView(record->request)) {
+                continue;
+            }
             if ((record->bundleOption->GetBundleName() == bundleOption->GetBundleName()) &&
                 (record->bundleOption->GetUid() == bundleOption->GetUid())) {
                 count += 1;
@@ -128,59 +108,32 @@ ErrCode AdvancedNotificationService::GetActiveNotificationNums(uint64_t &num)
     return ERR_OK;
 }
 
-ErrCode AdvancedNotificationService::GetAllActiveNotifications(const sptr<IAnsResultDataSynchronizer> &synchronizer)
-{
-    ANS_LOGD("called");
-    if (synchronizer == nullptr) {
-        ANS_LOGE("synchronizer is null");
-        return ERR_ANS_INVALID_PARAM;
-    }
-    bool isSubsystem = AccessTokenHelper::VerifyNativeToken(IPCSkeleton::GetCallingTokenID());
-    if (!isSubsystem && !AccessTokenHelper::IsSystemApp()) {
-        return ERR_ANS_NON_SYSTEM_APP;
-    }
-
-    int32_t callingUid = IPCSkeleton::GetCallingUid();
-    if (callingUid != RSS_UID && !AccessTokenHelper::CheckPermission(OHOS_PERMISSION_NOTIFICATION_CONTROLLER)) {
-        ANS_LOGE("AccessTokenHelper::CheckPermission failed.");
-        return ERR_ANS_PERMISSION_DENIED;
-    }
-
-    auto submitResult = notificationSvrQueue_.Submit(std::bind([=]() {
-        ANS_LOGD("called");
-        std::vector<sptr<Notification>> notifications;
-        for (auto record : notificationList_) {
-            if (record->notification != nullptr && record->notification->request_ != nullptr) {
-                notifications.push_back(record->notification);
-            }
-        }
-        synchronizer->TransferResultData(ERR_OK, notifications);
-    }));
-    ANS_COND_DO_ERR(submitResult != ERR_OK, return submitResult, "Get all active notifications.");
-    return ERR_OK;
-}
-
 ErrCode AdvancedNotificationService::GetAllActiveNotifications(std::vector<sptr<Notification>> &notifications)
 {
     ANS_LOGD("called");
     bool isSubsystem = AccessTokenHelper::VerifyNativeToken(IPCSkeleton::GetCallingTokenID());
-    if (!isSubsystem && !AccessTokenHelper::IsSystemApp()) {
-        return ERR_ANS_NON_SYSTEM_APP;
+    if (!isSubsystem && !AccessTokenHelper::IsSystemApp()
+        && !AccessTokenHelper::VerifyShellToken(IPCSkeleton::GetCallingTokenID())) {
+        return ERR_ANS_INNER_NON_SYSTEM_APP;
     }
 
-    int32_t callingUid = IPCSkeleton::GetCallingUid();
+    int32_t callingUid = IPCSkeleton::GetCallingAppUid();
     if (callingUid != RSS_UID && !AccessTokenHelper::CheckPermission(OHOS_PERMISSION_NOTIFICATION_CONTROLLER)) {
         ANS_LOGE("AccessTokenHelper::CheckPermission failed.");
-        return ERR_ANS_PERMISSION_DENIED;
+        return ERR_ANS_INNER_PERMISSION_DENIED;
     }
 
     auto submitResult = notificationSvrQueue_.SyncSubmit(std::bind([&]() {
         ANS_LOGD("called");
         notifications.clear();
         for (auto record : notificationList_) {
-            if (record->notification != nullptr && record->notification->request_ != nullptr) {
-                notifications.push_back(record->notification);
+            if (record->notification == nullptr || record->notification->request_ == nullptr) {
+                continue;
             }
+            if (IsTransientLiveView(record->notification->request_)) {
+                continue;
+            }
+            notifications.push_back(record->notification);
         }
     }));
     ANS_COND_DO_ERR(submitResult != ERR_OK, return submitResult, "Get all active notifications.");
@@ -195,12 +148,12 @@ ErrCode AdvancedNotificationService::GetAllNotificationsBySlotTypeInner(std::vec
     NotificationConstant::SlotType slotType = static_cast<NotificationConstant::SlotType>(slotTypeInt);
     bool isSubsystem = AccessTokenHelper::VerifyNativeToken(IPCSkeleton::GetCallingTokenID());
     if (!isSubsystem && !AccessTokenHelper::IsSystemApp()) {
-        return ERR_ANS_NON_SYSTEM_APP;
+        return ERR_ANS_INNER_NON_SYSTEM_APP;
     }
 
     if (!AccessTokenHelper::CheckPermission(OHOS_PERMISSION_NOTIFICATION_CONTROLLER)) {
         ANS_LOGE("AccessTokenHelper::CheckPermission failed.");
-        return ERR_ANS_PERMISSION_DENIED;
+        return ERR_ANS_INNER_PERMISSION_DENIED;
     }
 
     auto submitResult = notificationSvrQueue_.SyncSubmit(std::bind([&]() {
@@ -208,6 +161,9 @@ ErrCode AdvancedNotificationService::GetAllNotificationsBySlotTypeInner(std::vec
         notifications.clear();
         for (auto record : notificationList_) {
             if (record->notification == nullptr || record->notification->request_ == nullptr) {
+                continue;
+            }
+            if (IsTransientLiveView(record->notification->request_)) {
                 continue;
             }
             if (record->notification->request_->GetSlotType() != slotType) {
@@ -234,7 +190,7 @@ ErrCode AdvancedNotificationService::GetAllNotificationsBySlotType(std::vector<s
     int32_t userId = SUBSCRIBE_USER_INIT;
     if (OsAccountManagerHelper::GetInstance().GetCurrentActiveUserId(userId) != ERR_OK) {
         ANS_LOGD("GetActiveUserId is false");
-        return ERR_ANS_GET_ACTIVE_USER_FAILED;
+        return ERR_ANS_INNER_GET_ACTIVE_USER_FAILED;
     }
     return GetAllNotificationsBySlotTypeInner(notifications, slotTypeInt, userId);
 }
@@ -245,7 +201,7 @@ ErrCode AdvancedNotificationService::GetAllNotificationsBySlotType(std::vector<s
     ANS_LOGD("called");
     if (!OsAccountManagerHelper::GetInstance().CheckUserExists(userId)) {
         ANS_LOGE("Check user exists failed.");
-        return ERR_ANS_GET_ACTIVE_USER_FAILED;
+        return ERR_ANS_INNER_GET_ACTIVE_USER_FAILED;
     }
     return GetAllNotificationsBySlotTypeInner(notifications, slotTypeInt, userId);
 }
@@ -257,12 +213,12 @@ ErrCode AdvancedNotificationService::GetSpecialActiveNotifications(
 
     bool isSubsystem = AccessTokenHelper::VerifyNativeToken(IPCSkeleton::GetCallingTokenID());
     if (!isSubsystem && !AccessTokenHelper::IsSystemApp()) {
-        return ERR_ANS_NON_SYSTEM_APP;
+        return ERR_ANS_INNER_NON_SYSTEM_APP;
     }
 
     if (!AccessTokenHelper::CheckPermission(OHOS_PERMISSION_NOTIFICATION_CONTROLLER)) {
         ANS_LOGE("Check permission is false.");
-        return ERR_ANS_PERMISSION_DENIED;
+        return ERR_ANS_INNER_PERMISSION_DENIED;
     }
 
     auto submitResult = notificationSvrQueue_.SyncSubmit(std::bind([&]() {
@@ -283,23 +239,23 @@ ErrCode AdvancedNotificationService::GetActiveNotificationByFilter(
 {
     ANS_LOGD("called");
     sptr<NotificationBundleOption> bundle = GenerateValidBundleOption(bundleOption);
-    if (bundle == nullptr && userId != -1 && !bundleOption->GetBundleName().empty()) {
+    if (bundle == nullptr && bundleOption != nullptr && userId != -1 && !bundleOption->GetBundleName().empty()) {
         bundle = new (std::nothrow) NotificationBundleOption(bundleOption->GetBundleName(), 0);
     }
     if (bundle == nullptr) {
-        return ERR_ANS_INVALID_BUNDLE;
+        return ERR_ANS_INNER_INVALID_BUNDLE;
     }
     // get other bundle notification need controller permission
-    if (bundle->GetUid() != IPCSkeleton::GetCallingUid()) {
+    if (bundle->GetUid() != IPCSkeleton::GetCallingAppUid()) {
         ANS_LOGI_LIMIT("None-self call, uid: %{public}d, curUid: %{public}d.",
-            bundle->GetUid(), IPCSkeleton::GetCallingUid());
+            bundle->GetUid(), IPCSkeleton::GetCallingAppUid());
         if (!AccessTokenHelper::CheckPermission(OHOS_PERMISSION_NOTIFICATION_CONTROLLER)) {
             ANS_LOGE("Get live view by filter failed because check permission is false.");
-            return ERR_ANS_PERMISSION_DENIED;
+            return ERR_ANS_INNER_PERMISSION_DENIED;
         }
     }
 
-    ErrCode result = ERR_ANS_NOTIFICATION_NOT_EXISTS;
+    ErrCode result = ERR_ANS_INNER_NOTIFICATION_NOT_EXISTS;
     auto submitResult = notificationSvrQueue_.SyncSubmit(std::bind([&]() {
         ANS_LOGD("called");
 
@@ -335,10 +291,10 @@ ErrCode AdvancedNotificationService::GetNotificationParameters(
 
     sptr<NotificationBundleOption> bundleOption = GenerateBundleOption();
     if (bundleOption == nullptr) {
-        return ERR_ANS_INVALID_BUNDLE;
+        return ERR_ANS_INNER_INVALID_BUNDLE;
     }
 
-    ErrCode result = ERR_ANS_NOTIFICATION_NOT_EXISTS;
+    ErrCode result = ERR_ANS_INNER_NOTIFICATION_NOT_EXISTS;
     auto submitResult = notificationSvrQueue_.SyncSubmit(std::bind([&]() {
         result = QueryNotificationParameters(notificationId, label, bundleOption, parameters);
     }));
@@ -354,18 +310,23 @@ ErrCode AdvancedNotificationService::QueryNotificationParameters(
     ANS_LOGD("called");
 
     int32_t userId = -1;
-    OsAccountManagerHelper::GetInstance().GetOsAccountLocalIdFromUid(bundleOption->GetUid(), userId);
+    if (OsAccountManagerHelper::GetInstance().GetOsAccountLocalIdFromUid(bundleOption->GetUid(), userId) != ERR_OK ||
+        userId < 0) {
+        ANS_LOGE("Failed to get valid userId from uid, function: %{public}s, uid: %{public}d",
+            __FUNCTION__, bundleOption->GetUid());
+        return ERR_ANS_INNER_GET_ACTIVE_USER_FAILED;
+    }
     auto record = GetRecordFromNotificationList(
         notificationId, bundleOption->GetUid(), label, bundleOption->GetBundleName(), userId);
     if (record == nullptr || record->request == nullptr) {
         ANS_LOGE("Notification record not found");
-        return ERR_ANS_NOTIFICATION_NOT_EXISTS;
+        return ERR_ANS_INNER_NOTIFICATION_NOT_EXISTS;
     }
 
     parameters = new (std::nothrow) NotificationParameters();
     if (parameters == nullptr) {
         ANS_LOGE("Failed to create NotificationParameters");
-        return ERR_ANS_NO_MEMORY;
+        return ERR_ANS_INNER_NO_MEMORY;
     }
 
     return ExtractWantAgentInfo(record, parameters);
@@ -398,44 +359,54 @@ ErrCode AdvancedNotificationService::GetNotificationRequestByHashCode(
 {
     bool isSubsystem = AccessTokenHelper::VerifyNativeToken(IPCSkeleton::GetCallingTokenID());
     if (!isSubsystem && !AccessTokenHelper::IsSystemApp()) {
-        return ERR_ANS_NON_SYSTEM_APP;
+        return ERR_ANS_INNER_NON_SYSTEM_APP;
     }
 
     if (!AccessTokenHelper::CheckPermission(OHOS_PERMISSION_NOTIFICATION_CONTROLLER)) {
         ANS_LOGE("Check permission is false.");
-        return ERR_ANS_PERMISSION_DENIED;
+        return ERR_ANS_INNER_PERMISSION_DENIED;
     }
 
     auto submitResult = notificationSvrQueue_.SyncSubmit(std::bind([&]() {
         auto record = GetFromNotificationList(hashCode);
         if (record != nullptr) {
-            notificationRequest = record->request;
+            // Return a private copy, the record in notificationList_ is still being
+            // marshalled by other IPC threads and must not be modified here.
+            notificationRequest = BuildRequestWithUri(record->request);
         }
     }));
     ANS_COND_DO_ERR(submitResult != ERR_OK, return submitResult, "Get notifications by hashcode.");
     return ERR_OK;
 }
 
-ErrCode AdvancedNotificationService::GetUri(sptr<NotificationRequest> &request)
+sptr<NotificationRequest> AdvancedNotificationService::BuildRequestWithUri(
+    const sptr<NotificationRequest> &source)
 {
-    if (request == nullptr) {
+    if (source == nullptr) {
         ANS_LOGE("null request");
-        return ERROR_INTERNAL_ERROR;
+        return nullptr;
     }
 
-    auto additionalData = request->GetAdditionalData();
-    if (additionalData == nullptr) {
-        ANS_LOGE("null additionalData");
-        return ERROR_INTERNAL_ERROR;
+    sptr<NotificationRequest> request = new (std::nothrow) NotificationRequest(*source);
+    if (request == nullptr) {
+        ANS_LOGE("Failed to copy notification request");
+        return nullptr;
     }
-    additionalData = std::make_shared<AAFwk::WantParams>(*additionalData);
-    request->SetAdditionalData(additionalData);
+
+    auto sourceData = source->GetAdditionalData();
+    if (sourceData == nullptr) {
+        ANS_LOGE("null additionalData");
+        return request;
+    }
+    auto additionalData = std::make_shared<AAFwk::WantParams>(*sourceData);
     additionalData->SetParam(NOTIFICATION_MANAGER_WANTURI, AAFwk::String::Box(""));
+    // The additionalData is owned by the returned copy only, never share it with source.
+    request->SetAdditionalData(additionalData);
 
     std::shared_ptr<AbilityRuntime::WantAgent::WantAgent> wantAgent = request->GetWantAgent();
     if (!wantAgent) {
         ANS_LOGD("Failed to get wantAgent!");
-        return ERROR_INTERNAL_ERROR;
+        return request;
     }
 
     std::shared_ptr<AAFwk::Want> want = AbilityRuntime::WantAgent::WantAgentHelper::GetWantFromProxy(wantAgent);
@@ -446,15 +417,15 @@ ErrCode AdvancedNotificationService::GetUri(sptr<NotificationRequest> &request)
         ANS_LOGE("%{public}s", msg.c_str());
         HaMetaMessage message = HaMetaMessage(EventSceneId::SCENE_31, EventBranchId::BRANCH_0);
         NotificationAnalyticsUtil::ReportModifyEvent(
-            message.ErrorCode(ERROR_INTERNAL_ERROR).Message(msg.c_str()));
-        return ERROR_INTERNAL_ERROR;
+            message.ErrorCode(ERR_ANS_INNER_TASK_ERR).Message(msg.c_str()));
+        return request;
     }
 
     std::string uri = want->GetUri().ToString();
     if (!uri.empty()) {
         additionalData->SetParam(NOTIFICATION_MANAGER_WANTURI, AAFwk::String::Box(uri));
     }
-    return ERR_OK;
+    return request;
 }
 } // Notification
 } // OHOS

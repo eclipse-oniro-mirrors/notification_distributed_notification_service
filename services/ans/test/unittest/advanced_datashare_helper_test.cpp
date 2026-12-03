@@ -15,14 +15,30 @@
 
 #include "gtest/gtest.h"
 #include "advanced_aggregation_data_roaming_observer.h"
+#include "ans_service_errors.h"
 #define private public
 #include "advanced_datashare_helper.h"
+#include "ans_const_define.h"
 #undef private
 #include "mock_datashare.h"
+#include "os_account_manager.h"
 
 using namespace testing::ext;
 
 extern void MockGetSystemAbilityManager(bool mockRet);
+
+namespace OHOS {
+namespace AccountSA {
+// The real QueryActiveOsAccountIds depends on the device os_account service state,
+// which is not healthy on the x86 emulator. Mock it locally so Init() can enumerate
+// one active user deterministically (one user x six URIs = six observers).
+ErrCode OsAccountManager::QueryActiveOsAccountIds(std::vector<int32_t> &ids)
+{
+    ids = {100};
+    return ERR_OK;
+}
+}  // namespace AccountSA
+}  // namespace OHOS
 
 namespace OHOS {
 namespace Notification {
@@ -475,6 +491,679 @@ HWTEST_F(AdvancedDatashareHelperTest, OnUserSwitch_002, Function | SmallTest | L
     advancedDatashareHelper.OnUserSwitch(userId);
     
     EXPECT_EQ(advancedDatashareHelper.dataObservers_.size(), sizeAfterFirst);
+}
+
+/**
+ * @tc.name: QueryContact_EmptyPhoneNumber_0001
+ * @tc.desc: Test QueryContact with empty phoneNumber returns ERROR_QUERY_INFO_FAILED
+ * @tc.type: FUNC
+ * @tc.require: I00001
+ */
+HWTEST_F(AdvancedDatashareHelperTest, QueryContact_EmptyPhoneNumber_0001, Function | SmallTest | Level1)
+{
+    AdvancedDatashareHelper advancedDatashareHelper;
+    std::string uri = "datashare:///com.ohos.contactsdataability/contacts/contact_data?Proxy=true";
+    Uri contactUri(uri);
+    std::string phoneNumber = "";
+
+    int ret = advancedDatashareHelper.QueryContact(contactUri, phoneNumber, "6", "1", "true");
+    EXPECT_EQ(ret, -1);
+}
+
+/**
+ * @tc.name: GetIntelligentData_EmptyUri_0001
+ * @tc.desc: Test GetIntelligentData with empty uri returns empty string
+ * @tc.type: FUNC
+ * @tc.require: I00001
+ */
+HWTEST_F(AdvancedDatashareHelperTest, GetIntelligentData_EmptyUri_0001, Function | SmallTest | Level1)
+{
+    AdvancedDatashareHelper advancedDatashareHelper;
+    std::string result = advancedDatashareHelper.GetIntelligentData("", "key");
+    EXPECT_EQ(result, "");
+}
+
+/**
+ * @tc.name: GetIntelligentData_PathTraversal_0001
+ * @tc.desc: Test GetIntelligentData with uri containing ".." returns empty string
+ * @tc.type: FUNC
+ * @tc.require: I00001
+ */
+HWTEST_F(AdvancedDatashareHelperTest, GetIntelligentData_PathTraversal_0001, Function | SmallTest | Level1)
+{
+    AdvancedDatashareHelper advancedDatashareHelper;
+    std::string result = advancedDatashareHelper.GetIntelligentData("../etc/passwd", "key");
+    EXPECT_EQ(result, "");
+}
+
+/**
+ * @tc.name: GetIntelligentDataWithUserId_NegativeUserId_0001
+ * @tc.desc: Test GetIntelligentData(uri, key, userId) with negative userId returns empty string
+ * @tc.type: FUNC
+ * @tc.require: I00001
+ */
+HWTEST_F(AdvancedDatashareHelperTest, GetIntelligentDataWithUserId_NegativeUserId_0001,
+    Function | SmallTest | Level1)
+{
+    AdvancedDatashareHelper advancedDatashareHelper;
+    std::string result = advancedDatashareHelper.GetIntelligentData("intelligent", "key", -1);
+    EXPECT_EQ(result, "");
+}
+
+/**
+ * @tc.name: GetIntelligentDataWithUserId_ExceedMaxUserId_0001
+ * @tc.desc: Test GetIntelligentData(uri, key, userId) with userId exceeding MAX_USER_ID
+ * @tc.type: FUNC
+ * @tc.require: I00001
+ */
+HWTEST_F(AdvancedDatashareHelperTest, GetIntelligentDataWithUserId_ExceedMaxUserId_0001,
+    Function | SmallTest | Level1)
+{
+    AdvancedDatashareHelper advancedDatashareHelper;
+    std::string result = advancedDatashareHelper.GetIntelligentData("intelligent", "key", MAX_USER_ID + 1);
+    EXPECT_EQ(result, "");
+}
+
+/**
+ * @tc.name: GetIntelligentDataWithUserId_PathTraversal_0001
+ * @tc.desc: Test GetIntelligentData(uri, key, userId) with path traversal uri returns empty string
+ * @tc.type: FUNC
+ * @tc.require: I00001
+ */
+HWTEST_F(AdvancedDatashareHelperTest, GetIntelligentDataWithUserId_PathTraversal_0001,
+    Function | SmallTest | Level1)
+{
+    AdvancedDatashareHelper advancedDatashareHelper;
+    std::string result = advancedDatashareHelper.GetIntelligentData("../etc/passwd", "key", 100);
+    EXPECT_EQ(result, "");
+}
+
+/**
+ * @tc.name: GetIntelligentDataWithUserId_EmptyUri_0001
+ * @tc.desc: Test GetIntelligentData(uri, key, userId) with empty uri returns empty string
+ * @tc.type: FUNC
+ * @tc.require: I00001
+ */
+HWTEST_F(AdvancedDatashareHelperTest, GetIntelligentDataWithUserId_EmptyUri_0001,
+    Function | SmallTest | Level1)
+{
+    AdvancedDatashareHelper advancedDatashareHelper;
+    std::string result = advancedDatashareHelper.GetIntelligentData("", "key", 100);
+    EXPECT_EQ(result, "");
+}
+
+/**
+ * @tc.name: GetIntelligentDataWithUserId_LeadingSlashUri_0001
+ * @tc.desc: Test GetIntelligentData(uri, key, userId) with leading slash uri returns empty string
+ * @tc.type: FUNC
+ * @tc.require: I00001
+ */
+HWTEST_F(AdvancedDatashareHelperTest, GetIntelligentDataWithUserId_LeadingSlashUri_0001,
+    Function | SmallTest | Level1)
+{
+    AdvancedDatashareHelper advancedDatashareHelper;
+    std::string result = advancedDatashareHelper.GetIntelligentData("/intelligent", "key", 100);
+    EXPECT_EQ(result, "");
+}
+
+/**
+ * @tc.name: GetIntelligentDataWithUserId_QuerySuccess_0001
+ * @tc.desc: Test GetIntelligentData(uri, key, userId) with successful query returns value plus userId
+ * @tc.type: FUNC
+ * @tc.require: I00001
+ */
+HWTEST_F(AdvancedDatashareHelperTest, GetIntelligentDataWithUserId_QuerySuccess_0001,
+    Function | SmallTest | Level1)
+{
+    MockGetSystemAbilityManager(false);
+    AdvancedDatashareHelper::SetIsDataShareReady(true);
+    MockGetStringValue("value");
+    AdvancedDatashareHelper advancedDatashareHelper;
+    std::string result = advancedDatashareHelper.GetIntelligentData("intelligent", "key", 100);
+    EXPECT_EQ(result, "value100");
+}
+
+/**
+ * @tc.name: GetIntelligentDataWithUserId_QueryFail_0001
+ * @tc.desc: Test GetIntelligentData(uri, key, userId) with failed query returns empty string
+ * @tc.type: FUNC
+ * @tc.require: I00001
+ */
+HWTEST_F(AdvancedDatashareHelperTest, GetIntelligentDataWithUserId_QueryFail_0001,
+    Function | SmallTest | Level1)
+{
+    MockGetSystemAbilityManager(false);
+    AdvancedDatashareHelper::SetIsDataShareReady(false);
+    AdvancedDatashareHelper advancedDatashareHelper;
+    std::string result = advancedDatashareHelper.GetIntelligentData("intelligent", "key", 100);
+    EXPECT_EQ(result, "");
+    AdvancedDatashareHelper::SetIsDataShareReady(true);
+}
+
+/**
+ * @tc.name: QueryByDataShare_GetColumnIndexFailed_0001
+ * @tc.desc: Test QueryByDataShare returns false when GetColumnIndex fails
+ * @tc.type: FUNC
+ * @tc.require: I00001
+ */
+HWTEST_F(AdvancedDatashareHelperTest, QueryByDataShare_GetColumnIndexFailed_0001,
+    Function | SmallTest | Level1)
+{
+    MockGetSystemAbilityManager(false);
+    AdvancedDatashareHelper::SetIsDataShareReady(true);
+    AdvancedDatashareHelper advancedDatashareHelper;
+    Uri uri("datashare:///com.ohos.contactsdataability/contacts/contact_data?Proxy=true");
+    std::string value;
+
+    MockGetColumnIndex(-1, 0); // GetColumnIndex returns failure
+    bool ret = advancedDatashareHelper.QueryByDataShare(uri, "key", value);
+    EXPECT_EQ(ret, false);
+
+    MockGetColumnIndex(0, -1); // columnIndex < 0
+    ret = advancedDatashareHelper.QueryByDataShare(uri, "key", value);
+    EXPECT_EQ(ret, false);
+    MockGetColumnIndex(0, 0); // reset to default for subsequent tests
+}
+
+/**
+ * @tc.name: QueryByDataShare_GetStringFailed_0001
+ * @tc.desc: Test QueryByDataShare returns false when GetString fails
+ * @tc.type: FUNC
+ * @tc.require: I00001
+ */
+HWTEST_F(AdvancedDatashareHelperTest, QueryByDataShare_GetStringFailed_0001,
+    Function | SmallTest | Level1)
+{
+    MockGetSystemAbilityManager(false);
+    AdvancedDatashareHelper::SetIsDataShareReady(true);
+    AdvancedDatashareHelper advancedDatashareHelper;
+    Uri uri("datashare:///com.ohos.contactsdataability/contacts/contact_data?Proxy=true");
+    std::string value;
+
+    MockGetStringRet(-1); // GetString returns failure
+    bool ret = advancedDatashareHelper.QueryByDataShare(uri, "key", value);
+    EXPECT_EQ(ret, false);
+    MockGetStringRet(0); // reset to default for subsequent tests
+}
+
+/**
+ * @tc.name: DealWithContactResult_FavoriteGetColumnIndexFailed_0001
+ * @tc.desc: Test dealWithContactResult(FAVORITE policy) returns false when GetColumnIndex fails
+ * @tc.type: FUNC
+ * @tc.require: I00001
+ */
+HWTEST_F(AdvancedDatashareHelperTest, DealWithContactResult_FavoriteGetColumnIndexFailed_0001,
+    Function | SmallTest | Level1)
+{
+    AdvancedDatashareHelper advancedDatashareHelper;
+    std::shared_ptr<DataShare::DataShareResultSet> resultSet = CreateMockDataShareResultSet();
+
+    MockGetColumnIndex(-1, 0); // GetColumnIndex returns failure
+    // ALLOW_FAVORITE_CONTACTS(4) policy: GetColumnIndex break leaves isNoNeedSilent false
+    bool ret = advancedDatashareHelper.dealWithContactResult(resultSet, "4");
+    EXPECT_EQ(ret, false);
+    MockGetColumnIndex(0, 0); // reset to default for subsequent tests
+}
+
+/**
+ * @tc.name: DealWithContactResult_FocusModeGetColumnIndexFailed_0001
+ * @tc.desc: Test dealWithContactResult(FOCUS_MODE_LIST policy) returns false when GetColumnIndex fails
+ * @tc.type: FUNC
+ * @tc.require: I00001
+ */
+HWTEST_F(AdvancedDatashareHelperTest, DealWithContactResult_FocusModeGetColumnIndexFailed_0001,
+    Function | SmallTest | Level1)
+{
+    AdvancedDatashareHelper advancedDatashareHelper;
+    std::shared_ptr<DataShare::DataShareResultSet> resultSet = CreateMockDataShareResultSet();
+
+    MockGetColumnIndex(-1, 0); // GetColumnIndex returns failure
+    // ALLOW_SPECIFIED_CONTACTS(5) policy: GetColumnIndex break leaves isNoNeedSilent false
+    bool ret = advancedDatashareHelper.dealWithContactResult(resultSet, "5");
+    EXPECT_EQ(ret, false);
+    MockGetColumnIndex(0, 0); // reset to default for subsequent tests
+}
+
+/**
+ * @tc.name: DealWithContactResult_ContactPolicyValues_0001
+ * @tc.desc: Test dealWithContactResult with focus mode list values 0/1/2
+ * @tc.type: FUNC
+ * @tc.require: I00001
+ */
+HWTEST_F(AdvancedDatashareHelperTest, DealWithContactResult_ContactPolicyValues_0001,
+    Function | SmallTest | Level1)
+{
+    AdvancedDatashareHelper advancedDatashareHelper;
+    std::shared_ptr<DataShare::DataShareResultSet> resultSet = CreateMockDataShareResultSet();
+    MockGoToGetNextRow(-1); // single row, stop after first iteration
+
+    MockGetStringValue("0"); // focus_mode_list[0] == '0' -> not allowed
+    bool ret = advancedDatashareHelper.dealWithContactResult(resultSet, "5");
+    EXPECT_EQ(ret, false);
+
+    MockGetStringValue("1"); // focus_mode_list[0] == '1' -> allowed, break
+    ret = advancedDatashareHelper.dealWithContactResult(resultSet, "5");
+    EXPECT_EQ(ret, true);
+
+    MockGetStringValue("2"); // focus_mode_list[0] == '2' -> not allowed, break
+    ret = advancedDatashareHelper.dealWithContactResult(resultSet, "5");
+    EXPECT_EQ(ret, false);
+
+    MockGetStringValue(""); // empty focus_mode_list -> not allowed
+    ret = advancedDatashareHelper.dealWithContactResult(resultSet, "5");
+    EXPECT_EQ(ret, false);
+    MockGoToGetNextRow(0); // reset to default for subsequent tests
+}
+
+/**
+ * @tc.name: SetPhoneNumQueryConditionExact_001
+ * @tc.desc: Test SetPhoneNumQueryConditionExact with normal phone number
+ * @tc.type: FUNC
+ * @tc.require: issueI00001
+ */
+HWTEST_F(AdvancedDatashareHelperTest, SetPhoneNumQueryConditionExact_001, Function | SmallTest | Level1)
+{
+    AdvancedDatashareHelper advancedDatashareHelper;
+    DataShare::DataSharePredicates predicates;
+    std::string phoneNumber = "13800138000";
+
+    advancedDatashareHelper.SetPhoneNumQueryConditionExact(predicates, phoneNumber);
+    SUCCEED();
+}
+
+/**
+ * @tc.name: SetPhoneNumQueryConditionExact_002
+ * @tc.desc: Test SetPhoneNumQueryConditionExact with short phone number
+ * @tc.type: FUNC
+ * @tc.require: issueI00001
+ */
+HWTEST_F(AdvancedDatashareHelperTest, SetPhoneNumQueryConditionExact_002, Function | SmallTest | Level1)
+{
+    AdvancedDatashareHelper advancedDatashareHelper;
+    DataShare::DataSharePredicates predicates;
+    std::string phoneNumber = "1111";
+
+    advancedDatashareHelper.SetPhoneNumQueryConditionExact(predicates, phoneNumber);
+    SUCCEED();
+}
+
+/**
+ * @tc.name: QueryContactInnerExact_001
+ * @tc.desc: Test QueryContactInnerExact returns error when resultSet is null
+ * @tc.type: FUNC
+ * @tc.require: issueI00001
+ */
+HWTEST_F(AdvancedDatashareHelperTest, QueryContactInnerExact_001, Function | SmallTest | Level1)
+{
+    MockGetSystemAbilityManager(false);
+    MockIsFailedToCreateDataShareHelper(true);
+    MockIsFailedGoToFirstRow(0);
+
+    AdvancedDatashareHelper advancedDatashareHelper;
+    std::string uri = "datashare:///com.ohos.contactsdataability/contacts/contact_data?Proxy=true";
+    Uri contactUri(uri);
+    std::string phoneNumber = "11111111111";
+
+    int ret = advancedDatashareHelper.QueryContactInnerExact(
+        contactUri, phoneNumber, "6", "1", "true");
+    EXPECT_EQ(ret, -1);
+}
+
+/**
+ * @tc.name: QueryContactInnerExact_002
+ * @tc.desc: Test QueryContactInnerExact with rowCount 0 and FORBID_SPECIFIED_CONTACTS policy
+ * @tc.type: FUNC
+ * @tc.require: issueI00001
+ */
+HWTEST_F(AdvancedDatashareHelperTest, QueryContactInnerExact_002, Function | SmallTest | Level1)
+{
+    MockGetSystemAbilityManager(false);
+    MockSetRowCount(0);
+    MockIsFailedToCreateDataShareHelper(false);
+    MockIsFailedGoToFirstRow(0);
+
+    AdvancedDatashareHelper advancedDatashareHelper;
+    std::string uri = "datashare:///com.ohos.contactsdataability/contacts/contact_data?Proxy=true";
+    Uri contactUri(uri);
+    std::string phoneNumber = "11111111111";
+    AdvancedDatashareHelper::SetIsDataShareReady(true);
+
+    int ret = advancedDatashareHelper.QueryContactInnerExact(
+        contactUri, phoneNumber, "6", "1", "true");
+    EXPECT_EQ(ret, 1);
+}
+
+/**
+ * @tc.name: QueryContactInnerExact_003
+ * @tc.desc: Test QueryContactInnerExact with rowCount 0 and non-forbid policy
+ * @tc.type: FUNC
+ * @tc.require: issueI00001
+ */
+HWTEST_F(AdvancedDatashareHelperTest, QueryContactInnerExact_003, Function | SmallTest | Level1)
+{
+    MockGetSystemAbilityManager(false);
+    MockSetRowCount(0);
+    MockIsFailedToCreateDataShareHelper(false);
+    MockIsFailedGoToFirstRow(0);
+
+    AdvancedDatashareHelper advancedDatashareHelper;
+    std::string uri = "datashare:///com.ohos.contactsdataability/contacts/contact_data?Proxy=true";
+    Uri contactUri(uri);
+    std::string phoneNumber = "11111111111";
+    AdvancedDatashareHelper::SetIsDataShareReady(true);
+
+    int ret = advancedDatashareHelper.QueryContactInnerExact(
+        contactUri, phoneNumber, "5", "1", "true");
+    EXPECT_EQ(ret, 0);
+}
+
+/**
+ * @tc.name: QueryContactInnerExact_004
+ * @tc.desc: Test QueryContactInnerExact with row found and whitelist contact
+ * @tc.type: FUNC
+ * @tc.require: issueI00001
+ */
+HWTEST_F(AdvancedDatashareHelperTest, QueryContactInnerExact_004, Function | SmallTest | Level1)
+{
+    std::string str = "1";
+    MockGetStringValue(str);
+    MockGetSystemAbilityManager(false);
+    MockIsFailedToQueryDataShareResultSet(false);
+    MockIsFailedToCreateDataShareHelper(false);
+    MockSetRowCount(1);
+    MockGoToGetNextRow(-1);
+    MockIsFailedGoToFirstRow(0);
+
+    AdvancedDatashareHelper advancedDatashareHelper;
+    std::string uri = advancedDatashareHelper.GetFocusModeRepeatCallUri(0);
+    Uri contactUri(uri);
+    std::string phoneNumber = "1111";
+    AdvancedDatashareHelper::SetIsDataShareReady(true);
+
+    int ret = advancedDatashareHelper.QueryContactInnerExact(
+        contactUri, phoneNumber, "5", "1", "true");
+    EXPECT_EQ(ret, 1);
+}
+
+/**
+ * @tc.name: QueryContactInnerExact_005
+ * @tc.desc: Test QueryContactInnerExact with row found but not in whitelist
+ * @tc.type: FUNC
+ * @tc.require: issueI00001
+ */
+HWTEST_F(AdvancedDatashareHelperTest, QueryContactInnerExact_005, Function | SmallTest | Level1)
+{
+    std::string str = "0";
+    MockGetStringValue(str);
+    MockGetSystemAbilityManager(false);
+    MockIsFailedToQueryDataShareResultSet(false);
+    MockIsFailedToCreateDataShareHelper(false);
+    MockSetRowCount(1);
+    MockGoToGetNextRow(-1);
+    MockIsFailedGoToFirstRow(0);
+
+    AdvancedDatashareHelper advancedDatashareHelper;
+    std::string uri = advancedDatashareHelper.GetFocusModeRepeatCallUri(0);
+    Uri contactUri(uri);
+    std::string phoneNumber = "1111";
+    AdvancedDatashareHelper::SetIsDataShareReady(true);
+
+    int ret = advancedDatashareHelper.QueryContactInnerExact(
+        contactUri, phoneNumber, "5", "1", "true");
+    EXPECT_EQ(ret, 0);
+}
+
+/**
+ * @tc.name: QueryContactInnerExact_006
+ * @tc.desc: Test QueryContactInnerExact when GoToFirstRow fails
+ * @tc.type: FUNC
+ * @tc.require: issueI00001
+ */
+HWTEST_F(AdvancedDatashareHelperTest, QueryContactInnerExact_006, Function | SmallTest | Level1)
+{
+    MockGetSystemAbilityManager(false);
+    MockIsFailedToQueryDataShareResultSet(false);
+    MockIsFailedToCreateDataShareHelper(false);
+    MockSetRowCount(1);
+    MockIsFailedGoToFirstRow(1);
+
+    AdvancedDatashareHelper advancedDatashareHelper;
+    std::string uri = "datashare:///com.ohos.contactsdataability/contacts/contact_data?Proxy=true";
+    Uri contactUri(uri);
+    std::string phoneNumber = "11111111111";
+    AdvancedDatashareHelper::SetIsDataShareReady(true);
+
+    int ret = advancedDatashareHelper.QueryContactInnerExact(
+        contactUri, phoneNumber, "4", "1", "true");
+    EXPECT_EQ(ret, 0);
+}
+
+/**
+ * @tc.name: QueryContactInnerExact_007
+ * @tc.desc: Test QueryContactInnerExact with valid userId
+ * @tc.type: FUNC
+ * @tc.require: issueI00001
+ */
+HWTEST_F(AdvancedDatashareHelperTest, QueryContactInnerExact_007, Function | SmallTest | Level1)
+{
+    MockGetSystemAbilityManager(false);
+    MockSetRowCount(0);
+    MockIsFailedToCreateDataShareHelper(false);
+    MockIsFailedGoToFirstRow(0);
+
+    AdvancedDatashareHelper advancedDatashareHelper;
+    std::string uri = "datashare:///com.ohos.contactsdataability/contacts/contact_data?Proxy=true";
+    Uri contactUri(uri);
+    std::string phoneNumber = "11111111111";
+    int32_t userId = 100;
+    AdvancedDatashareHelper::SetIsDataShareReady(true);
+
+    int ret = advancedDatashareHelper.QueryContactInnerExact(
+        contactUri, phoneNumber, "6", "1", "true", userId);
+    EXPECT_EQ(ret, 1);
+}
+
+/**
+ * @tc.name: QueryContactInnerExact_008
+ * @tc.desc: Test QueryContactInnerExact with intelligent scene and blacklist contact
+ * @tc.type: FUNC
+ * @tc.require: issueI00001
+ */
+HWTEST_F(AdvancedDatashareHelperTest, QueryContactInnerExact_008, Function | SmallTest | Level1)
+{
+    std::string str = "2";
+    MockGetStringValue(str);
+    MockGetSystemAbilityManager(false);
+    MockIsFailedToQueryDataShareResultSet(false);
+    MockIsFailedToCreateDataShareHelper(false);
+    MockSetRowCount(1);
+    MockGoToGetNextRow(-1);
+    MockIsFailedGoToFirstRow(0);
+
+    AdvancedDatashareHelper advancedDatashareHelper;
+    std::string uri = advancedDatashareHelper.GetFocusModeRepeatCallUri(0);
+    Uri contactUri(uri);
+    std::string phoneNumber = "1111";
+    AdvancedDatashareHelper::SetIsDataShareReady(true);
+
+    int ret = advancedDatashareHelper.QueryContactInnerExact(
+        contactUri, phoneNumber, "5", "1", "true");
+    EXPECT_EQ(ret, 0);
+}
+
+/**
+ * @tc.name: QueryContactExact_001
+ * @tc.desc: Test QueryContact returns error when user does not exist
+ * @tc.type: FUNC
+ * @tc.require: issueI00001
+ */
+HWTEST_F(AdvancedDatashareHelperTest, QueryContactExact_001, Function | SmallTest | Level1)
+{
+    MockGetSystemAbilityManager(false);
+    AdvancedDatashareHelper advancedDatashareHelper;
+    std::string uri = "datashare:///com.ohos.contactsdataability/contacts/contact_data?Proxy=true";
+    Uri contactUri(uri);
+    std::string phoneNumber = "11111111111";
+    int32_t userId = 1099;
+
+    int ret = advancedDatashareHelper.QueryContact(
+        contactUri, phoneNumber, "6", "1", "true", userId);
+    EXPECT_EQ(ret, ERR_ANS_INNER_GET_ACTIVE_USER_FAILED);
+}
+
+/**
+ * @tc.name: QueryContactExact_002
+ * @tc.desc: Test QueryContact routes to QueryContactInnerExact without telephony cust wrapper
+ * @tc.type: FUNC
+ * @tc.require: issueI00001
+ */
+HWTEST_F(AdvancedDatashareHelperTest, QueryContactExact_002, Function | SmallTest | Level1)
+{
+    MockGetSystemAbilityManager(false);
+    MockSetRowCount(0);
+    MockIsFailedToCreateDataShareHelper(false);
+    MockIsFailedGoToFirstRow(0);
+
+    AdvancedDatashareHelper advancedDatashareHelper;
+    std::string uri = "datashare:///com.ohos.contactsdataability/contacts/contact_data?Proxy=true";
+    Uri contactUri(uri);
+    std::string phoneNumber = "11111111111";
+    AdvancedDatashareHelper::SetIsDataShareReady(true);
+
+    int ret = advancedDatashareHelper.QueryContact(
+        contactUri, phoneNumber, "6", "1", "true");
+    EXPECT_EQ(ret, 1);
+}
+
+/**
+ * @tc.name: QueryContactExact_003
+ * @tc.desc: Test QueryContact with userId routes to QueryContactInnerExact
+ * @tc.type: FUNC
+ * @tc.require: issueI00001
+ */
+HWTEST_F(AdvancedDatashareHelperTest, QueryContactExact_003, Function | SmallTest | Level1)
+{
+    MockGetSystemAbilityManager(false);
+    MockSetRowCount(0);
+    MockIsFailedToCreateDataShareHelper(false);
+    MockIsFailedGoToFirstRow(0);
+
+    AdvancedDatashareHelper advancedDatashareHelper;
+    std::string uri = "datashare:///com.ohos.contactsdataability/contacts/contact_data?Proxy=true";
+    Uri contactUri(uri);
+    std::string phoneNumber = "11111111111";
+    int32_t userId = 100;
+    AdvancedDatashareHelper::SetIsDataShareReady(true);
+
+    int ret = advancedDatashareHelper.QueryContact(
+        contactUri, phoneNumber, "6", "1", "true", userId);
+    EXPECT_EQ(ret, 1);
+}
+
+/**
+ * @tc.name: GetContactResultSetInnerExact_001
+ * @tc.desc: Test GetContactResultSetInner uses exact phone query for contact uri
+ * @tc.type: FUNC
+ * @tc.require: issueI00001
+ */
+HWTEST_F(AdvancedDatashareHelperTest, GetContactResultSetInnerExact_001, Function | SmallTest | Level1)
+{
+    MockGetSystemAbilityManager(false);
+    MockIsFailedToCreateDataShareHelper(false);
+    MockIsFailedToQueryDataShareResultSet(false);
+    MockSetRowCount(1);
+    MockIsFailedGoToFirstRow(0);
+
+    AdvancedDatashareHelper advancedDatashareHelper;
+    std::string uri = "datashare:///com.ohos.contactsdataability/contacts/contact_data?Proxy=true";
+    Uri contactUri(uri);
+    std::string phoneNumber = "13800138000";
+    AdvancedDatashareHelper::SetIsDataShareReady(true);
+
+    auto resultSet = advancedDatashareHelper.GetContactResultSetInner(
+        contactUri, phoneNumber, "4", "1", "false");
+    EXPECT_NE(resultSet, nullptr);
+}
+
+/**
+ * @tc.name: GetContactResultSetInnerExact_002
+ * @tc.desc: Test GetContactResultSetInner uses exact phone query for intelligent scene
+ * @tc.type: FUNC
+ * @tc.require: issueI00001
+ */
+HWTEST_F(AdvancedDatashareHelperTest, GetContactResultSetInnerExact_002, Function | SmallTest | Level1)
+{
+    MockGetSystemAbilityManager(false);
+    MockIsFailedToCreateDataShareHelper(false);
+    MockIsFailedToQueryDataShareResultSet(false);
+    MockSetRowCount(1);
+    MockIsFailedGoToFirstRow(0);
+
+    AdvancedDatashareHelper advancedDatashareHelper;
+    std::string uri = advancedDatashareHelper.GetFocusModeRepeatCallUri(0);
+    Uri contactUri(uri);
+    std::string phoneNumber = "13800138000";
+    AdvancedDatashareHelper::SetIsDataShareReady(true);
+
+    auto resultSet = advancedDatashareHelper.GetContactResultSetInner(
+        contactUri, phoneNumber, "5", "1", "true");
+    EXPECT_NE(resultSet, nullptr);
+}
+
+/**
+ * @tc.name: GetContactResultSetInnerExact_003
+ * @tc.desc: Test GetContactResultSetInner returns null when helper creation fails
+ * @tc.type: FUNC
+ * @tc.require: issueI00001
+ */
+HWTEST_F(AdvancedDatashareHelperTest, GetContactResultSetInnerExact_003, Function | SmallTest | Level1)
+{
+    MockGetSystemAbilityManager(false);
+    MockIsFailedToCreateDataShareHelper(true);
+
+    AdvancedDatashareHelper advancedDatashareHelper;
+    std::string uri = "datashare:///com.ohos.contactsdataability/contacts/contact_data?Proxy=true";
+    Uri contactUri(uri);
+    std::string phoneNumber = "13800138000";
+
+    auto resultSet = advancedDatashareHelper.GetContactResultSetInner(
+        contactUri, phoneNumber, "4", "1", "false");
+    EXPECT_EQ(resultSet, nullptr);
+    // Restore the default value, otherwise the global mock flag stays true and
+    // pollutes all test cases running after this one (dataShareHelper nullptr).
+    MockIsFailedToCreateDataShareHelper(false);
+}
+
+/**
+ * @tc.name: SetPhoneNumQueryCondition_001
+ * @tc.desc: Test SetPhoneNumQueryCondition with long phone number
+ * @tc.type: FUNC
+ * @tc.require: issueI00001
+ */
+HWTEST_F(AdvancedDatashareHelperTest, SetPhoneNumQueryCondition_001, Function | SmallTest | Level1)
+{
+    AdvancedDatashareHelper advancedDatashareHelper;
+    DataShare::DataSharePredicates predicates;
+    std::string phoneNumber = "13800138000";
+
+    advancedDatashareHelper.SetPhoneNumQueryCondition(predicates, phoneNumber);
+    SUCCEED();
+}
+
+/**
+ * @tc.name: SetPhoneNumQueryCondition_002
+ * @tc.desc: Test SetPhoneNumQueryCondition with short phone number
+ * @tc.type: FUNC
+ * @tc.require: issueI00001
+ */
+HWTEST_F(AdvancedDatashareHelperTest, SetPhoneNumQueryCondition_002, Function | SmallTest | Level1)
+{
+    AdvancedDatashareHelper advancedDatashareHelper;
+    DataShare::DataSharePredicates predicates;
+    std::string phoneNumber = "1111";
+
+    advancedDatashareHelper.SetPhoneNumQueryCondition(predicates, phoneNumber);
+    SUCCEED();
 }
 
 }

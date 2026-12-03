@@ -15,11 +15,14 @@
 
 #include "napi_display_badge.h"
 
+#include "ans_service_errors.h"
 #include "ans_inner_errors.h"
+#include "ans_notification.h"
 #include "display_badge.h"
 
 namespace OHOS {
 namespace NotificationNapi {
+using OHOS::Notification::AnsNotification;
 const int32_t SET_BADGE_NUMBER_MAX_PARA = 2;
 const int32_t SET_BADGE_NUMBER_MIN_PARA = 1;
 const int32_t SET_BADGE_NUMBER_BY_BUNDLE_PARA = 2;
@@ -29,14 +32,14 @@ napi_value NapiDisplayBadge(napi_env env, napi_callback_info info)
     ANS_LOGD("called");
     EnableBadgeParams params {};
     if (ParseParameters(env, info, params) == nullptr) {
-        Common::NapiThrow(env, ERROR_PARAM_INVALID);
+        Common::NapiThrow(env, ERR_ANS_INNER_INVALID_PARAM);
         return Common::NapiGetUndefined(env);
     }
 
     AsyncCallbackInfoEnableBadge *asynccallbackinfo =
         new (std::nothrow) AsyncCallbackInfoEnableBadge {.env = env, .asyncWork = nullptr, .params = params};
     if (!asynccallbackinfo) {
-        Common::NapiThrow(env, ERROR_INTERNAL_ERROR);
+        Common::NapiThrow(env, ERR_ANS_INNER_TASK_ERR);
         return Common::JSParaError(env, params.callback);
     }
     napi_value promise = nullptr;
@@ -45,16 +48,16 @@ napi_value NapiDisplayBadge(napi_env env, napi_callback_info info)
     napi_value resourceName = nullptr;
     napi_create_string_latin1(env, "DisplayBadge", NAPI_AUTO_LENGTH, &resourceName);
     // Asynchronous function call
-    napi_create_async_work(env,
+    napi_status status = napi_create_async_work(env,
         nullptr,
         resourceName,
         [](napi_env env, void *data) {
             ANS_LOGD("NapiDisplayBadge work excute.");
             AsyncCallbackInfoEnableBadge *asynccallbackinfo = static_cast<AsyncCallbackInfoEnableBadge *>(data);
             if (asynccallbackinfo) {
-                
-                asynccallbackinfo->info.errorCode = NotificationHelper::SetShowBadgeEnabledForBundle(
-                    asynccallbackinfo->params.option, asynccallbackinfo->params.enable);
+                asynccallbackinfo->info.errorCode =
+                    AnsNotification::GetInstance()->SetShowBadgeEnabledForBundle(
+                        asynccallbackinfo->params.option, asynccallbackinfo->params.enable);
                 ANS_LOGI("displayBadge bundle=%{public}s uid=%{public}d enable=%{public}d code=%{public}d",
                     asynccallbackinfo->params.option.GetBundleName().c_str(),
                     asynccallbackinfo->params.option.GetUid(),
@@ -78,11 +81,35 @@ napi_value NapiDisplayBadge(napi_env env, napi_callback_info info)
         },
         (void *)asynccallbackinfo,
         &asynccallbackinfo->asyncWork);
+    if (status != napi_ok) {
+        ANS_LOGE("Create DisplayBadge async work failed.");
+        asynccallbackinfo->info.errorCode = ERR_ANS_INNER_TASK_ERR;
+        Common::CreateReturnValue(env, asynccallbackinfo->info, Common::NapiGetNull(env));
+        bool isCallback = asynccallbackinfo->info.isCallback;
+        if (asynccallbackinfo->info.callback != nullptr) {
+            napi_delete_reference(env, asynccallbackinfo->info.callback);
+        }
+        delete asynccallbackinfo;
+        asynccallbackinfo = nullptr;
+        return isCallback ? Common::NapiGetNull(env) : promise;
+    }
 
-    bool isCallback = asynccallbackinfo->info.isCallback;
-    napi_queue_async_work_with_qos(env, asynccallbackinfo->asyncWork, napi_qos_user_initiated);
+    status = napi_queue_async_work_with_qos(env, asynccallbackinfo->asyncWork, napi_qos_user_initiated);
+    if (status != napi_ok) {
+        ANS_LOGE("Queue DisplayBadge async work failed.");
+        asynccallbackinfo->info.errorCode = ERR_ANS_INNER_TASK_ERR;
+        Common::CreateReturnValue(env, asynccallbackinfo->info, Common::NapiGetNull(env));
+        bool isCallback = asynccallbackinfo->info.isCallback;
+        if (asynccallbackinfo->info.callback != nullptr) {
+            napi_delete_reference(env, asynccallbackinfo->info.callback);
+        }
+        napi_delete_async_work(env, asynccallbackinfo->asyncWork);
+        delete asynccallbackinfo;
+        asynccallbackinfo = nullptr;
+        return isCallback ? Common::NapiGetNull(env) : promise;
+    }
 
-    if (isCallback) {
+    if (asynccallbackinfo->info.isCallback) {
         ANS_LOGD("null isCallback");
         return Common::NapiGetNull(env);
     } else {
@@ -117,14 +144,14 @@ napi_value NapiIsBadgeDisplayed(napi_env env, napi_callback_info info)
     IsDisplayBadgeParams params {};
     if (ParseParameters(env, info, params) == nullptr) {
         ANS_LOGE("Failed to parse params!");
-        Common::NapiThrow(env, ERROR_PARAM_INVALID);
+        Common::NapiThrow(env, ERR_ANS_INNER_INVALID_PARAM);
         return Common::NapiGetUndefined(env);
     }
 
     AsyncCallbackInfoIsDisplayBadge *asynccallbackinfo =
         new (std::nothrow) AsyncCallbackInfoIsDisplayBadge {.env = env, .asyncWork = nullptr, .params = params};
     if (!asynccallbackinfo) {
-        Common::NapiThrow(env, ERROR_INTERNAL_ERROR);
+        Common::NapiThrow(env, ERR_ANS_INNER_TASK_ERR);
         return Common::JSParaError(env, params.callback);
     }
     napi_value promise = nullptr;
@@ -133,7 +160,7 @@ napi_value NapiIsBadgeDisplayed(napi_env env, napi_callback_info info)
     napi_value resourceName = nullptr;
     napi_create_string_latin1(env, "IsBadgeDisplayed", NAPI_AUTO_LENGTH, &resourceName);
     // Asynchronous function call
-    napi_create_async_work(env,
+    napi_status status = napi_create_async_work(env,
         nullptr,
         resourceName,
         [](napi_env env, void *data) {
@@ -141,15 +168,17 @@ napi_value NapiIsBadgeDisplayed(napi_env env, napi_callback_info info)
             AsyncCallbackInfoIsDisplayBadge *asynccallbackinfo = static_cast<AsyncCallbackInfoIsDisplayBadge *>(data);
             if (asynccallbackinfo) {
                 if (asynccallbackinfo->params.hasBundleOption) {
-                    asynccallbackinfo->info.errorCode = NotificationHelper::GetShowBadgeEnabledForBundle(
-                        asynccallbackinfo->params.option, asynccallbackinfo->enabled);
+                    asynccallbackinfo->info.errorCode =
+                        AnsNotification::GetInstance()->GetShowBadgeEnabledForBundle(
+                            asynccallbackinfo->params.option, asynccallbackinfo->enabled);
                     ANS_LOGI("get badgeEnabled bundle:%{public}s,uid:%{public}d,code:%{public}d,enabled:%{public}d",
                         asynccallbackinfo->params.option.GetBundleName().c_str(),
                         asynccallbackinfo->params.option.GetUid(),
                         asynccallbackinfo->info.errorCode, asynccallbackinfo->enabled);
                 } else {
-                    asynccallbackinfo->info.errorCode = NotificationHelper::GetShowBadgeEnabled(
-                        asynccallbackinfo->enabled);
+                    asynccallbackinfo->info.errorCode =
+                        AnsNotification::GetInstance()->GetShowBadgeEnabled(
+                            asynccallbackinfo->enabled);
                     ANS_LOGI("get badgeEnabled code:%{public}d,enabled:%{public}d",
                         asynccallbackinfo->info.errorCode, asynccallbackinfo->enabled);
                 }
@@ -158,11 +187,35 @@ napi_value NapiIsBadgeDisplayed(napi_env env, napi_callback_info info)
         AsyncCompleteCallbackNapiIsBadgeDisplayed,
         (void *)asynccallbackinfo,
         &asynccallbackinfo->asyncWork);
+    if (status != napi_ok) {
+        ANS_LOGE("Create IsBadgeDisplayed async work failed.");
+        asynccallbackinfo->info.errorCode = ERR_ANS_INNER_TASK_ERR;
+        Common::CreateReturnValue(env, asynccallbackinfo->info, Common::NapiGetNull(env));
+        bool isCallback = asynccallbackinfo->info.isCallback;
+        if (asynccallbackinfo->info.callback != nullptr) {
+            napi_delete_reference(env, asynccallbackinfo->info.callback);
+        }
+        delete asynccallbackinfo;
+        asynccallbackinfo = nullptr;
+        return isCallback ? Common::NapiGetNull(env) : promise;
+    }
 
-    bool isCallback = asynccallbackinfo->info.isCallback;
-    napi_queue_async_work_with_qos(env, asynccallbackinfo->asyncWork, napi_qos_user_initiated);
+    status = napi_queue_async_work_with_qos(env, asynccallbackinfo->asyncWork, napi_qos_user_initiated);
+    if (status != napi_ok) {
+        ANS_LOGE("Queue IsBadgeDisplayed async work failed.");
+        asynccallbackinfo->info.errorCode = ERR_ANS_INNER_TASK_ERR;
+        Common::CreateReturnValue(env, asynccallbackinfo->info, Common::NapiGetNull(env));
+        bool isCallback = asynccallbackinfo->info.isCallback;
+        if (asynccallbackinfo->info.callback != nullptr) {
+            napi_delete_reference(env, asynccallbackinfo->info.callback);
+        }
+        napi_delete_async_work(env, asynccallbackinfo->asyncWork);
+        delete asynccallbackinfo;
+        asynccallbackinfo = nullptr;
+        return isCallback ? Common::NapiGetNull(env) : promise;
+    }
 
-    if (isCallback) {
+    if (asynccallbackinfo->info.isCallback) {
         ANS_LOGD("null isCallback");
         return Common::NapiGetNull(env);
     } else {
@@ -172,15 +225,13 @@ napi_value NapiIsBadgeDisplayed(napi_env env, napi_callback_info info)
 
 napi_value ParseParameters(const napi_env &env, const napi_callback_info &info, SetBadgeNumberParams &params)
 {
-    ANS_LOGD("called");
-
     size_t argc = SET_BADGE_NUMBER_MAX_PARA;
     napi_value argv[SET_BADGE_NUMBER_MAX_PARA] = {nullptr};
     napi_value thisVar = nullptr;
     NAPI_CALL(env, napi_get_cb_info(env, info, &argc, argv, &thisVar, NULL));
     if (argc < SET_BADGE_NUMBER_MIN_PARA) {
         ANS_LOGD("Wrong number of arguments.");
-        Common::NapiThrow(env, ERROR_PARAM_INVALID, MANDATORY_PARAMETER_ARE_LEFT_UNSPECIFIED);
+        Common::NapiThrow(env, ERR_ANS_INNER_INVALID_PARAM, MANDATORY_PARAMETER_ARE_LEFT_UNSPECIFIED);
         return nullptr;
     }
 
@@ -192,16 +243,19 @@ napi_value ParseParameters(const napi_env &env, const napi_callback_info &info, 
         if (argc != SET_BADGE_NUMBER_BY_BUNDLE_PARA) {
             ANS_LOGE("Wrong number of arguments. Expect exactly two.");
             std::string msg = "Mandatory parameters are left unspecified. Expect exactly two.";
-            Common::NapiThrow(env, ERROR_PARAM_INVALID, msg);
+            Common::NapiThrow(env, ERR_ANS_INNER_INVALID_PARAM, msg);
             return nullptr;
         }
-        Common::GetBundleOption(env, argv[PARAM0], params.option);
+        if (Common::GetBundleOption(env, argv[PARAM0], params.option) == nullptr) {
+            ANS_LOGE("GetBundleOption failed.");
+            return nullptr;
+        }
         // argv[1]: badgeNumber
         NAPI_CALL(env, napi_typeof(env, argv[PARAM1], &valuetype));
         if (valuetype != napi_number) {
             ANS_LOGE("Wrong argument type. Number expected.");
             std::string msg = "Incorrect parameter types.The type of param must be number.";
-            Common::NapiThrow(env, ERROR_PARAM_INVALID, msg);
+            Common::NapiThrow(env, ERR_ANS_INNER_INVALID_PARAM, msg);
             return nullptr;
         }
         napi_get_value_int32(env, argv[PARAM1], &params.badgeNumber);
@@ -211,7 +265,7 @@ napi_value ParseParameters(const napi_env &env, const napi_callback_info &info, 
     if (valuetype != napi_number) {
         ANS_LOGD("Wrong argument type. Number expected.");
         std::string msg = "Incorrect parameter types.The type of param must be object.";
-        Common::NapiThrow(env, ERROR_PARAM_INVALID, msg);
+        Common::NapiThrow(env, ERR_ANS_INNER_INVALID_PARAM, msg);
         return nullptr;
     }
     napi_get_value_int32(env, argv[PARAM0], &params.badgeNumber);
@@ -251,14 +305,17 @@ napi_value NapiSetBadgeNumber(napi_env env, napi_callback_info info)
     ANS_LOGD("called");
     SetBadgeNumberParams params {};
     if (ParseParameters(env, info, params) == nullptr) {
-        Common::NapiThrow(env, ERROR_PARAM_INVALID);
+        Common::NapiThrow(env, ERR_ANS_INNER_INVALID_PARAM);
         return Common::NapiGetUndefined(env);
     }
 
     AsyncCallbackSetBadgeNumber *asynccallbackinfo =
         new (std::nothrow) AsyncCallbackSetBadgeNumber {.env = env, .asyncWork = nullptr, .params = params};
     if (!asynccallbackinfo) {
-        Common::NapiThrow(env, ERROR_PARAM_INVALID);
+        if (params.callback) {
+            napi_delete_reference(env, params.callback);
+        }
+        Common::NapiThrow(env, ERR_ANS_INNER_INVALID_PARAM);
         return Common::NapiGetUndefined(env);
     }
     napi_value promise = nullptr;
@@ -267,27 +324,52 @@ napi_value NapiSetBadgeNumber(napi_env env, napi_callback_info info)
     napi_value resourceName = nullptr;
     napi_create_string_latin1(env, "setBadgeNumber", NAPI_AUTO_LENGTH, &resourceName);
     // Asynchronous function call
-    napi_create_async_work(env,
+    napi_status status = napi_create_async_work(env,
         nullptr,
         resourceName,
         [](napi_env env, void *data) {
             ANS_LOGD("NapiSetBadgeNumber work excute.");
             AsyncCallbackSetBadgeNumber *asynccallbackinfo = static_cast<AsyncCallbackSetBadgeNumber *>(data);
             if (asynccallbackinfo) {
-                ANS_LOGI("setBadge number:%{public}d", asynccallbackinfo->params.badgeNumber);
+                ANS_LOGI("setBadge n=%{public}d", asynccallbackinfo->params.badgeNumber);
                 std::string instanceKey = Common::GetAppInstanceKey();
-                asynccallbackinfo->info.errorCode = NotificationHelper::SetBadgeNumber(
-                    asynccallbackinfo->params.badgeNumber, instanceKey);
+                asynccallbackinfo->info.errorCode =
+                    AnsNotification::GetInstance()->SetBadgeNumber(
+                        asynccallbackinfo->params.badgeNumber, instanceKey);
             }
         },
         AsyncCompleteCallbackNapiSetBadgeNumber,
         (void *)asynccallbackinfo,
         &asynccallbackinfo->asyncWork);
+    if (status != napi_ok) {
+        ANS_LOGE("Create setBadgeNumber async work failed.");
+        asynccallbackinfo->info.errorCode = ERR_ANS_INNER_TASK_ERR;
+        Common::CreateReturnValue(env, asynccallbackinfo->info, Common::NapiGetNull(env));
+        bool isCallback = asynccallbackinfo->info.isCallback;
+        if (asynccallbackinfo->info.callback != nullptr) {
+            napi_delete_reference(env, asynccallbackinfo->info.callback);
+        }
+        delete asynccallbackinfo;
+        asynccallbackinfo = nullptr;
+        return isCallback ? Common::NapiGetNull(env) : promise;
+    }
 
-    bool isCallback = asynccallbackinfo->info.isCallback;
-    napi_queue_async_work_with_qos(env, asynccallbackinfo->asyncWork, napi_qos_user_initiated);
+    status = napi_queue_async_work_with_qos(env, asynccallbackinfo->asyncWork, napi_qos_user_initiated);
+    if (status != napi_ok) {
+        ANS_LOGE("Queue setBadgeNumber async work failed.");
+        asynccallbackinfo->info.errorCode = ERR_ANS_INNER_TASK_ERR;
+        Common::CreateReturnValue(env, asynccallbackinfo->info, Common::NapiGetNull(env));
+        bool isCallback = asynccallbackinfo->info.isCallback;
+        if (asynccallbackinfo->info.callback != nullptr) {
+            napi_delete_reference(env, asynccallbackinfo->info.callback);
+        }
+        napi_delete_async_work(env, asynccallbackinfo->asyncWork);
+        delete asynccallbackinfo;
+        asynccallbackinfo = nullptr;
+        return isCallback ? Common::NapiGetNull(env) : promise;
+    }
 
-    if (isCallback) {
+    if (asynccallbackinfo->info.isCallback) {
         ANS_LOGD("null isCallback");
         return Common::NapiGetNull(env);
     } else {
@@ -300,14 +382,14 @@ napi_value NapiSetBadgeNumberByBundle(napi_env env, napi_callback_info info)
     ANS_LOGD("called");
     SetBadgeNumberParams params {};
     if (ParseParameters(env, info, params) == nullptr) {
-        Common::NapiThrow(env, ERROR_PARAM_INVALID);
+        Common::NapiThrow(env, ERR_ANS_INNER_INVALID_PARAM);
         return Common::NapiGetUndefined(env);
     }
 
     AsyncCallbackSetBadgeNumber *asyncCallbackInfo =
         new (std::nothrow) AsyncCallbackSetBadgeNumber {.env = env, .asyncWork = nullptr, .params = params};
     if (asyncCallbackInfo == nullptr) {
-        Common::NapiThrow(env, ERROR_PARAM_INVALID, MANDATORY_PARAMETER_ARE_LEFT_UNSPECIFIED);
+        Common::NapiThrow(env, ERR_ANS_INNER_INVALID_PARAM, MANDATORY_PARAMETER_ARE_LEFT_UNSPECIFIED);
         return Common::NapiGetUndefined(env);
     }
     napi_value promise = nullptr;
@@ -316,7 +398,7 @@ napi_value NapiSetBadgeNumberByBundle(napi_env env, napi_callback_info info)
     napi_value resourceName = nullptr;
     napi_create_string_latin1(env, "setBadgeNumberByBundle", NAPI_AUTO_LENGTH, &resourceName);
     // Asynchronous function call
-    napi_create_async_work(env,
+    napi_status status = napi_create_async_work(env,
         nullptr,
         resourceName,
         [](napi_env env, void *data) {
@@ -327,18 +409,43 @@ napi_value NapiSetBadgeNumberByBundle(napi_env env, napi_callback_info info)
                     asyncCallbackInfo->params.option.GetBundleName().c_str(),
                     asyncCallbackInfo->params.option.GetUid(),
                     asyncCallbackInfo->params.badgeNumber);
-                asyncCallbackInfo->info.errorCode = NotificationHelper::SetBadgeNumberByBundle(
-                    asyncCallbackInfo->params.option, asyncCallbackInfo->params.badgeNumber);
+                asyncCallbackInfo->info.errorCode =
+                    AnsNotification::GetInstance()->SetBadgeNumberByBundle(
+                        asyncCallbackInfo->params.option, asyncCallbackInfo->params.badgeNumber);
             }
         },
         AsyncCompleteCallbackNapiSetBadgeNumber,
         (void *)asyncCallbackInfo,
         &asyncCallbackInfo->asyncWork);
+    if (status != napi_ok) {
+        ANS_LOGE("Create setBadgeNumberByBundle async work failed.");
+        asyncCallbackInfo->info.errorCode = ERR_ANS_INNER_TASK_ERR;
+        Common::CreateReturnValue(env, asyncCallbackInfo->info, Common::NapiGetNull(env));
+        bool isCallback = asyncCallbackInfo->info.isCallback;
+        if (asyncCallbackInfo->info.callback != nullptr) {
+            napi_delete_reference(env, asyncCallbackInfo->info.callback);
+        }
+        delete asyncCallbackInfo;
+        asyncCallbackInfo = nullptr;
+        return isCallback ? Common::NapiGetNull(env) : promise;
+    }
 
-    bool isCallback = asyncCallbackInfo->info.isCallback;
-    napi_queue_async_work_with_qos(env, asyncCallbackInfo->asyncWork, napi_qos_user_initiated);
+    status = napi_queue_async_work_with_qos(env, asyncCallbackInfo->asyncWork, napi_qos_user_initiated);
+    if (status != napi_ok) {
+        ANS_LOGE("Queue setBadgeNumberByBundle async work failed.");
+        asyncCallbackInfo->info.errorCode = ERR_ANS_INNER_TASK_ERR;
+        Common::CreateReturnValue(env, asyncCallbackInfo->info, Common::NapiGetNull(env));
+        bool isCallback = asyncCallbackInfo->info.isCallback;
+        if (asyncCallbackInfo->info.callback != nullptr) {
+            napi_delete_reference(env, asyncCallbackInfo->info.callback);
+        }
+        napi_delete_async_work(env, asyncCallbackInfo->asyncWork);
+        delete asyncCallbackInfo;
+        asyncCallbackInfo = nullptr;
+        return isCallback ? Common::NapiGetNull(env) : promise;
+    }
 
-    if (isCallback) {
+    if (asyncCallbackInfo->info.isCallback) {
         ANS_LOGD("null isCallback");
         return Common::NapiGetNull(env);
     } else {
@@ -357,7 +464,7 @@ napi_value ParseParametersForGetBadges(const napi_env& env, const napi_callback_
     if (argc < SET_BADGE_NUMBER_MIN_PARA) {
         ANS_LOGE("Missing parameter.");
         std::string msg = "Missing parameter.";
-        Common::NapiThrow(env, ERROR_PARAM_INVALID, msg);
+        Common::NapiThrow(env, ERR_ANS_INNER_INVALID_PARAM, msg);
         return nullptr;
     }
 
@@ -366,7 +473,7 @@ napi_value ParseParametersForGetBadges(const napi_env& env, const napi_callback_
     if (!isArray) {
         ANS_LOGE("Argument 0 must be an array of BundleOption.");
         std::string msg = "Argument 0 must be an array.";
-        Common::NapiThrow(env, ERROR_PARAM_INVALID, msg);
+        Common::NapiThrow(env, ERR_ANS_INNER_INVALID_PARAM, msg);
         return nullptr;
     }
 
@@ -379,7 +486,7 @@ napi_value ParseParametersForGetBadges(const napi_env& env, const napi_callback_
         if (!Common::GetBundleOption(env, item, option)) {
             ANS_LOGE("Invalid BundleOption at index %u", i);
             std::string msg = "Invalid BundleOption in array.";
-            Common::NapiThrow(env, ERROR_PARAM_INVALID, msg);
+            Common::NapiThrow(env, ERR_ANS_INNER_INVALID_PARAM, msg);
             return nullptr;
         }
         bundles.push_back(std::move(option));
@@ -399,7 +506,7 @@ napi_value ParseParametersForSetBadges(const napi_env& env, const napi_callback_
     if (argc < SET_BADGE_NUMBER_MIN_PARA) {
         ANS_LOGE("Missing parameter.");
         std::string msg = "Missing parameter.";
-        Common::NapiThrow(env, ERROR_PARAM_INVALID, msg);
+        Common::NapiThrow(env, ERR_ANS_INNER_INVALID_PARAM, msg);
         return nullptr;
     }
 
@@ -433,7 +540,7 @@ napi_value ParseParametersForSetBadges(const napi_env& env, const napi_callback_
         if (!Common::GetBundleOption(env, jsKey, option)) {
             ANS_LOGE("Invalid BundleOption in map.");
             std::string msg = "Invalid BundleOption in map.";
-            Common::NapiThrow(env, ERROR_PARAM_INVALID, msg);
+            Common::NapiThrow(env, ERR_ANS_INNER_INVALID_PARAM, msg);
             return nullptr;
         }
         bool enable = false;
@@ -448,14 +555,14 @@ napi_value NapiSetBadgeDisplayStatusByBundles(napi_env env, napi_callback_info i
     ANS_LOGD("called");
     std::vector<std::pair<NotificationBundleOption, bool>> params;
     if (ParseParametersForSetBadges(env, info, params) == nullptr) {
-        Common::NapiThrow(env, ERROR_PARAM_INVALID);
+        Common::NapiThrow(env, ERR_ANS_INNER_INVALID_PARAM);
         return Common::NapiGetUndefined(env);
     }
 
     AsyncCallbackInfoBatchSetBadge *asynccallbackinfo =
         new (std::nothrow) AsyncCallbackInfoBatchSetBadge {.env = env, .asyncWork = nullptr, .params = params};
     if (!asynccallbackinfo) {
-        Common::NapiThrow(env, ERROR_INTERNAL_ERROR);
+        Common::NapiThrow(env, ERR_ANS_INNER_TASK_ERR);
         return Common::NapiGetUndefined(env);
     }
     napi_value promise = nullptr;
@@ -464,15 +571,16 @@ napi_value NapiSetBadgeDisplayStatusByBundles(napi_env env, napi_callback_info i
     napi_value resourceName = nullptr;
     napi_create_string_latin1(env, "setBadgeDisplayStatusByBundles", NAPI_AUTO_LENGTH, &resourceName);
     // Asynchronous function call
-    napi_create_async_work(env,
+    napi_status status = napi_create_async_work(env,
         nullptr,
         resourceName,
         [](napi_env env, void *data) {
             ANS_LOGD("NapiSetBadgeDisplayStatusByBundles work execute.");
             AsyncCallbackInfoBatchSetBadge *asynccallbackinfo = static_cast<AsyncCallbackInfoBatchSetBadge *>(data);
             if (asynccallbackinfo != nullptr) {
-                asynccallbackinfo->info.errorCode = NotificationHelper::SetShowBadgeEnabledForBundles(
-                    asynccallbackinfo->params);
+                asynccallbackinfo->info.errorCode =
+                    AnsNotification::GetInstance()->SetShowBadgeEnabledForBundles(
+                        asynccallbackinfo->params);
             }
         },
         [](napi_env env, napi_status status, void *data) {
@@ -488,7 +596,24 @@ napi_value NapiSetBadgeDisplayStatusByBundles(napi_env env, napi_callback_info i
         },
         (void *)asynccallbackinfo,
         &asynccallbackinfo->asyncWork);
-    napi_queue_async_work_with_qos(env, asynccallbackinfo->asyncWork, napi_qos_user_initiated);
+    if (status != napi_ok) {
+        ANS_LOGE("Create setBadgeDisplayStatusByBundles async work failed.");
+        asynccallbackinfo->info.errorCode = ERR_ANS_INNER_TASK_ERR;
+        Common::CreateReturnValue(env, asynccallbackinfo->info, Common::NapiGetNull(env));
+        delete asynccallbackinfo;
+        asynccallbackinfo = nullptr;
+        return promise;
+    }
+    status = napi_queue_async_work_with_qos(env, asynccallbackinfo->asyncWork, napi_qos_user_initiated);
+    if (status != napi_ok) {
+        ANS_LOGE("Queue setBadgeDisplayStatusByBundles async work failed.");
+        asynccallbackinfo->info.errorCode = ERR_ANS_INNER_TASK_ERR;
+        Common::CreateReturnValue(env, asynccallbackinfo->info, Common::NapiGetNull(env));
+        napi_delete_async_work(env, asynccallbackinfo->asyncWork);
+        delete asynccallbackinfo;
+        asynccallbackinfo = nullptr;
+        return promise;
+    }
     return promise;
 }
 
@@ -499,7 +624,7 @@ void AsyncCompleteCallbackBatchGetBadge(napi_env env, napi_status status, void *
     if (asyncCallbackInfo) {
         napi_value resultMap;
         napi_create_map(env, &resultMap);
-        
+
         for (auto itr = asyncCallbackInfo->bundleEnable.begin(); itr != asyncCallbackInfo->bundleEnable.end(); ++itr) {
             if (itr->first == nullptr) {
                 continue;
@@ -533,7 +658,7 @@ napi_value NapiGetBadgeDisplayStatusByBundles(napi_env env, napi_callback_info i
     ANS_LOGD("NapiGetBadgeDisplayStatusByBundles called");
     std::vector<NotificationBundleOption> params;
     if (ParseParametersForGetBadges(env, info, params) == nullptr) {
-        Common::NapiThrow(env, ERROR_PARAM_INVALID);
+        Common::NapiThrow(env, ERR_ANS_INNER_INVALID_PARAM);
         return Common::NapiGetUndefined(env);
     }
 
@@ -541,18 +666,18 @@ napi_value NapiGetBadgeDisplayStatusByBundles(napi_env env, napi_callback_info i
         new (std::nothrow) AsyncCallbackInfoBatchGetBadge{
             .env = env, .asyncWork = nullptr, .bundles = std::move(params)};
     if (!asyncCallbackInfo) {
-        Common::NapiThrow(env, ERROR_INTERNAL_ERROR);
+        Common::NapiThrow(env, ERR_ANS_INNER_TASK_ERR);
         return Common::NapiGetUndefined(env);
     }
 
-    napi_value promise;
+    napi_value promise = nullptr;
     Common::PaddingCallbackPromiseInfo(env, nullptr, asyncCallbackInfo->info, promise);
     asyncCallbackInfo->info.isCallback = false;
 
     napi_value resourceName;
     napi_create_string_latin1(env, "getBadgeDisplayStatusByBundles", NAPI_AUTO_LENGTH, &resourceName);
 
-    napi_create_async_work(
+    napi_status status = napi_create_async_work(
         env,
         nullptr,
         resourceName,
@@ -560,15 +685,33 @@ napi_value NapiGetBadgeDisplayStatusByBundles(napi_env env, napi_callback_info i
             ANS_LOGD("NapiGetBadgeDisplayStatusByBundles work excute.");
             AsyncCallbackInfoBatchGetBadge *asynccallbackinfo = static_cast<AsyncCallbackInfoBatchGetBadge *>(data);
             if (asynccallbackinfo) {
-                asynccallbackinfo->info.errorCode = NotificationHelper::GetShowBadgeEnabledForBundles(
-                    asynccallbackinfo->bundles, asynccallbackinfo->bundleEnable);
+                asynccallbackinfo->info.errorCode =
+                    AnsNotification::GetInstance()->GetShowBadgeEnabledForBundles(
+                        asynccallbackinfo->bundles, asynccallbackinfo->bundleEnable);
             }
         },
         AsyncCompleteCallbackBatchGetBadge,
         (void *)asyncCallbackInfo,
         &asyncCallbackInfo->asyncWork);
+    if (status != napi_ok) {
+        ANS_LOGE("Create getBadgeDisplayStatusByBundles async work failed.");
+        asyncCallbackInfo->info.errorCode = ERR_ANS_INNER_TASK_ERR;
+        Common::CreateReturnValue(env, asyncCallbackInfo->info, Common::NapiGetNull(env));
+        delete asyncCallbackInfo;
+        asyncCallbackInfo = nullptr;
+        return promise;
+    }
 
-    napi_queue_async_work_with_qos(env, asyncCallbackInfo->asyncWork, napi_qos_user_initiated);
+    status = napi_queue_async_work_with_qos(env, asyncCallbackInfo->asyncWork, napi_qos_user_initiated);
+    if (status != napi_ok) {
+        ANS_LOGE("Queue getBadgeDisplayStatusByBundles async work failed.");
+        asyncCallbackInfo->info.errorCode = ERR_ANS_INNER_TASK_ERR;
+        Common::CreateReturnValue(env, asyncCallbackInfo->info, Common::NapiGetNull(env));
+        napi_delete_async_work(env, asyncCallbackInfo->asyncWork);
+        delete asyncCallbackInfo;
+        asyncCallbackInfo = nullptr;
+        return promise;
+    }
 
     return promise;
 }
@@ -609,21 +752,40 @@ napi_value NapiGetBadgeNumber(napi_env env, napi_callback_info info)
 
     napi_value resourceName = nullptr;
     napi_create_string_latin1(env, "getBadgeNumber", NAPI_AUTO_LENGTH, &resourceName);
-    napi_create_async_work(env,
+    napi_status status = napi_create_async_work(env,
         nullptr,
         resourceName,
         [](napi_env env, void *data) {
             ANS_LOGD("NapiGetBadgeNumber word excute.");
             auto asynccallbackinfo = reinterpret_cast<AsyncCallbackGetBadgeNumber *>(data);
             if (asynccallbackinfo) {
-                asynccallbackinfo->info.errorCode = NotificationHelper::GetBadgeNumber(asynccallbackinfo->badgeNumber);
+                asynccallbackinfo->info.errorCode =
+                    AnsNotification::GetInstance()->GetBadgeNumber(
+                        asynccallbackinfo->badgeNumber);
             }
         },
         AsyncCompleteCallbackNapiGetBadgeNumber,
         (void *)asynccallbackinfo,
         &asynccallbackinfo->asyncWork);
+    if (status != napi_ok) {
+        ANS_LOGE("Create getBadgeNumber async work failed.");
+        asynccallbackinfo->info.errorCode = ERR_ANS_INNER_TASK_ERR;
+        Common::CreateReturnValue(env, asynccallbackinfo->info, Common::NapiGetNull(env));
+        delete asynccallbackinfo;
+        asynccallbackinfo = nullptr;
+        return promise;
+    }
 
-    napi_queue_async_work_with_qos(env, asynccallbackinfo->asyncWork, napi_qos_user_initiated);
+    status = napi_queue_async_work_with_qos(env, asynccallbackinfo->asyncWork, napi_qos_user_initiated);
+    if (status != napi_ok) {
+        ANS_LOGE("Queue getBadgeNumber async work failed.");
+        asynccallbackinfo->info.errorCode = ERR_ANS_INNER_TASK_ERR;
+        Common::CreateReturnValue(env, asynccallbackinfo->info, Common::NapiGetNull(env));
+        napi_delete_async_work(env, asynccallbackinfo->asyncWork);
+        delete asynccallbackinfo;
+        asynccallbackinfo = nullptr;
+        return promise;
+    }
     return promise;
 }
 }  // namespace NotificationNapi

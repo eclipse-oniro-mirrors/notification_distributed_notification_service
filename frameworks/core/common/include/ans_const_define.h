@@ -45,8 +45,17 @@ constexpr int32_t MAX_PARCELABLE_VECTOR_NUM = 10000;
 constexpr int32_t MAX_STATUS_VECTOR_NUM = 1000;
 constexpr uint32_t MAX_CANCELED_PARCELABLE_VECTOR_NUM = 200;
 
+constexpr int32_t STR_MAX_SIZE = 204;
+constexpr int32_t STR_500K_SIZE = 512000 + 2;
+constexpr int32_t COMMON_TEXT_SIZE = 3074;
+constexpr int32_t MAX_BUNDLE_LIST_SIZE = 1000;
+constexpr uint32_t MAX_SLOT_SIZE = 1000;
+constexpr uint32_t MAX_VIBRATION_VALUES_SIZE = 1000;
+constexpr uint32_t MAX_EXTENSION_SUBSCRIPTION_INFO_SIZE = 1000;
+
 constexpr int32_t DEFAULT_UID = 0;
 constexpr int32_t INVALID_USER_ID = -1;
+constexpr int32_t MAX_USER_ID = 10736;
 constexpr int64_t INVALID_PROFILE_ID = -1;
 constexpr int32_t SUBSCRIBE_USER_INIT = -1;
 constexpr int32_t SUBSCRIBE_USER_ALL = -2;
@@ -57,8 +66,12 @@ constexpr int32_t SUBSCRIBE_USER_SYSTEM_BEGIN = 0;
 constexpr int32_t SUBSCRIBE_USER_SYSTEM_END = 99;
 constexpr int32_t NOTIFICATION_MIN_COUNT = 0;
 constexpr int32_t NOTIFICATION_MAX_COUNT = 1024;
+constexpr uint32_t MAX_PUBLISH_DELAY_TIME = 5;
 constexpr int32_t DO_NOT_DISTURB_PROFILE_MIN_ID = 1;
 constexpr int32_t DO_NOT_DISTURB_PROFILE_MAX_ID = 10;
+constexpr int32_t PKG_INSTALL_STATUS_UNKMOWN = -1;
+constexpr int32_t PKG_INSTALL_STATUS_UNINSTALL = 0;
+constexpr int32_t PKG_INSTALL_STATUS_INSTALL = 1;
 constexpr int64_t PRIORITY_STRATEGY_DEFAULT = static_cast<int64_t>(
     NotificationConstant::PriorityStrategyStatus::STATUS_SYSTEM_DEFAULT |
     NotificationConstant::PriorityStrategyStatus::STATUS_SYSTEM_RULE |
@@ -92,6 +105,12 @@ extern const std::string EXTENDINFO_FLAG;
 extern const std::string EXTENDINFO_PRIORITY_TYPE;
 extern const std::string KIOSK_APP_TRUST_LIST_KEY;
 extern const std::string RESTRICTED_MODE_TRUST_LIST_KEY;
+extern const std::string COLLABORATION_BLOCKLIST;
+extern const std::string VOICE_BROADCAST_CONFIG_RULE_KEY;
+extern const std::string LIVE_VIEW_SHARE_FUNC_SWITCH_KEY;
+extern const std::string EXTENDINFO_CREATE_TIME;
+extern const std::string EXTENDINFO_IS_FROM_ACCOUNT;
+extern const std::string EXTENDINFO_RECOVER_INPROGRESS;
 
 const static std::string DEFAULT_TEMPLATE_PATH("/system/etc/notification_template/external.json");
 

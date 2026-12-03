@@ -17,6 +17,7 @@
 #include "sts_common.h"
 #include "ans_log_wrapper.h"
 #include "sts_notification_manager.h"
+#include "picture_option.h"
 
 namespace OHOS {
 namespace NotificationSts {
@@ -44,9 +45,7 @@ bool GetSlotTypes(ani_env *env, ani_object value, NotificationSubscribeInfo &inf
         }
         slotTypes.push_back(slotType);
     }
-
     info.SetSlotTypes(slotTypes);
-
     return true;
 }
 
@@ -73,6 +72,32 @@ bool GetVoiceContentOption(ani_env *env, ani_object value, NotificationSubscribe
         new (std::nothrow) OHOS::Notification::VoiceContentOption(enabled);
     if (voiceContentOption != nullptr) {
         info.SetVoiceContentOption(voiceContentOption);
+    }
+    return true;
+}
+
+bool GetPictureOption(ani_env *env, ani_object value, NotificationSubscribeInfo &info)
+{
+    ani_boolean isUndefined = ANI_TRUE;
+    ani_ref pictureOptionRef = nullptr;
+    ani_status status = GetPropertyRef(env, value, "pictureOptions", isUndefined, pictureOptionRef);
+    if (status != ANI_OK) {
+        ANS_LOGE("GetPropertyRef pictureOptions failed");
+        return false;
+    }
+    if (isUndefined == ANI_TRUE) {
+        return true;
+    }
+    std::vector<std::string> picList;
+    if (GetPropertyStringArray(env, static_cast<ani_object>(pictureOptionRef),
+        "preparseLiveViewPicList", picList) != ANI_OK) {
+        ANS_LOGE("GetPropertyStringArray preparseLiveViewPicList failed");
+        return false;
+    }
+    sptr<OHOS::Notification::PictureOption> pictureOption =
+        new (std::nothrow) OHOS::Notification::PictureOption(picList);
+    if (pictureOption != nullptr) {
+        info.SetPictureOption(pictureOption);
     }
     return true;
 }
@@ -115,6 +140,25 @@ bool UnwarpNotificationSubscribeInfo(ani_env *env, ani_object value, Notificatio
     info.AddDeviceType(GetResizeStr(deviceType, STR_MAX_SIZE));
     if (!GetVoiceContentOption(env, value, info)) {
         return false;
+    }
+    if (!GetPictureOption(env, value, info)) {
+        return false;
+    }
+
+    ani_boolean enableClassificationUndefined = ANI_TRUE;
+    bool enableClassification = false;
+    if (GetPropertyBool(env, value, "enableClassification",
+        enableClassificationUndefined, enableClassification) == ANI_OK
+        && enableClassificationUndefined != ANI_TRUE) {
+        info.SetEnableClassification(enableClassification);
+    }
+
+    ani_boolean needSilentReplayOnSubscribeUndefined = ANI_TRUE;
+    bool needSilentReplayOnSubscribe = false;
+    if (GetPropertyBool(env, value, "needSilentReplayOnSubscribe",
+        needSilentReplayOnSubscribeUndefined, needSilentReplayOnSubscribe) == ANI_OK
+        && needSilentReplayOnSubscribeUndefined != ANI_TRUE) {
+        info.SetNeedSilentReplayOnSubscribe(needSilentReplayOnSubscribe);
     }
 
     ANS_LOGD("userId %{public}d deviceType %{public}s filterLimit %{public}d voiceContentOption %{public}s",

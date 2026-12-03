@@ -18,11 +18,12 @@
 #include "init_default_table_handler.h"
 #include "live_view_migration_handler.h"
 #include "priorityinfo_migration_handler.h"
+#include "rdb_helper.h"
 #include "rdb_store.h"
 
 namespace OHOS::Notification::Infra {
 RdbStoreCallback::RdbStoreCallback(const NotificationRdbConfig& config, std::shared_ptr<NtfRdbHookMgr> hookMgr,
-    const std::set<RdbEventHandlerType> &eventHandlerTypes)
+    const std::set<RdbEventHandlerType> &eventHandlerTypes) : hookMgr_(hookMgr)
 {
     ANS_LOGD("Create rdb store callback instance");
     InitializeHandlers(config, hookMgr, eventHandlerTypes);
@@ -44,7 +45,7 @@ int32_t RdbStoreCallback::OnUpgrade(
 {
     ANS_LOGD("RdbStoreCallback::OnUpgrade oldVersion: %{public}d, newVersion: %{public}d",
         oldVersion, newVersion);
-    return handlerManager_.ExecuteOnUpgrade(rdbStore, oldVersion, newVersion);
+    return handlerManager_.ExecuteOnUpgradeWithCrashRecovery(rdbStore, oldVersion, newVersion);
 }
 
 int32_t RdbStoreCallback::OnDowngrade(
@@ -63,8 +64,17 @@ int32_t RdbStoreCallback::OnOpen(NativeRdb::RdbStore &rdbStore)
 
 int32_t RdbStoreCallback::onCorruption(std::string databaseFile)
 {
-    ANS_LOGD("RdbStoreCallback::onCorruption databaseFile: %{public}s", databaseFile.c_str());
-    return handlerManager_.ExecuteOnCorruption(databaseFile);
+    ANS_LOGE("RdbStoreCallback::onCorruption databaseFile: %{public}s", databaseFile.c_str());
+    int32_t result = handlerManager_.ExecuteOnCorruption(databaseFile);
+    if (!databaseFile.empty()) {
+        ANS_LOGE("Deleting corrupt database file: %{public}s", databaseFile.c_str());
+        int32_t deleteResult = NativeRdb::RdbHelper::DeleteRdbStore(databaseFile);
+        if (deleteResult != NativeRdb::E_OK) {
+            ANS_LOGE("Failed to delete corrupt database file, ret=%{public}d", deleteResult);
+            return deleteResult;
+        }
+    }
+    return result;
 }
 
 void RdbStoreCallback::InitializeHandlers(const NotificationRdbConfig& config, std::shared_ptr<NtfRdbHookMgr> hookMgr,

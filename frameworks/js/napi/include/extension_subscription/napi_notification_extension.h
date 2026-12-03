@@ -30,6 +30,7 @@ struct AsyncCallbackInfoNotificationExtensionSubscription {
     napi_async_work asyncWork = nullptr;
     CallbackPromiseInfo info;
     std::vector<sptr<NotificationExtensionSubscriptionInfo>> subscriptionInfo;
+    int32_t priorityStrategy = 0;
 };
 
 struct NotificationExtensionUserGrantedParams {
@@ -43,6 +44,14 @@ struct AsyncCallbackInfoNotificationExtensionUserGranted {
     napi_async_work asyncWork = nullptr;
     CallbackPromiseInfo info;
     NotificationExtensionUserGrantedParams params;
+};
+
+struct AsyncCallbackInfoGetBundleIcon {
+    napi_env env = nullptr;
+    napi_async_work asyncWork = nullptr;
+    CallbackPromiseInfo info;
+    std::string bundleName;
+    sptr<NotificationBundleIconInfo> bundleIcon = nullptr;
 };
 
 struct OpenSettingsParams {
@@ -64,6 +73,7 @@ void ProcessStatusChangedSub(int32_t code);
 void CreateExtensionSub(AsyncCallbackInfoOpenSettings* asynccallbackinfo);
 void ProcessExtensionSubCreation(napi_env env, void* data);
 napi_value NapiNotificationExtensionSubscribe(napi_env env, napi_callback_info info);
+napi_value NapiNotificationExtensionSubscribeNotification(napi_env env, napi_callback_info info);
 napi_value NapiNotificationExtensionUnsubscribe(napi_env env, napi_callback_info info);
 napi_value NapiGetSubscribeInfo(napi_env env, napi_callback_info info);
 napi_value NapiIsUserGranted(napi_env env, napi_callback_info info);
@@ -71,6 +81,8 @@ napi_value NapiGetUserGrantedState(napi_env env, napi_callback_info info);
 napi_value NapiSetUserGrantedState(napi_env env, napi_callback_info info);
 napi_value NapiGetUserGrantedEnabledBundles(napi_env env, napi_callback_info info);
 napi_value NapiSetUserGrantedBundleState(napi_env env, napi_callback_info info);
+napi_value NapiGetUserGrantedBundleIcon(napi_env env, napi_callback_info info);
+napi_value NapiDisableUserGrantedByBundle(napi_env env, napi_callback_info info);
 napi_value ParseOpenSettingsParameters(const napi_env &env, const napi_callback_info &info, OpenSettingsParams &params);
 napi_value NapiNotificationExtensionOpenSubscriptionSettings(napi_env env, napi_callback_info info);
 napi_value NapiNotificationExtensionOpenSubscriptionSettingsWithResult(napi_env env, napi_callback_info info);
@@ -93,7 +105,7 @@ class SettingsSubModalExtensionCallback {
         void SetBundleName(std::string bundleName);
         void SetAbilityContext(std::shared_ptr<OHOS::AbilityRuntime::AbilityContext> abilityContext);
         void ReleaseOrErrorHandle(int32_t code);
-    
+
     private:
         int32_t sessionId_ = 0;
         std::string bundleName_;

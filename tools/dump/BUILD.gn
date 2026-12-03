@@ -41,10 +41,12 @@ ohos_executable("anm") {
     "src/shell_command.cpp",
   ]
 
-  cflags = []
+  cflags = notification_size_opt_cflags
+  cflags_cc = notification_size_opt_cflags_cc
   if (target_cpu == "arm") {
     cflags += [ "-DBINDER_IPC_32BIT" ]
   }
+  ldflags = notification_size_opt_exe_ldflags
 
   deps = [ "${frameworks_module_ans_path}:ans_innerkits" ]
 
@@ -63,8 +65,10 @@ ohos_executable("anm") {
 
   external_deps = [
     "ability_base:configuration",
+    "ability_runtime:wantagent_innerkits",
     "access_token:libnativetoken_shared",
     "access_token:libtokensetproc_shared",
+    "cJSON:cjson",
     "c_utils:utils",
     "ffrt:libffrt",
     "hilog:libhilog",

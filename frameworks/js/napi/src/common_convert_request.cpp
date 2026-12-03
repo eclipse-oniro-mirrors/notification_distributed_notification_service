@@ -58,6 +58,12 @@ napi_value Common::SetNotificationRequestByString(
     napi_create_string_utf8(env, request->GetGroupName().c_str(), NAPI_AUTO_LENGTH, &value);
     napi_set_named_property(env, result, "groupName", value);
 
+    if (!request->GetAppMessageId().empty()) {
+        // appMessageId?: string
+        napi_create_string_utf8(env, request->GetAppMessageId().c_str(), NAPI_AUTO_LENGTH, &value);
+        napi_set_named_property(env, result, "appMessageId", value);
+    }
+
     // readonly creatorBundleName?: string
     napi_create_string_utf8(env, request->GetCreatorBundleName().c_str(), NAPI_AUTO_LENGTH, &value);
     napi_set_named_property(env, result, "creatorBundleName", value);
@@ -878,6 +884,9 @@ napi_value Common::GetNotificationRequestByCustomInnerSecond(
 napi_value Common::GetNotificationRequest(const napi_env &env, const napi_value &value, NotificationRequest &request)
 {
     ANS_LOGD("called");
+    // Reset the recorded parameter error message: only failures met during this
+    // conversion may be reported by the caller.
+    ClearParamErrorMsg();
     if (!GetNotificationRequestByNumber(env, value, request)) {
         return nullptr;
     }
@@ -908,7 +917,7 @@ napi_value Common::GetNotificationSmallIcon(const napi_env &env, const napi_valu
         if (valuetype != napi_object) {
             ANS_LOGE("Argument type is not object.");
             std::string msg = "Incorrect parameter types. The type of smallIcon must be object.";
-            Common::NapiThrow(env, ERROR_PARAM_INVALID, msg);
+            Common::NapiThrowLegacy(env, ERROR_PARAM_INVALID, msg);
             return nullptr;
         }
         std::shared_ptr<Media::PixelMap> pixelMap = nullptr;
@@ -939,7 +948,7 @@ napi_value Common::GetNotificationLargeIcon(const napi_env &env, const napi_valu
         if (valuetype != napi_object) {
             ANS_LOGE("Wrong argument type. Object expected.");
             std::string msg = "Incorrect parameter types. The type of largeIcon must be object.";
-            Common::NapiThrow(env, ERROR_PARAM_INVALID, msg);
+            Common::NapiThrowLegacy(env, ERROR_PARAM_INVALID, msg);
             return nullptr;
         }
         std::shared_ptr<Media::PixelMap> pixelMap = nullptr;
@@ -971,7 +980,7 @@ napi_value Common::GetNotificationOverlayIcon(
         if (valuetype != napi_object) {
             ANS_LOGE("Wrong argument type. Object expected.");
             std::string msg = "Incorrect parameter types. The type of overlayIcon must be object.";
-            Common::NapiThrow(env, ERROR_PARAM_INVALID, msg);
+            Common::NapiThrowLegacy(env, ERROR_PARAM_INVALID, msg);
             return nullptr;
         }
         std::shared_ptr<Media::PixelMap> pixelMap = nullptr;
@@ -1094,7 +1103,7 @@ napi_value Common::GetNotificationId(const napi_env &env, const napi_value &valu
         if (valuetype != napi_number) {
             ANS_LOGE("Wrong argument type. Number expected.");
             std::string msg = "Incorrect parameter types. The type of id must be number.";
-            Common::NapiThrow(env, ERROR_PARAM_INVALID, msg);
+            Common::NapiThrowLegacy(env, ERROR_PARAM_INVALID, msg);
             return nullptr;
         }
         napi_get_value_int32(env, result, &notificationId);
@@ -1124,7 +1133,7 @@ napi_value Common::GetNotificationSlotType(const napi_env &env, const napi_value
         if (valuetype != napi_number) {
             ANS_LOGE("Wrong argument type. Number expected.");
             std::string msg = "Incorrect parameter types.The type of param must be number.";
-            Common::NapiThrow(env, ERROR_PARAM_INVALID, msg);
+            Common::NapiThrowLegacy(env, ERROR_PARAM_INVALID, msg);
             return nullptr;
         }
         napi_get_value_int32(env, result, &slotType);
@@ -1145,7 +1154,7 @@ napi_value Common::GetNotificationSlotType(const napi_env &env, const napi_value
         if (valuetype != napi_number) {
             ANS_LOGE("Wrong argument type. Number expected.");
             std::string msg = "Incorrect parameter types. The type of slotType must be number.";
-            Common::NapiThrow(env, ERROR_PARAM_INVALID, msg);
+            Common::NapiThrowLegacy(env, ERROR_PARAM_INVALID, msg);
             return nullptr;
         }
         napi_get_value_int32(env, result, &slotType);
@@ -1180,7 +1189,7 @@ napi_value Common::GetNotificationIsOngoing(const napi_env &env, const napi_valu
         if (valuetype != napi_boolean) {
             ANS_LOGE("Wrong argument type. Bool expected.");
             std::string msg = "Incorrect parameter types. The type of isOngoing must be bool.";
-            Common::NapiThrow(env, ERROR_PARAM_INVALID, msg);
+            Common::NapiThrowLegacy(env, ERROR_PARAM_INVALID, msg);
             return nullptr;
         }
         napi_get_value_bool(env, result, &isOngoing);
@@ -1207,7 +1216,7 @@ napi_value Common::GetNotificationIsUnremovable(
         if (valuetype != napi_boolean) {
             ANS_LOGE("Wrong argument type. Bool expected.");
             std::string msg = "Incorrect parameter types. The type of isUnremovable must be bool.";
-            Common::NapiThrow(env, ERROR_PARAM_INVALID, msg);
+            Common::NapiThrowLegacy(env, ERROR_PARAM_INVALID, msg);
             return nullptr;
         }
         napi_get_value_bool(env, result, &isUnremovable);
@@ -1234,7 +1243,7 @@ napi_value Common::GetNotificationDeliveryTime(
         if (valuetype != napi_number) {
             ANS_LOGE("Wrong argument type. Number expected.");
             std::string msg = "Incorrect parameter types. The type of deliveryTime must be number.";
-            Common::NapiThrow(env, ERROR_PARAM_INVALID, msg);
+            Common::NapiThrowLegacy(env, ERROR_PARAM_INVALID, msg);
             return nullptr;
         }
         napi_get_value_int64(env, result, &deliveryTime);
@@ -1261,7 +1270,7 @@ napi_value Common::GetNotificationtapDismissed(
         if (valuetype != napi_boolean) {
             ANS_LOGE("Wrong argument type. Bool expected.");
             std::string msg = "Incorrect parameter types. The type of tapDismissed must be bool.";
-            Common::NapiThrow(env, ERROR_PARAM_INVALID, msg);
+            Common::NapiThrowLegacy(env, ERROR_PARAM_INVALID, msg);
             return nullptr;
         }
         napi_get_value_bool(env, result, &tapDismissed);
@@ -1287,7 +1296,7 @@ napi_value Common::GetNotificationWantAgent(const napi_env &env, const napi_valu
         if (valuetype != napi_object) {
             ANS_LOGE("Wrong argument type. Object expected.");
             std::string msg = "Incorrect parameter types. The type of wantAgent must be object.";
-            Common::NapiThrow(env, ERROR_PARAM_INVALID, msg);
+            Common::NapiThrowLegacy(env, ERROR_PARAM_INVALID, msg);
             return nullptr;
         }
         napi_unwrap(env, result, (void **)&wantAgent);
@@ -1318,7 +1327,7 @@ napi_value Common::GetNotificationExtraInfo(const napi_env &env, const napi_valu
         if (valuetype != napi_object) {
             ANS_LOGE("Wrong argument type. Object expected.");
             std::string msg = "Incorrect parameter types. The type of extraInfo must be object.";
-            Common::NapiThrow(env, ERROR_PARAM_INVALID, msg);
+            Common::NapiThrowLegacy(env, ERROR_PARAM_INVALID, msg);
             return nullptr;
         }
         AAFwk::WantParams wantParams;
@@ -1348,7 +1357,7 @@ napi_value Common::GetNotificationExtendInfo(const napi_env &env, const napi_val
         if (valuetype != napi_object) {
             ANS_LOGE("Wrong argument type. Object expected.");
             std::string msg = "Incorrect parameter types. The type of extendInfo must be object.";
-            Common::NapiThrow(env, ERROR_PARAM_INVALID, msg);
+            Common::NapiThrowLegacy(env, ERROR_PARAM_INVALID, msg);
             return nullptr;
         }
         AAFwk::WantParams wantParams;
@@ -1379,7 +1388,7 @@ napi_value Common::GetNotificationGroupName(const napi_env &env, const napi_valu
         if (valuetype != napi_string) {
             ANS_LOGE("Wrong argument type. String expected.");
             std::string msg = "Incorrect parameter types. The type of groupName must be string.";
-            Common::NapiThrow(env, ERROR_PARAM_INVALID, msg);
+            Common::NapiThrowLegacy(env, ERROR_PARAM_INVALID, msg);
             return nullptr;
         }
         char str[STR_MAX_SIZE] = {0};
@@ -1407,7 +1416,7 @@ napi_value Common::GetNotificationRemovalWantAgent(
         if (valuetype != napi_object) {
             ANS_LOGE("Wrong argument type. Object expected.");
             std::string msg = "Incorrect parameter types. The type of removalWantAgent must be object.";
-            Common::NapiThrow(env, ERROR_PARAM_INVALID, msg);
+            Common::NapiThrowLegacy(env, ERROR_PARAM_INVALID, msg);
             return nullptr;
         }
         napi_unwrap(env, result, (void **)&wantAgent);
@@ -1447,7 +1456,7 @@ napi_value Common::GetNotificationMaxScreenWantAgent(
         if (valuetype != napi_object) {
             ANS_LOGE("Wrong argument type. Object expected.");
             std::string msg = "Incorrect parameter types. The type of maxScreenWantAgent must be object.";
-            Common::NapiThrow(env, ERROR_PARAM_INVALID, msg);
+            Common::NapiThrowLegacy(env, ERROR_PARAM_INVALID, msg);
             return nullptr;
         }
         napi_unwrap(env, result, (void **)&wantAgent);
@@ -1480,7 +1489,7 @@ napi_value Common::GetNotificationAutoDeletedTime(
         if (valuetype != napi_number) {
             ANS_LOGE("Wrong argument type. Number expected.");
             std::string msg = "Incorrect parameter types. The type of deliveryTime must be number.";
-            Common::NapiThrow(env, ERROR_PARAM_INVALID, msg);
+            Common::NapiThrowLegacy(env, ERROR_PARAM_INVALID, msg);
             return nullptr;
         }
         napi_get_value_int64(env, result, &autoDeletedTime);
@@ -1507,7 +1516,7 @@ napi_value Common::GetNotificationClassification(
         if (valuetype != napi_string) {
             ANS_LOGE("Wrong argument type. String expected.");
             std::string msg = "Incorrect parameter types. The type of classification must be string.";
-            Common::NapiThrow(env, ERROR_PARAM_INVALID, msg);
+            Common::NapiThrowLegacy(env, ERROR_PARAM_INVALID, msg);
             return nullptr;
         }
         char str[STR_MAX_SIZE] = {0};
@@ -1531,7 +1540,7 @@ napi_value Common::GetNotificationAppMessageId(
     if (appMessageIdValue == nullptr) {
         ANS_LOGE("Wrong argument type. String expected.");
         std::string msg = "Incorrect parameter types. The type of appMessageId must be string.";
-        Common::NapiThrow(env, ERROR_PARAM_INVALID, msg);
+        Common::NapiThrowLegacy(env, ERROR_PARAM_INVALID, msg);
         return nullptr;
     }
 
@@ -1553,7 +1562,7 @@ napi_value Common::GetNotificationSound(
     if (soundValue == nullptr) {
         ANS_LOGE("null soundValue");
         std::string msg = "Incorrect parameter types. The type of sound must be string.";
-        Common::NapiThrow(env, ERROR_PARAM_INVALID, msg);
+        Common::NapiThrowLegacy(env, ERROR_PARAM_INVALID, msg);
         return nullptr;
     }
 
@@ -1578,7 +1587,7 @@ napi_value Common::GetNotificationColor(const napi_env &env, const napi_value &v
         if (valuetype != napi_number) {
             ANS_LOGE("Wrong argument type. Number expected.");
             std::string msg = "Incorrect parameter types. The type of color must be number.";
-            Common::NapiThrow(env, ERROR_PARAM_INVALID, msg);
+            Common::NapiThrowLegacy(env, ERROR_PARAM_INVALID, msg);
             return nullptr;
         }
         napi_get_value_int32(env, result, &color);
@@ -1609,7 +1618,7 @@ napi_value Common::GetNotificationColorEnabled(
         if (valuetype != napi_boolean) {
             ANS_LOGE("Wrong argument type. Bool expected.");
             std::string msg = "Incorrect parameter types. The type of colorEnabled must be bool.";
-            Common::NapiThrow(env, ERROR_PARAM_INVALID, msg);
+            Common::NapiThrowLegacy(env, ERROR_PARAM_INVALID, msg);
             return nullptr;
         }
         napi_get_value_bool(env, result, &colorEnabled);
@@ -1636,7 +1645,7 @@ napi_value Common::GetNotificationIsAlertOnce(
         if (valuetype != napi_boolean) {
             ANS_LOGE("Wrong argument type. Bool expected.");
             std::string msg = "Incorrect parameter types. The type of isAlertOnce must be bool.";
-            Common::NapiThrow(env, ERROR_PARAM_INVALID, msg);
+            Common::NapiThrowLegacy(env, ERROR_PARAM_INVALID, msg);
             return nullptr;
         }
         napi_get_value_bool(env, result, &isAlertOnce);
@@ -1663,7 +1672,7 @@ napi_value Common::GetNotificationIsStopwatch(
         if (valuetype != napi_boolean) {
             ANS_LOGE("Wrong argument type. Bool expected.");
             std::string msg = "Incorrect parameter types. The type of isStopwatch must be bool.";
-            Common::NapiThrow(env, ERROR_PARAM_INVALID, msg);
+            Common::NapiThrowLegacy(env, ERROR_PARAM_INVALID, msg);
             return nullptr;
         }
         napi_get_value_bool(env, result, &isStopwatch);
@@ -1690,7 +1699,7 @@ napi_value Common::GetNotificationIsCountDown(
         if (valuetype != napi_boolean) {
             ANS_LOGE("Wrong argument type. Bool expected.");
             std::string msg = "Incorrect parameter types. The type of isCountDown must be bool.";
-            Common::NapiThrow(env, ERROR_PARAM_INVALID, msg);
+            Common::NapiThrowLegacy(env, ERROR_PARAM_INVALID, msg);
             return nullptr;
         }
         napi_get_value_bool(env, result, &isCountDown);
@@ -1717,7 +1726,7 @@ napi_value Common::GetNotificationStatusBarText(
         if (valuetype != napi_string) {
             ANS_LOGE("Wrong argument type. String expected.");
             std::string msg = "Incorrect parameter types. The type of statusBarText must be string.";
-            Common::NapiThrow(env, ERROR_PARAM_INVALID, msg);
+            Common::NapiThrowLegacy(env, ERROR_PARAM_INVALID, msg);
             return nullptr;
         }
         char str[STR_MAX_SIZE] = {0};
@@ -1744,7 +1753,7 @@ napi_value Common::GetNotificationLabel(const napi_env &env, const napi_value &v
         if (valuetype != napi_string) {
             ANS_LOGE("Wrong argument type. String expected.");
             std::string msg = "Incorrect parameter types. The type of label must be string.";
-            Common::NapiThrow(env, ERROR_PARAM_INVALID, msg);
+            Common::NapiThrowLegacy(env, ERROR_PARAM_INVALID, msg);
             return nullptr;
         }
         char str[STR_MAX_SIZE] = {0};
@@ -1772,7 +1781,7 @@ napi_value Common::GetNotificationBadgeIconStyle(
         if (valuetype != napi_number) {
             ANS_LOGE("Wrong argument type. Number expected.");
             std::string msg = "Incorrect parameter types. The type of badgeIconStyle must be number.";
-            Common::NapiThrow(env, ERROR_PARAM_INVALID, msg);
+            Common::NapiThrowLegacy(env, ERROR_PARAM_INVALID, msg);
             return nullptr;
         }
         napi_get_value_int32(env, result, &badgeIconStyle);
@@ -1799,7 +1808,7 @@ napi_value Common::GetNotificationShowDeliveryTime(
         if (valuetype != napi_boolean) {
             ANS_LOGE("Wrong argument type. Bool expected.");
             std::string msg = "Incorrect parameter types. The type of showDeliveryTime must be bool.";
-            Common::NapiThrow(env, ERROR_PARAM_INVALID, msg);
+            Common::NapiThrowLegacy(env, ERROR_PARAM_INVALID, msg);
             return nullptr;
         }
         napi_get_value_bool(env, result, &showDeliveryTime);
@@ -1824,7 +1833,7 @@ napi_value Common::GetNotificationIsUpdateOnly(
         if (valuetype != napi_boolean) {
             ANS_LOGE("Wrong argument type. Bool expected.");
             std::string msg = "Incorrect parameter types. The type of updateOnly must be bool.";
-            Common::NapiThrow(env, ERROR_PARAM_INVALID, msg);
+            Common::NapiThrowLegacy(env, ERROR_PARAM_INVALID, msg);
             return nullptr;
         }
         napi_get_value_bool(env, result, &isUpdateOnly);
@@ -1851,7 +1860,7 @@ napi_value Common::GetNotificationIsRemoveAllowed(
         if (valuetype != napi_boolean) {
             ANS_LOGE("Wrong argument type. Bool expected.");
             std::string msg = "Incorrect parameter types. The type of isRemoveAllowed must be bool.";
-            Common::NapiThrow(env, ERROR_PARAM_INVALID, msg);
+            Common::NapiThrowLegacy(env, ERROR_PARAM_INVALID, msg);
             return nullptr;
         }
         napi_get_value_bool(env, result, &isRemoveAllowed);
@@ -1878,7 +1887,7 @@ napi_value Common::GetNotificationForceDistributed(
         if (valuetype != napi_boolean) {
             ANS_LOGE("Wrong argument type. Bool expected.");
             std::string msg = "Incorrect parameter types. The type of forceDistributed must be bool.";
-            Common::NapiThrow(env, ERROR_PARAM_INVALID, msg);
+            Common::NapiThrowLegacy(env, ERROR_PARAM_INVALID, msg);
             return nullptr;
         }
         napi_get_value_bool(env, result, &forceDistributed);
@@ -1905,7 +1914,7 @@ napi_value Common::GetNotificationIsNotDistributed(
         if (valuetype != napi_boolean) {
             ANS_LOGE("Wrong argument type. Bool expected.");
             std::string msg = "Incorrect parameter types. The type of notDistributed must be bool.";
-            Common::NapiThrow(env, ERROR_PARAM_INVALID, msg);
+            Common::NapiThrowLegacy(env, ERROR_PARAM_INVALID, msg);
             return nullptr;
         }
         napi_get_value_bool(env, result, &notDistributed);
@@ -1950,7 +1959,7 @@ napi_value Common::GetNotificationActionButtons(
         if (valuetype != napi_object) {
             ANS_LOGE("Wrong argument type. Object expected.");
             std::string msg = "Incorrect parameter types. The type of actionButtons must be object.";
-            Common::NapiThrow(env, ERROR_PARAM_INVALID, msg);
+            Common::NapiThrowLegacy(env, ERROR_PARAM_INVALID, msg);
             return nullptr;
         }
 
@@ -2021,7 +2030,7 @@ napi_value Common::GetNotificationActionButtonsDetailedBasicInfo(
     if (valuetype != napi_object) {
         ANS_LOGE("Wrong argument type. Object expected.");
         std::string msg = "Incorrect parameter types. The type of wantAgent must be object.";
-        Common::NapiThrow(env, ERROR_PARAM_INVALID, msg);
+        Common::NapiThrowLegacy(env, ERROR_PARAM_INVALID, msg);
         return nullptr;
     }
     napi_unwrap(env, value, (void **)&wantAgentPtr);
@@ -2039,7 +2048,7 @@ napi_value Common::GetNotificationActionButtonsDetailedBasicInfo(
         if (valuetype != napi_object) {
             ANS_LOGE("Wrong argument type. Object expected.");
             std::string msg = "Incorrect parameter types. The type of icon must be object.";
-            Common::NapiThrow(env, ERROR_PARAM_INVALID, msg);
+            Common::NapiThrowLegacy(env, ERROR_PARAM_INVALID, msg);
             return nullptr;
         }
         pixelMap = Media::PixelMapNapi::GetPixelMap(env, value);
@@ -2075,7 +2084,7 @@ napi_value Common::GetNotificationActionButtonsDetailedByExtras(
         if (valuetype != napi_object) {
             ANS_LOGE("Wrong argument type. Object expected.");
             std::string msg = "Incorrect parameter types. The type of extras must be object.";
-            Common::NapiThrow(env, ERROR_PARAM_INVALID, msg);
+            Common::NapiThrowLegacy(env, ERROR_PARAM_INVALID, msg);
             return nullptr;
         }
         AAFwk::WantParams wantParams;
@@ -2104,11 +2113,11 @@ napi_value Common::GetNotificationBadgeNumber(
         if (valuetype != napi_number) {
             ANS_LOGE("Wrong argument type. Number expected.");
             std::string msg = "Incorrect parameter types. The type of badgeNumber must be number.";
-            Common::NapiThrow(env, ERROR_PARAM_INVALID, msg);
+            Common::NapiThrowLegacy(env, ERROR_PARAM_INVALID, msg);
             return nullptr;
         }
 
-        napi_get_value_int32(env, result, &badgeNumber);
+        NAPI_CALL(env, napi_get_value_int32(env, result, &badgeNumber));
         if (badgeNumber < 0) {
             ANS_LOGE("Wrong badge number.");
             return nullptr;
@@ -2133,40 +2142,30 @@ napi_value Common::GetNotificationUnifiedGroupInfo(
     if (info == nullptr) {
         ANS_LOGE("Wrong argument type. object expected.");
         std::string msg = "Incorrect parameter types. The type of unifiedGroupInfo must be object.";
-        Common::NapiThrow(env, ERROR_PARAM_INVALID, msg);
+        Common::NapiThrowLegacy(env, ERROR_PARAM_INVALID, msg);
         return nullptr;
     }
     std::shared_ptr<NotificationUnifiedGroupInfo> unifiedGroupInfo = std::make_shared<NotificationUnifiedGroupInfo>();
-    // key?: string
-    auto jsValue = AppExecFwk::GetPropertyValueByPropertyName(env, info, "key", napi_string);
-    if (jsValue != nullptr) {
-        std::string key = AppExecFwk::UnwrapStringFromJS(env, jsValue);
-        unifiedGroupInfo->SetKey(key);
-    }
 
-    // title?: string
-    jsValue = AppExecFwk::GetPropertyValueByPropertyName(env, info, "title", napi_string);
-    if (jsValue != nullptr) {
-        std::string title = AppExecFwk::UnwrapStringFromJS(env, jsValue);
-        unifiedGroupInfo->SetTitle(title);
+    if (GetUnifiedGroupStringProperty(env, info, "key", unifiedGroupInfo,
+        &NotificationUnifiedGroupInfo::SetKey) == nullptr) {
+        return nullptr;
     }
-
-    // content?: string
-    jsValue = AppExecFwk::GetPropertyValueByPropertyName(env, info, "content", napi_string);
-    if (jsValue != nullptr) {
-        std::string content = AppExecFwk::UnwrapStringFromJS(env, jsValue);
-        unifiedGroupInfo->SetContent(content);
+    if (GetUnifiedGroupStringProperty(env, info, "title", unifiedGroupInfo,
+        &NotificationUnifiedGroupInfo::SetTitle) == nullptr) {
+        return nullptr;
     }
-
-    // sceneName?: string
-    jsValue = AppExecFwk::GetPropertyValueByPropertyName(env, info, "sceneName", napi_string);
-    if (jsValue != nullptr) {
-        std::string sceneName = AppExecFwk::UnwrapStringFromJS(env, jsValue);
-        unifiedGroupInfo->SetSceneName(sceneName);
+    if (GetUnifiedGroupStringProperty(env, info, "content", unifiedGroupInfo,
+        &NotificationUnifiedGroupInfo::SetContent) == nullptr) {
+        return nullptr;
+    }
+    if (GetUnifiedGroupStringProperty(env, info, "sceneName", unifiedGroupInfo,
+        &NotificationUnifiedGroupInfo::SetSceneName) == nullptr) {
+        return nullptr;
     }
 
     // extraInfo?: {[key:string] : any}
-    jsValue = AppExecFwk::GetPropertyValueByPropertyName(env, info, "extraInfo", napi_object);
+    auto jsValue = AppExecFwk::GetPropertyValueByPropertyName(env, info, "extraInfo", napi_object);
     if (jsValue != nullptr) {
         std::shared_ptr<AAFwk::WantParams> extras = std::make_shared<AAFwk::WantParams>();
         if (!OHOS::AppExecFwk::UnwrapWantParams(env, jsValue, *extras)) {
@@ -2176,6 +2175,19 @@ napi_value Common::GetNotificationUnifiedGroupInfo(
     }
 
     request.SetUnifiedGroupInfo(unifiedGroupInfo);
+    return NapiGetNull(env);
+}
+
+napi_value Common::GetUnifiedGroupStringProperty(const napi_env &env, const napi_value &info,
+    const char *propName, std::shared_ptr<NotificationUnifiedGroupInfo> &groupInfo,
+    void (NotificationUnifiedGroupInfo::*setter)(const std::string &))
+{
+    auto jsValue = AppExecFwk::GetPropertyValueByPropertyName(env, info, propName, napi_string);
+    if (jsValue == nullptr) {
+        return NapiGetNull(env);
+    }
+    std::string strValue = AppExecFwk::UnwrapStringFromJS(env, jsValue);
+    ((*groupInfo).*setter)(strValue);
     return NapiGetNull(env);
 }
 
@@ -2196,7 +2208,7 @@ napi_value Common::GetNotificationControlFlags(
         if (valuetype != napi_number) {
             ANS_LOGE("Wrong argument type. Number expected.");
             std::string msg = "Incorrect parameter types. The type of notificationControlFlags must be number.";
-            Common::NapiThrow(env, ERROR_PARAM_INVALID, msg);
+            Common::NapiThrowLegacy(env, ERROR_PARAM_INVALID, msg);
             return nullptr;
         }
 
@@ -2223,7 +2235,7 @@ napi_value Common::GetNotificationPriorityNotificationType(
         if (valuetype != napi_string) {
             ANS_LOGE("Wrong argument type. String expected.");
             std::string msg = "Incorrect parameter types. The type of priorityNotificationType must be string.";
-            Common::NapiThrow(env, ERROR_PARAM_INVALID, msg);
+            Common::NapiThrowLegacy(env, ERROR_PARAM_INVALID, msg);
             return nullptr;
         }
 

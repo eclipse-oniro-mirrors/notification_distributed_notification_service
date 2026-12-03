@@ -42,6 +42,7 @@ ohos_unittest("notification_shell_command_dump_test") {
   include_dirs = []
 
   sources = [
+    "${core_path}/common/src/ans_service_errors.cpp",
     "${tools_path}/dump/src/notification_shell_command.cpp",
     "${tools_path}/dump/src/shell_command.cpp",
     "${tools_path}/test/mock/mock_ans_notification.cpp",
@@ -65,7 +66,7 @@ ohos_unittest("notification_shell_command_dump_test") {
 
   deps = [
     "${frameworks_module_ans_path}:ans_innerkits",
-    "${services_path}/ans:ans_service_sources",
+    "${services_path}/ans:ans_service_sources_test",
   ]
 
   external_deps = [
@@ -74,9 +75,10 @@ ohos_unittest("notification_shell_command_dump_test") {
     "ability_base:want",
     "ability_base:zuri",
     "ability_runtime:ability_connect_callback_stub",
-    "access_token:libnativetoken",
+    "access_token:libnativetoken_shared",
     "access_token:libtoken_setproc",
     "bundle_framework:appexecfwk_base",
+    "cJSON:cjson",
     "c_utils:utils",
     "common_event_service:cesfwk_innerkits",
     "eventhandler:libeventhandler",

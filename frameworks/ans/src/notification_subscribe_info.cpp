@@ -22,10 +22,11 @@
 #include "parcel.h"                       // for Parcel
 #include "refbase.h"
 #include "voice_content_option.h"
+#include "picture_option.h"
+#include "ans_const_define.h"
 
 namespace OHOS {
 namespace Notification {
-constexpr uint32_t MAX_SLOT_SIZE = 1000;
 NotificationSubscribeInfo::NotificationSubscribeInfo()
 {}
 
@@ -42,6 +43,10 @@ NotificationSubscribeInfo::NotificationSubscribeInfo(const NotificationSubscribe
     slotTypes_ = subscribeInfo.GetSlotTypes();
     filterType_ = subscribeInfo.GetFilterType();
     voiceContentOption_ = subscribeInfo.GetVoiceContentOption();
+    pictureOption_ = subscribeInfo.GetPictureOption();
+    enableClassification_ = subscribeInfo.GetEnableClassification();
+    needSilentReplayOnSubscribe_ = subscribeInfo.GetNeedSilentReplayOnSubscribe();
+    priorityStrategy_ = subscribeInfo.GetPriorityStrategy();
 }
 
 void NotificationSubscribeInfo::AddAppName(const std::string appName)
@@ -108,6 +113,20 @@ bool NotificationSubscribeInfo::MarshallingVoiceContentOption(Parcel &parcel) co
     return true;
 }
 
+bool NotificationSubscribeInfo::MarshallingPictureOption(Parcel &parcel) const
+{
+    bool hasPicture = (pictureOption_ != nullptr);
+    if (!parcel.WriteBool(hasPicture)) {
+        ANS_LOGE("Can't write hasPictureOption");
+        return false;
+    }
+    if (hasPicture && !pictureOption_->Marshalling(parcel)) {
+        ANS_LOGE("Can't write pictureOption_");
+        return false;
+    }
+    return true;
+}
+
 bool NotificationSubscribeInfo::Marshalling(Parcel &parcel) const
 {
     // write appNames_
@@ -166,6 +185,21 @@ bool NotificationSubscribeInfo::Marshalling(Parcel &parcel) const
     if (!MarshallingVoiceContentOption(parcel)) {
         return false;
     }
+    if (!MarshallingPictureOption(parcel)) {
+        return false;
+    }
+    if (!parcel.WriteBool(enableClassification_)) {
+        ANS_LOGE("Can't write enableClassification");
+        return false;
+    }
+    if (!parcel.WriteBool(needSilentReplayOnSubscribe_)) {
+        ANS_LOGE("Can't write needSilentReplayOnSubscribe");
+        return false;
+    }
+    if (!parcel.WriteInt32(priorityStrategy_)) {
+        ANS_LOGE("Can't write priorityStrategy");
+        return false;
+    }
     return true;
 }
 
@@ -190,24 +224,42 @@ uint32_t NotificationSubscribeInfo::GetSubscribedFlags() const
     return subscribedFlags_;
 }
 
-bool NotificationSubscribeInfo::ReadFromParcel(Parcel &parcel)
+bool NotificationSubscribeInfo::ReadVoiceContentOptionFromParcel(Parcel &parcel)
 {
-    // read appNames_
-    if (!parcel.ReadStringVector(&appNames_)) {
-        ANS_LOGE("Can't read appNames_");
+    bool hasVoiceContentOption = false;
+    if (!parcel.ReadBool(hasVoiceContentOption)) {
+        ANS_LOGE("ReadBool failed, function: %{public}s, field: %{public}s", __FUNCTION__, "hasVoiceContentOption");
         return false;
     }
-    //read deviceType_
-    if (!parcel.ReadString(deviceType_)) {
-        ANS_LOGE("Can't read deviceType_");
+    if (hasVoiceContentOption) {
+        voiceContentOption_ = VoiceContentOption::Unmarshalling(parcel);
+        if (voiceContentOption_ == nullptr) {
+            ANS_LOGE("Failed to unmarshal voiceContentOption_");
+            return false;
+        }
+    }
+    return true;
+}
+
+bool NotificationSubscribeInfo::ReadPictureOptionFromParcel(Parcel &parcel)
+{
+    bool hasPictureOption = false;
+    if (!parcel.ReadBool(hasPictureOption)) {
+        ANS_LOGE("ReadBool failed, function: %{public}s, field: %{public}s", __FUNCTION__, "hasPictureOption");
         return false;
     }
-    //read userId_
-    if (!parcel.ReadInt32(userId_)) {
-        ANS_LOGE("Can't read userId_");
-        return false;
+    if (hasPictureOption) {
+        pictureOption_ = PictureOption::Unmarshalling(parcel);
+        if (pictureOption_ == nullptr) {
+            ANS_LOGE("Failed to unmarshal pictureOption_");
+            return false;
+        }
     }
-    //read slotTypes_
+    return true;
+}
+
+bool NotificationSubscribeInfo::ReadSlotTypesFromParcel(Parcel &parcel)
+{
     uint32_t size = 0;
     if (!parcel.ReadUint32(size)) {
         ANS_LOGE("Can't read size");
@@ -224,29 +276,44 @@ bool NotificationSubscribeInfo::ReadFromParcel(Parcel &parcel)
             return false;
         }
         slotTypes_.emplace_back(static_cast<NotificationConstant::SlotType>(slotType));
-        }
-    // read filterType_
+    }
+    return true;
+}
+
+bool NotificationSubscribeInfo::ReadFromParcel(Parcel &parcel)
+{
+    if (!parcel.ReadStringVector(&appNames_)) {
+        ANS_LOGE("Can't read appNames_");
+        return false;
+    }
+    if (!parcel.ReadString(deviceType_)) {
+        ANS_LOGE("Can't read deviceType_");
+        return false;
+    }
+    if (!parcel.ReadInt32(userId_)) {
+        ANS_LOGE("Can't read userId_");
+        return false;
+    }
+    if (!ReadSlotTypesFromParcel(parcel)) {
+        return false;
+    }
     if (!parcel.ReadUint32(filterType_)) {
         ANS_LOGE("Can't read filterType_");
         return false;
     }
-
-    // read needNotifyApplicationChanged_
     needNotifyApplicationChanged_ = parcel.ReadBool();
-    // read needNotifyResponse
     needNotifyResponse_ = parcel.ReadBool();
-    // read isSubscribeSelf_
     isSubscribeSelf_ = parcel.ReadBool();
     subscribedFlags_ = parcel.ReadUint32();
-
-    bool hasVoiceContentOption = parcel.ReadBool();
-    if (hasVoiceContentOption) {
-        voiceContentOption_ = VoiceContentOption::Unmarshalling(parcel);
-        if (voiceContentOption_ == nullptr) {
-            ANS_LOGE("Failed to unmarshal voiceContentOption_");
-            return false;
-        }
+    if (!ReadVoiceContentOptionFromParcel(parcel)) {
+        return false;
     }
+    if (!ReadPictureOptionFromParcel(parcel)) {
+        return false;
+    }
+    enableClassification_ = parcel.ReadBool();
+    needSilentReplayOnSubscribe_ = parcel.ReadBool();
+    priorityStrategy_ = parcel.ReadInt32();
     return true;
 }
 
@@ -266,6 +333,19 @@ std::string NotificationSubscribeInfo::Dump()
     if (voiceContentOption_ != nullptr) {
         voiceContentOption = voiceContentOption_->GetEnabled() ? "enabled" : "disabled";
     }
+    std::string pictureOption = "null";
+    if (pictureOption_ != nullptr) {
+        std::vector<std::string> picList = pictureOption_->GetPreparseLiveViewPicList();
+        if (!picList.empty()) {
+            pictureOption = "[";
+            for (const auto &pic : picList) {
+                pictureOption += pic + ", ";
+            }
+            pictureOption += "]";
+        } else {
+            pictureOption = "[]";
+        }
+    }
     return "NotificationSubscribeInfo{ "
             "appNames = [" + appNames + "]" +
             "deviceType = " + deviceType_ +
@@ -276,6 +356,10 @@ std::string NotificationSubscribeInfo::Dump()
             "needResponse = " + std::to_string(needNotifyResponse_) +
             "isSubscribeSelf = " + std::to_string(isSubscribeSelf_) +
             "voiceContentOption = " + voiceContentOption +
+            "pictureOption = " + pictureOption +
+            "enableClassification = " + std::to_string(enableClassification_) +
+            "needSilentReplayOnSubscribe = " + std::to_string(needSilentReplayOnSubscribe_) +
+            "priorityStrategy = " + std::to_string(priorityStrategy_) +
             " }";
 }
 
@@ -291,6 +375,10 @@ int32_t NotificationSubscribeInfo::GetSubscriberUid() const
 
 void NotificationSubscribeInfo::SetSubscriberBundleName(const std::string &bundleName)
 {
+    if (bundleName.empty() || bundleName.length() > STR_MAX_SIZE) {
+        ANS_LOGE("invalid bundleName, function: %{public}s", __FUNCTION__);
+        return;
+    }
     subscriberBundleName_ = bundleName;
 }
 
@@ -357,6 +445,46 @@ void NotificationSubscribeInfo::SetVoiceContentOption(const sptr<VoiceContentOpt
 sptr<VoiceContentOption> NotificationSubscribeInfo::GetVoiceContentOption() const
 {
     return voiceContentOption_;
+}
+
+void NotificationSubscribeInfo::SetPictureOption(const sptr<PictureOption> &option)
+{
+    pictureOption_ = option;
+}
+
+sptr<PictureOption> NotificationSubscribeInfo::GetPictureOption() const
+{
+    return pictureOption_;
+}
+
+void NotificationSubscribeInfo::SetEnableClassification(bool enableClassification)
+{
+    enableClassification_ = enableClassification;
+}
+
+bool NotificationSubscribeInfo::GetEnableClassification() const
+{
+    return enableClassification_;
+}
+
+void NotificationSubscribeInfo::SetNeedSilentReplayOnSubscribe(bool needSilentReplayOnSubscribe)
+{
+    needSilentReplayOnSubscribe_ = needSilentReplayOnSubscribe;
+}
+
+bool NotificationSubscribeInfo::GetNeedSilentReplayOnSubscribe() const
+{
+    return needSilentReplayOnSubscribe_;
+}
+
+void NotificationSubscribeInfo::SetPriorityStrategy(int32_t priorityStrategy)
+{
+    priorityStrategy_ = priorityStrategy;
+}
+
+int32_t NotificationSubscribeInfo::GetPriorityStrategy() const
+{
+    return priorityStrategy_;
 }
 }  // namespace Notification
 }  // namespace OHOS

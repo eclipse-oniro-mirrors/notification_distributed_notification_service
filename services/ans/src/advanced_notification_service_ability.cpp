@@ -14,22 +14,25 @@
  */
 
 #include "advanced_notification_service_ability.h"
+#include "singleton.h"
 #include "notification_extension_wrapper.h"
 #include "system_event_observer.h"
 #include "common_event_manager.h"
-#include "common_event_support.h"
 #ifdef ALL_SCENARIO_COLLABORATION
 #include "distributed_device_manager.h"
 #include "distributed_extension_service.h"
 #endif
 #include "advanced_notification_service.h"
+#include "notification_clean_mgr.h"
+#include "notification_preferences.h"
 #ifdef ENABLE_ANS_TELEPHONY_CUST_WRAPPER
 #include "telephony_extension_wrapper.h"
 #endif
 #include "advanced_datashare_helper.h"
 #include "notification_ai_extension_wrapper.h"
 #include "advanced_notification_inline.h"
-#include "time_service_client.h"
+#include "ans_service_errors.h"
+#include "parameters.h"
 
 namespace OHOS {
 namespace Notification {
@@ -39,9 +42,11 @@ REGISTER_SYSTEM_ABILITY_BY_ID(AdvancedNotificationServiceAbility, ADVANCED_NOTIF
 
 const std::string EXTENSION_BACKUP = "backup";
 const std::string EXTENSION_RESTORE = "restore";
+const std::string EXTENSION_CLEAN = "sa_cleanup";
+const std::string BOOTEVENT_ANS_REGISTER_READY = "bootevent.ans.register.ready";
+const std::string CLEANUP_MODE_PARAM = "ohos.boot.cleanup.mode";
+const std::string PARAM_TRUE = "true";
 const int32_t ALL_CONNECT_SA_ID = 70633;
-static int64_t g_saStartTime;
-static int64_t g_saStartBootTime;
 
 AdvancedNotificationServiceAbility::AdvancedNotificationServiceAbility(const int32_t systemAbilityId, bool runOnCreate)
     : SystemAbility(systemAbilityId, runOnCreate), service_(nullptr)
@@ -54,17 +59,29 @@ AdvancedNotificationServiceAbility::~AdvancedNotificationServiceAbility()
 
 void AdvancedNotificationServiceAbility::OnStart()
 {
+    if (IsBopdOrRescueMode()) {
+        ANS_LOGW("Skip init agentmgr in bopd or rescue mode");
+        return;
+    }
     if (service_ != nullptr) {
         return;
     }
-    g_saStartTime = GetCurrentTime();
-    sptr<MiscServices::TimeServiceClient> timer = MiscServices::TimeServiceClient::GetInstance();
-    g_saStartBootTime = timer->GetBootTimeMs();
+    SystemEventObserver::InitSaStartTime();
     service_ = AdvancedNotificationService::GetInstance();
+    if (service_ == nullptr) {
+        ANS_LOGE("Failed to create AdvancedNotificationService instance.");
+        return;
+    }
+    NotificationPreferences::GetInstance()->SetSafeModeStatus(IsSafeBootMode());
     service_->CreateDialogManager();
-    service_->InitPublishProcess();
     
     if (!Publish(service_)) {
+        return;
+    }
+
+    if (IsCleanupModeEnabled()) {
+        ANS_LOGW("Cleanup mode, skip remaining init and send register ready");
+        ProcessRegisterReady();
         return;
     }
 
@@ -74,7 +91,7 @@ void AdvancedNotificationServiceAbility::OnStart()
 #ifdef ENABLE_ANS_TELEPHONY_CUST_WRAPPER
     TEL_EXTENTION_WRAPPER->InitTelExtentionWrapper();
 #endif
-#ifdef ANS_FEATURE_PRIORITY_NOTIFICATION
+#if defined(ANS_FEATURE_PRIORITY_NOTIFICATION) || defined(ANS_FEATURE_AGGREGATION_NOTIFICATION)
     NOTIFICATION_AI_EXTENSION_WRAPPER->Init();
 #endif
     AddSystemAbilityListener(DISTRIBUTED_HARDWARE_DEVICEMANAGER_SA_ID);
@@ -82,6 +99,14 @@ void AdvancedNotificationServiceAbility::OnStart()
 #ifdef NOTIFICATION_EXTENSION_SUBSCRIPTION_SUPPORTED
     service_->TryStartExtensionSubscribeService();
 #endif
+    RecoverLiveViewOnStart();
+}
+
+void AdvancedNotificationServiceAbility::RecoverLiveViewOnStart()
+{
+    if (service_ != nullptr) {
+        service_->RecoverLiveViewFromDb();
+    }
 }
 
 void AdvancedNotificationServiceAbility::OnStop()
@@ -95,14 +120,14 @@ bool AdvancedNotificationServiceAbility::SubscribeCommonEvent()
     if (isDatashaReready_) {
         return false;
     }
+    if (subscriber_ != nullptr) {
+        // Already subscribed (e.g. CES re-online while datashare not ready):
+        // the existing subscription is kept alive by the CES client SDK
+        // self-healing, do not subscribe again to avoid duplicate delivery.
+        return true;
+    }
     EventFwk::MatchingSkills matchingSkills;
     matchingSkills.AddEvent("usual.event.DATA_SHARE_READY");
-#ifdef ANS_FEATURE_NOTIFICATION_STATISTICS
-    matchingSkills.AddEvent(EventFwk::CommonEventSupport::COMMON_EVENT_TIME_CHANGED);
-    matchingSkills.AddEvent(EventFwk::CommonEventSupport::COMMON_EVENT_TIMEZONE_CHANGED);
-    matchingSkills.AddEvent(EventFwk::CommonEventSupport::COMMON_EVENT_PACKAGE_REMOVED);
-    matchingSkills.AddEvent(EventFwk::CommonEventSupport::COMMON_EVENT_USER_REMOVED);
-#endif
     EventFwk::CommonEventSubscribeInfo subscribeInfo(matchingSkills);
     subscriber_ = std::make_shared<SystemEventSubscriber>(
         subscribeInfo, std::bind(&AdvancedNotificationServiceAbility::OnReceiveEvent, this, std::placeholders::_1));
@@ -110,7 +135,11 @@ bool AdvancedNotificationServiceAbility::SubscribeCommonEvent()
         ANS_LOGD("subscriber_ is nullptr");
         return false;
     }
-    EventFwk::CommonEventManager::SubscribeCommonEvent(subscriber_);
+    if (!EventFwk::CommonEventManager::SubscribeCommonEvent(subscriber_)) {
+        // Reset so that the next OnAddSystemAbility(CES) can retry.
+        subscriber_ = nullptr;
+        return false;
+    }
 
     return true;
 }
@@ -129,7 +158,8 @@ void AdvancedNotificationServiceAbility::OnAddSystemAbility(int32_t systemAbilit
     if (systemAbilityId == DISTRIBUTED_KV_DATA_SERVICE_ABILITY_ID) {
         ANS_LOGW("DISTRIBUTED_KV_DATA_SERVICE_ABILITY_ID");
         if (AdvancedDatashareObserver::GetInstance().CheckIfSettingsDataReady()) {
-            if (isDatashaReready_) {
+            bool expected = false;
+            if (!isDatashaReready_.compare_exchange_strong(expected, true)) {
                 return;
             }
 #ifdef ENABLE_ANS_AGGREATION
@@ -137,7 +167,6 @@ void AdvancedNotificationServiceAbility::OnAddSystemAbility(int32_t systemAbilit
 #endif
             AdvancedDatashareHelper::SetIsDataShareReady(true);
             DelayedSingleton<AdvancedDatashareHelper>::GetInstance()->Init();
-            isDatashaReready_ = true;
         }
     } else if (systemAbilityId == COMMON_EVENT_SERVICE_ID) {
         if (!SubscribeCommonEvent()) {
@@ -170,43 +199,16 @@ void AdvancedNotificationServiceAbility::OnReceiveEvent(const EventFwk::CommonEv
     std::string action = data.GetWant().GetAction();
     ANS_LOGI("receive %{public}s", action.c_str());
     if (action == "usual.event.DATA_SHARE_READY") {
-        if (isDatashaReready_) {
+        bool expected = false;
+        if (!isDatashaReready_.compare_exchange_strong(expected, true)) {
             return;
         }
         AdvancedDatashareHelper::SetIsDataShareReady(true);
         DelayedSingleton<AdvancedDatashareHelper>::GetInstance()->Init();
-        isDatashaReready_ = true;
 #ifdef ENABLE_ANS_AGGREATION
         EXTENTION_WRAPPER->CheckIfSetlocalSwitch();
 #endif
     }
-#ifdef ANS_FEATURE_NOTIFICATION_STATISTICS
-    if (action == EventFwk::CommonEventSupport::COMMON_EVENT_TIME_CHANGED ||
-        action == EventFwk::CommonEventSupport::COMMON_EVENT_TIMEZONE_CHANGED) {
-        int64_t current = GetCurrentTime();
-        sptr<MiscServices::TimeServiceClient> timer = MiscServices::TimeServiceClient::GetInstance();
-        int64_t bootTimeMs = timer->GetBootTimeMs();
-        int64_t realTime = g_saStartTime + (bootTimeMs - g_saStartBootTime);
-        int64_t diffTime = current - realTime;
-        g_saStartTime = current;
-        g_saStartBootTime = bootTimeMs;
-        NotificationPreferences::GetInstance()->UpdateCustomTimeData(diffTime);
-        NotificationAnalyticsUtil::UpdateCleanExperDataTimer();
-        return;
-    }
-    if (action == EventFwk::CommonEventSupport::COMMON_EVENT_PACKAGE_REMOVED) {
-        AppExecFwk::ElementName ele = data.GetWant().GetElement();
-        std::string bundleName = ele.GetBundleName();
-        int32_t uid = data.GetWant().GetIntParam(AppExecFwk::Constants::UID, -1);
-        int32_t userId = data.GetWant().GetIntParam(AppExecFwk::Constants::USER_ID, -1);
-
-        NotificationPreferences::GetInstance()->DeleteStatisticsByBundle(userId, bundleName, uid);
-        return;
-    }
-    if (action == EventFwk::CommonEventSupport::COMMON_EVENT_USER_REMOVED) {
-        NotificationPreferences::GetInstance()->DropStatisticsTable(data.GetCode());
-    }
-#endif
 }
 
 void AdvancedNotificationServiceAbility::OnRemoveSystemAbility(int32_t systemAbilityId, const std::string &deviceId)
@@ -220,6 +222,22 @@ int32_t AdvancedNotificationServiceAbility::OnExtension(const std::string& exten
     MessageParcel& data, MessageParcel& reply)
 {
     ANS_LOGI("extension is %{public}s.", extension.c_str());
+    if (extension == EXTENSION_CLEAN) {
+        if (!IsCleanupModeEnabled()) {
+            ANS_LOGE("OnClean dispatched but not in Cleanup mode, refuse to clean");
+            return ERR_ANS_INNER_NOT_ALLOWED;
+        }
+        auto cleanMgr = DelayedSingleton<NotificationCleanMgr>::GetInstance();
+        if (cleanMgr == nullptr) {
+            ANS_LOGE("Get NotificationCleanMgr failed");
+            return ERR_ANS_INNER_SERVICE_NOT_READY;
+        }
+        int32_t ret = cleanMgr->OnClean();
+        if (ret != ERR_ANS_INNER_OK) {
+            ANS_LOGE("OnClean failed, err is %{public}d.", ret);
+        }
+        return ret;
+    }
     auto notificationService = AdvancedNotificationService::GetInstance();
     if (notificationService == nullptr) {
         ANS_LOGW("notification service is not initial.");
@@ -231,6 +249,46 @@ int32_t AdvancedNotificationServiceAbility::OnExtension(const std::string& exten
         return notificationService->OnRestore(data, reply);
     }
     return ERR_OK;
+}
+
+bool AdvancedNotificationServiceAbility::IsBopdMode()
+{
+    const std::unordered_set<std::string> bopdModeSet = {
+        "0x2",
+        "0x3",
+        "0x6",
+        "0x7",
+        "0xa",
+        "0xe",
+        "0xf",
+    };
+    auto mode = OHOS::system::GetParameter("ohos.boot.bopd.mode", "NA");
+    return bopdModeSet.find(mode) != bopdModeSet.end();
+}
+
+bool AdvancedNotificationServiceAbility::IsBopdOrRescueMode()
+{
+    bool isBopdOrRescue = (IsBopdMode() || OHOS::system::GetParameter("soc.boot.mode", "") == "rescue");
+    return isBopdOrRescue;
+}
+
+bool AdvancedNotificationServiceAbility::IsSafeBootMode()
+{
+    return OHOS::system::GetParameter("ohos.boot.mode", "") == "safemode";
+}
+
+bool AdvancedNotificationServiceAbility::IsCleanupModeEnabled()
+{
+    return OHOS::system::GetParameter(CLEANUP_MODE_PARAM, "") == PARAM_TRUE;
+}
+
+void AdvancedNotificationServiceAbility::ProcessRegisterReady()
+{
+    ANS_LOGI("ProcessRegisterReady start");
+    if (!OHOS::system::SetParameter(BOOTEVENT_ANS_REGISTER_READY, PARAM_TRUE)) {
+        ANS_LOGE("set ans register ready failed");
+    }
+    ANS_LOGI("ProcessRegisterReady end");
 }
 }  // namespace Notification
 }  // namespace OHOS

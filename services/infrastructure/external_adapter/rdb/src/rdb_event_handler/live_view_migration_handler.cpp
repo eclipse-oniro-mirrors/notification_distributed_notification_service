@@ -26,6 +26,7 @@ const std::string LiveViewMigrationHandler::NOTIFICATION_VALUE = "VALUE";
 const int32_t LiveViewMigrationHandler::NOTIFICATION_KEY_INDEX = 0;
 const int32_t LiveViewMigrationHandler::NOTIFICATION_VALUE_INDEX = 1;
 const std::string LiveViewMigrationHandler::LIVE_VIEW_KEY = "secure_live_view";
+const std::string LiveViewMigrationHandler::KV_BUSINESS_TABLE_PREFIX = "notification_table";
 
 int32_t LiveViewMigrationHandler::OnUpgrade(
     NativeRdb::RdbStore &rdbStore, int32_t oldVersion, int32_t newVersion)
@@ -50,9 +51,55 @@ int32_t LiveViewMigrationHandler::OnUpgrade(
     return NativeRdb::E_OK;
 }
 
+int32_t LiveViewMigrationHandler::OnUpgradeFailure(NativeRdb::RdbStore &rdbStore)
+{
+    ANS_LOGI("Cleaning up live view data due to upgrade failure");
+    std::set<std::string> tables = GetTableNames(rdbStore);
+    if (tables.empty()) {
+        ANS_LOGE("Failed to enumerate tables for live view cleanup");
+        return NativeRdb::E_ERROR;
+    }
+    int32_t ret = rdbStore.BeginTransaction();
+    if (ret != NativeRdb::E_OK) {
+        ANS_LOGE("BeginTransaction failed, ret=%{public}d", ret);
+        return ret;
+    }
+    for (const auto &tableName : tables) {
+        if (!IsKvBusinessTable(tableName)) {
+            continue;
+        }
+        NativeRdb::RdbPredicates predicates(tableName);
+        predicates.BeginsWith(NOTIFICATION_KEY, LIVE_VIEW_KEY);
+        int32_t deletedRows = 0;
+        ret = rdbStore.Delete(deletedRows, predicates);
+        if (ret != NativeRdb::E_OK) {
+            ANS_LOGE("Failed to delete live view data from %{public}s: %{public}d", tableName.c_str(), ret);
+            rdbStore.RollBack();
+            return ret;
+        }
+    }
+    ret = rdbStore.Commit();
+    if (ret != NativeRdb::E_OK) {
+        ANS_LOGE("Commit failed, ret=%{public}d", ret);
+        rdbStore.RollBack();
+        return ret;
+    }
+    return NativeRdb::E_OK;
+}
+
+bool LiveViewMigrationHandler::IsKvBusinessTable(const std::string &tableName) const
+{
+    return tableName.compare(0, std::string(KV_BUSINESS_TABLE_PREFIX).size(), KV_BUSINESS_TABLE_PREFIX) == 0;
+}
+
 std::string LiveViewMigrationHandler::GetHandlerName() const
 {
     return "LiveViewMigrationHandler";
+}
+
+std::string LiveViewMigrationHandler::GetMigrationMarkKey() const
+{
+    return "upgrade_migration_mark_live_view";
 }
 
 std::set<std::string> LiveViewMigrationHandler::GetTableNames(NativeRdb::RdbStore &rdbStore)
@@ -119,13 +166,18 @@ bool LiveViewMigrationHandler::ProcessResultSet(
         return false;
     }
 
+    bool allProcessed = true;
     do {
         if (!ProcessRow(absSharedResultSet, rdbStore, tableName)) {
-            return false;
+            // Continue with the remaining rows so one bad record does not block
+            // migration of the whole table.
+            ANS_LOGW("Failed to process one liveview row in %{public}s, continue with the rest",
+                tableName.c_str());
+            allProcessed = false;
         }
     } while (absSharedResultSet->GoToNextRow() == NativeRdb::E_OK);
 
-    return true;
+    return allProcessed;
 }
 
 bool LiveViewMigrationHandler::ProcessRow(
@@ -162,7 +214,15 @@ bool LiveViewMigrationHandler::ProcessRow(
 
         ANS_LOGD("Updated liveview row with key: %{public}s", resultKey.c_str());
     } else {
-        ANS_LOGE("UpdateRequestJsonObject failed.");
+        ANS_LOGE("Migration failed, deleting corrupt row. key=%{public}s", resultKey.c_str());
+        NativeRdb::RdbPredicates predicates(tableName);
+        predicates.EqualTo(NOTIFICATION_KEY, resultKey);
+        int32_t deletedRows = 0;
+        int32_t deleteRet = rdbStore.Delete(deletedRows, predicates);
+        if (deleteRet != NativeRdb::E_OK || deletedRows == 0) {
+            ANS_LOGE("Failed to delete corrupt row, ret=%{public}d, deleted=%{public}d, key=%{public}s",
+                deleteRet, deletedRows, resultKey.c_str());
+        }
     }
     return ret;
 }

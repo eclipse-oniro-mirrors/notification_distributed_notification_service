@@ -18,13 +18,16 @@
 #include "napi_base_context.h"
 
 #include "ans_dialog_host_client.h"
+#include "ans_service_errors.h"
 #include "ans_inner_errors.h"
+#include "ans_notification.h"
 #include "enable_notification.h"
 #include "js_ans_dialog_callback.h"
 #include "common_event_manager.h"
 
 namespace OHOS {
 namespace NotificationNapi {
+using OHOS::Notification::AnsNotification;
 const int IS_NOTIFICATION_ENABLE_MAX_PARA = 2;
 void AsyncCompleteCallbackNapiEnableNotification(napi_env env, napi_status status, void *data)
 {
@@ -51,14 +54,14 @@ napi_value NapiEnableNotification(napi_env env, napi_callback_info info)
     ANS_LOGD("called");
     EnableParams params {};
     if (ParseParameters(env, info, params) == nullptr) {
-        Common::NapiThrow(env, ERROR_PARAM_INVALID);
+        Common::NapiThrow(env, ERR_ANS_INNER_INVALID_PARAM);
         return Common::NapiGetUndefined(env);
     }
 
     AsyncCallbackInfoEnable *asynccallbackinfo =
         new (std::nothrow) AsyncCallbackInfoEnable {.env = env, .asyncWork = nullptr, .params = params};
     if (!asynccallbackinfo) {
-        Common::NapiThrow(env, ERROR_INTERNAL_ERROR);
+        Common::NapiThrow(env, ERR_ANS_INNER_TASK_ERR);
         return Common::JSParaError(env, params.callback);
     }
     napi_value promise = nullptr;
@@ -67,7 +70,7 @@ napi_value NapiEnableNotification(napi_env env, napi_callback_info info)
     napi_value resourceName = nullptr;
     napi_create_string_latin1(env, "enableNotification", NAPI_AUTO_LENGTH, &resourceName);
     // Asynchronous function call
-    napi_create_async_work(env,
+    napi_status status = napi_create_async_work(env,
         nullptr,
         resourceName,
         [](napi_env env, void *data) {
@@ -75,19 +78,46 @@ napi_value NapiEnableNotification(napi_env env, napi_callback_info info)
             AsyncCallbackInfoEnable *asynccallbackinfo = static_cast<AsyncCallbackInfoEnable *>(data);
             if (asynccallbackinfo) {
                 std::string deviceId {""};
-                asynccallbackinfo->info.errorCode = NotificationHelper::SetNotificationsEnabledForSpecifiedBundle(
-                    asynccallbackinfo->params.option, deviceId, asynccallbackinfo->params.enable);
+
+                asynccallbackinfo->info.errorCode =
+                    AnsNotification::GetInstance()->
+                    SetNotificationsEnabledForSpecifiedBundle(
+                        asynccallbackinfo->params.option, deviceId, asynccallbackinfo->params.enable);
                 ANS_LOGI("enableNotification code=%{public}d", asynccallbackinfo->info.errorCode);
             }
         },
         AsyncCompleteCallbackNapiEnableNotification,
         (void *)asynccallbackinfo,
         &asynccallbackinfo->asyncWork);
+    if (status != napi_ok) {
+        ANS_LOGE("Create NapiEnableNotification async work failed.");
+        asynccallbackinfo->info.errorCode = ERR_ANS_INNER_TASK_ERR;
+        Common::CreateReturnValue(env, asynccallbackinfo->info, Common::NapiGetNull(env));
+        bool isCallback = asynccallbackinfo->info.isCallback;
+        if (asynccallbackinfo->info.callback != nullptr) {
+            napi_delete_reference(env, asynccallbackinfo->info.callback);
+        }
+        delete asynccallbackinfo;
+        asynccallbackinfo = nullptr;
+        return isCallback ? Common::NapiGetNull(env) : promise;
+    }
 
-    bool isCallback = asynccallbackinfo->info.isCallback;
-    napi_queue_async_work_with_qos(env, asynccallbackinfo->asyncWork, napi_qos_user_initiated);
+    status = napi_queue_async_work_with_qos(env, asynccallbackinfo->asyncWork, napi_qos_user_initiated);
+    if (status != napi_ok) {
+        ANS_LOGE("Queue NapiEnableNotification async work failed.");
+        asynccallbackinfo->info.errorCode = ERR_ANS_INNER_TASK_ERR;
+        Common::CreateReturnValue(env, asynccallbackinfo->info, Common::NapiGetNull(env));
+        bool isCallback = asynccallbackinfo->info.isCallback;
+        if (asynccallbackinfo->info.callback != nullptr) {
+            napi_delete_reference(env, asynccallbackinfo->info.callback);
+        }
+        napi_delete_async_work(env, asynccallbackinfo->asyncWork);
+        delete asynccallbackinfo;
+        asynccallbackinfo = nullptr;
+        return isCallback ? Common::NapiGetNull(env) : promise;
+    }
 
-    if (isCallback) {
+    if (asynccallbackinfo->info.isCallback) {
         ANS_LOGD("null isCallback");
         return Common::NapiGetNull(env);
     } else {
@@ -122,7 +152,7 @@ __attribute__((no_sanitize("cfi"))) napi_value NapiIsNotificationEnabled(napi_en
     IsEnableParams params {};
     if (ParseParameters(env, info, params) == nullptr) {
         ANS_LOGD("null ParseParameters");
-        Common::NapiThrow(env, ERROR_PARAM_INVALID);
+        Common::NapiThrow(env, ERR_ANS_INNER_INVALID_PARAM);
         return Common::NapiGetUndefined(env);
     }
 
@@ -130,7 +160,7 @@ __attribute__((no_sanitize("cfi"))) napi_value NapiIsNotificationEnabled(napi_en
         new (std::nothrow) AsyncCallbackInfoIsEnable {.env = env, .asyncWork = nullptr, .params = params};
     if (!asynccallbackinfo) {
         ANS_LOGD("null asynccallbackinfo");
-        Common::NapiThrow(env, ERROR_INTERNAL_ERROR);
+        Common::NapiThrow(env, ERR_ANS_INNER_TASK_ERR);
         return Common::JSParaError(env, params.callback);
     }
     napi_value promise = nullptr;
@@ -139,7 +169,7 @@ __attribute__((no_sanitize("cfi"))) napi_value NapiIsNotificationEnabled(napi_en
     napi_value resourceName = nullptr;
     napi_create_string_latin1(env, "isNotificationEnabled", NAPI_AUTO_LENGTH, &resourceName);
     // Asynchronous function call
-    napi_create_async_work(env,
+    napi_status status = napi_create_async_work(env,
         nullptr,
         resourceName,
         [](napi_env env, void *data) {
@@ -147,22 +177,25 @@ __attribute__((no_sanitize("cfi"))) napi_value NapiIsNotificationEnabled(napi_en
             AsyncCallbackInfoIsEnable *asynccallbackinfo = static_cast<AsyncCallbackInfoIsEnable *>(data);
             if (asynccallbackinfo) {
                 if (asynccallbackinfo->params.hasBundleOption) {
-                    asynccallbackinfo->info.errorCode = NotificationHelper::IsAllowedNotify(
-                        asynccallbackinfo->params.option, asynccallbackinfo->allowed);
+                    asynccallbackinfo->info.errorCode =
+                        AnsNotification::GetInstance()->IsAllowedNotify(
+                            asynccallbackinfo->params.option, asynccallbackinfo->allowed);
                     ANS_LOGI("isNotificationEnabled bundle:%{public}s,uid:%{public}d,"
                         "code=%{public}d,allowed=%{public}d",
                         asynccallbackinfo->params.option.GetBundleName().c_str(),
                         asynccallbackinfo->params.option.GetUid(),
                         asynccallbackinfo->info.errorCode, asynccallbackinfo->allowed);
                 } else if (asynccallbackinfo->params.hasUserId) {
-                    asynccallbackinfo->info.errorCode = NotificationHelper::IsAllowedNotify(
-                        asynccallbackinfo->params.userId, asynccallbackinfo->allowed);
+                    asynccallbackinfo->info.errorCode =
+                        AnsNotification::GetInstance()->IsAllowedNotify(
+                            asynccallbackinfo->params.userId, asynccallbackinfo->allowed);
                     ANS_LOGI("isNotificationEnabled userId=%{public}d,code=%{public}d,allowed=%{public}d",
                         asynccallbackinfo->params.userId,
                         asynccallbackinfo->info.errorCode, asynccallbackinfo->allowed);
                 } else {
-                    asynccallbackinfo->info.errorCode = NotificationHelper::IsAllowedNotifySelf(
-                        asynccallbackinfo->allowed);
+                    asynccallbackinfo->info.errorCode =
+                        AnsNotification::GetInstance()->IsAllowedNotifySelf(
+                            asynccallbackinfo->allowed);
                     ANS_LOGI("isNotificationEnabled code=%{public}d,allowed=%{public}d",
                         asynccallbackinfo->info.errorCode, asynccallbackinfo->allowed);
                 }
@@ -171,11 +204,35 @@ __attribute__((no_sanitize("cfi"))) napi_value NapiIsNotificationEnabled(napi_en
         AsyncCompleteCallbackNapiIsNotificationEnabled,
         (void *)asynccallbackinfo,
         &asynccallbackinfo->asyncWork);
+    if (status != napi_ok) {
+        ANS_LOGE("Create NapiIsNotificationEnabled async work failed.");
+        asynccallbackinfo->info.errorCode = ERR_ANS_INNER_TASK_ERR;
+        Common::CreateReturnValue(env, asynccallbackinfo->info, Common::NapiGetNull(env));
+        bool isCallback = asynccallbackinfo->info.isCallback;
+        if (asynccallbackinfo->info.callback != nullptr) {
+            napi_delete_reference(env, asynccallbackinfo->info.callback);
+        }
+        delete asynccallbackinfo;
+        asynccallbackinfo = nullptr;
+        return isCallback ? Common::NapiGetNull(env) : promise;
+    }
 
-    bool isCallback = asynccallbackinfo->info.isCallback;
-    napi_queue_async_work_with_qos(env, asynccallbackinfo->asyncWork, napi_qos_user_initiated);
+    status = napi_queue_async_work_with_qos(env, asynccallbackinfo->asyncWork, napi_qos_user_initiated);
+    if (status != napi_ok) {
+        ANS_LOGE("Queue NapiIsNotificationEnabled async work failed.");
+        asynccallbackinfo->info.errorCode = ERR_ANS_INNER_TASK_ERR;
+        Common::CreateReturnValue(env, asynccallbackinfo->info, Common::NapiGetNull(env));
+        bool isCallback = asynccallbackinfo->info.isCallback;
+        if (asynccallbackinfo->info.callback != nullptr) {
+            napi_delete_reference(env, asynccallbackinfo->info.callback);
+        }
+        napi_delete_async_work(env, asynccallbackinfo->asyncWork);
+        delete asynccallbackinfo;
+        asynccallbackinfo = nullptr;
+        return isCallback ? Common::NapiGetNull(env) : promise;
+    }
 
-    if (isCallback) {
+    if (asynccallbackinfo->info.isCallback) {
         ANS_LOGD("null isCallback");
         return Common::NapiGetNull(env);
     } else {
@@ -188,7 +245,7 @@ napi_value NapiIsNotificationEnabledSelf(napi_env env, napi_callback_info info)
     ANS_LOGD("called");
     IsEnableParams params {};
     if (ParseParameters(env, info, params) == nullptr) {
-        Common::NapiThrow(env, ERROR_PARAM_INVALID);
+        Common::NapiThrow(env, ERR_ANS_INNER_INVALID_PARAM);
         return Common::NapiGetUndefined(env);
     }
 
@@ -204,7 +261,7 @@ napi_value NapiIsNotificationEnabledSelf(napi_env env, napi_callback_info info)
     napi_value resourceName = nullptr;
     napi_create_string_latin1(env, "IsNotificationEnabledSelf", NAPI_AUTO_LENGTH, &resourceName);
     // Asynchronous function call
-    napi_create_async_work(env,
+    napi_status status = napi_create_async_work(env,
         nullptr,
         resourceName,
         [](napi_env env, void *data) {
@@ -213,22 +270,48 @@ napi_value NapiIsNotificationEnabledSelf(napi_env env, napi_callback_info info)
             if (asynccallbackinfo) {
                 if (asynccallbackinfo->params.hasBundleOption) {
                     ANS_LOGE("Not allowed to query another application");
+                    asynccallbackinfo->info.errorCode = ERR_ANS_INNER_INVALID_PARAM;
                 } else {
                     asynccallbackinfo->info.errorCode =
-                        NotificationHelper::IsAllowedNotifySelf(asynccallbackinfo->allowed);
+                        AnsNotification::GetInstance()->IsAllowedNotifySelf(
+                            asynccallbackinfo->allowed);
                 }
-                ANS_LOGD("errorCode: %{public}d, allowed:%{public}d",
+                ANS_LOGD("errorCode: %{public}u, allowed:%{public}d",
                     asynccallbackinfo->info.errorCode, asynccallbackinfo->allowed);
             }
         },
         AsyncCompleteCallbackNapiIsNotificationEnabled,
         (void *)asynccallbackinfo,
         &asynccallbackinfo->asyncWork);
+    if (status != napi_ok) {
+        ANS_LOGE("Create NapiIsNotificationEnabledSelf async work failed.");
+        asynccallbackinfo->info.errorCode = ERR_ANS_INNER_TASK_ERR;
+        Common::CreateReturnValue(env, asynccallbackinfo->info, Common::NapiGetNull(env));
+        bool isCallback = asynccallbackinfo->info.isCallback;
+        if (asynccallbackinfo->info.callback != nullptr) {
+            napi_delete_reference(env, asynccallbackinfo->info.callback);
+        }
+        delete asynccallbackinfo;
+        asynccallbackinfo = nullptr;
+        return isCallback ? Common::NapiGetNull(env) : promise;
+    }
 
-    bool isCallback = asynccallbackinfo->info.isCallback;
-    napi_queue_async_work_with_qos(env, asynccallbackinfo->asyncWork, napi_qos_user_initiated);
+    status = napi_queue_async_work_with_qos(env, asynccallbackinfo->asyncWork, napi_qos_user_initiated);
+    if (status != napi_ok) {
+        ANS_LOGE("Queue NapiIsNotificationEnabledSelf async work failed.");
+        asynccallbackinfo->info.errorCode = ERR_ANS_INNER_TASK_ERR;
+        Common::CreateReturnValue(env, asynccallbackinfo->info, Common::NapiGetNull(env));
+        bool isCallback = asynccallbackinfo->info.isCallback;
+        if (asynccallbackinfo->info.callback != nullptr) {
+            napi_delete_reference(env, asynccallbackinfo->info.callback);
+        }
+        napi_delete_async_work(env, asynccallbackinfo->asyncWork);
+        delete asynccallbackinfo;
+        asynccallbackinfo = nullptr;
+        return isCallback ? Common::NapiGetNull(env) : promise;
+    }
 
-    if (isCallback) {
+    if (asynccallbackinfo->info.isCallback) {
         ANS_LOGD("null isCallback");
         return Common::NapiGetNull(env);
     } else {
@@ -248,11 +331,10 @@ void NapiAsyncCompleteCallbackRequestEnableNotification(napi_env env, void *data
     napi_handle_scope scope;
     auto status = napi_open_handle_scope(env, &scope);
     if (status != napi_ok || scope == nullptr) {
-        ANS_LOGE("status: %{public}d", status);
-        if (asynccallbackinfo->info.callback != nullptr) {
-            napi_delete_reference(env, asynccallbackinfo->info.callback);
-        }
-        napi_delete_async_work(env, asynccallbackinfo->asyncWork);
+        // The env is being destroyed: any napi call on it is undefined behaviour. Skip
+        // the settlement and the napi resource release (both are owned by the env and
+        // freed with it), only free the C++ callback info.
+        ANS_LOGW("env unavailable, skip settle, status: %{public}d", status);
         delete asynccallbackinfo;
         return;
     }
@@ -271,14 +353,16 @@ napi_value NapiRequestEnableNotification(napi_env env, napi_callback_info info)
     ANS_LOGD("called");
     IsEnableParams params {};
     if (ParseRequestEnableParameters(env, info, params) == nullptr) {
-        Common::NapiThrow(env, ERROR_PARAM_INVALID);
+        Common::HistogramBoolReport("NotificationKit.APICall.requestEnableNotification", false);
+        Common::NapiThrow(env, ERR_ANS_INNER_INVALID_PARAM);
         return Common::NapiGetUndefined(env);
     }
 
     AsyncCallbackInfoIsEnable *asynccallbackinfo = new (std::nothrow) AsyncCallbackInfoIsEnable {
             .env = env, .params = params, .newInterface = true};
     if (!asynccallbackinfo) {
-        Common::NapiThrow(env, ERROR_INTERNAL_ERROR);
+        Common::HistogramBoolReport("NotificationKit.APICall.requestEnableNotification", false);
+        Common::NapiThrow(env, ERR_ANS_INNER_TASK_ERR);
         return Common::JSParaError(env, params.callback);
     }
     napi_value promise = nullptr;
@@ -298,15 +382,18 @@ napi_value NapiRequestEnableNotification(napi_env env, napi_callback_info info)
         AnsDialogHostClient::CreateIfNullptr(client, true);
         if (client == nullptr) {
             ANS_LOGE("create client fail");
-            asynccallbackinfo->info.errorCode = ERROR_INTERNAL_ERROR;
+
+            asynccallbackinfo->info.errorCode = ERR_ANS_INNER_TASK_ERR;
             return;
         }
 
         if (asynccallbackinfo->params.context != nullptr) {
             ANS_LOGD("stage mode");
             bool canPop = false;
-            std::string bundleName {""};
-            ErrCode errCode = NotificationHelper::CanPopEnableNotificationDialog(client, canPop, bundleName);
+            std::string bundleName {""};            ErrCode errCode = static_cast<ErrCode>(
+
+                AnsNotification::GetInstance()->CanPopEnableNotificationDialog(
+                    client, canPop, bundleName));
             ANS_LOGI("canPopDialog code:%{public}d,canPop:%{public}d", errCode, canPop);
             if (canPop == false) {
                 asynccallbackinfo->info.errorCode = errCode;
@@ -316,9 +403,10 @@ napi_value NapiRequestEnableNotification(napi_env env, napi_callback_info info)
         } else {
             ANS_LOGD("un stage mode");
             std::string deviceId {""};
+
             asynccallbackinfo->info.errorCode =
-            NotificationHelper::RequestEnableNotification(deviceId, client,
-                asynccallbackinfo->params.callerToken);
+                AnsNotification::GetInstance()->RequestEnableNotification(
+                    deviceId, client, asynccallbackinfo->params.callerToken);
             ANS_LOGI("requestEnable code:%{public}d", asynccallbackinfo->info.errorCode);
         }
     };
@@ -326,22 +414,24 @@ napi_value NapiRequestEnableNotification(napi_env env, napi_callback_info info)
         ANS_LOGD("called");
         if (data == nullptr) {
             ANS_LOGE("null data");
+            Common::HistogramBoolReport("NotificationKit.APICall.requestEnableNotification", false);
             return;
         }
         auto* asynccallbackinfo = static_cast<AsyncCallbackInfoIsEnable*>(data);
         if (!asynccallbackinfo->bundleName.empty()) {
             bool success = CreateUIExtension(asynccallbackinfo->params.context, asynccallbackinfo->bundleName);
             if (success) {
-                asynccallbackinfo->info.errorCode = ERR_ANS_DIALOG_POP_SUCCEEDED;
+                asynccallbackinfo->info.errorCode = ERR_ANS_INNER_DIALOG_POP_SUCCEEDED;
             } else {
-                asynccallbackinfo->info.errorCode = ERROR_INTERNAL_ERROR;
-                NotificationHelper::RemoveEnableNotificationDialog();
+                asynccallbackinfo->info.errorCode = ERR_ANS_INNER_TASK_ERR;
+                AnsNotification::GetInstance()->RemoveEnableNotificationDialog();
             }
         }
         ErrCode errCode = asynccallbackinfo->info.errorCode;
-        if (errCode != ERR_ANS_DIALOG_POP_SUCCEEDED) {
+        if (asynccallbackinfo->info.errorCode != ERR_ANS_INNER_DIALOG_POP_SUCCEEDED) {
             ANS_LOGE("pop failed code:%{public}d", errCode);
             NapiAsyncCompleteCallbackRequestEnableNotification(env, static_cast<void*>(asynccallbackinfo));
+            Common::HistogramBoolReport("NotificationKit.APICall.requestEnableNotification", false);
             return;
         }
         // Dialog is popped
@@ -350,25 +440,52 @@ napi_value NapiRequestEnableNotification(napi_env env, napi_callback_info info)
             !AnsDialogHostClient::SetDialogCallbackInterface(std::move(jsCallback))
         ) {
             ANS_LOGE("setDialogCallbackInterface error");
-            asynccallbackinfo->info.errorCode = ERROR_INTERNAL_ERROR;
+
+            asynccallbackinfo->info.errorCode = ERR_ANS_INNER_TASK_ERR;
             NapiAsyncCompleteCallbackRequestEnableNotification(env, static_cast<void*>(asynccallbackinfo));
+            Common::HistogramBoolReport("NotificationKit.APICall.requestEnableNotification", false);
             return;
         }
+        Common::HistogramBoolReport("NotificationKit.APICall.requestEnableNotification", true);
     };
 
     // Asynchronous function call
-    napi_create_async_work(env,
+    napi_status status = napi_create_async_work(env,
         nullptr,
         resourceName,
         ipcCall,
         jsCb,
         static_cast<void*>(asynccallbackinfo),
         &asynccallbackinfo->asyncWork);
+    if (status != napi_ok) {
+        ANS_LOGE("Create NapiRequestEnableNotification async work failed.");
+        asynccallbackinfo->info.errorCode = ERR_ANS_INNER_TASK_ERR;
+        Common::CreateReturnValue(env, asynccallbackinfo->info, Common::NapiGetNull(env));
+        bool isCallback = asynccallbackinfo->info.isCallback;
+        if (asynccallbackinfo->info.callback != nullptr) {
+            napi_delete_reference(env, asynccallbackinfo->info.callback);
+        }
+        delete asynccallbackinfo;
+        asynccallbackinfo = nullptr;
+        return isCallback ? Common::NapiGetNull(env) : promise;
+    }
 
-    bool isCallback = asynccallbackinfo->info.isCallback;
-    napi_queue_async_work_with_qos(env, asynccallbackinfo->asyncWork, napi_qos_user_initiated);
+    status = napi_queue_async_work_with_qos(env, asynccallbackinfo->asyncWork, napi_qos_user_initiated);
+    if (status != napi_ok) {
+        ANS_LOGE("Queue NapiRequestEnableNotification async work failed.");
+        asynccallbackinfo->info.errorCode = ERR_ANS_INNER_TASK_ERR;
+        Common::CreateReturnValue(env, asynccallbackinfo->info, Common::NapiGetNull(env));
+        bool isCallback = asynccallbackinfo->info.isCallback;
+        if (asynccallbackinfo->info.callback != nullptr) {
+            napi_delete_reference(env, asynccallbackinfo->info.callback);
+        }
+        napi_delete_async_work(env, asynccallbackinfo->asyncWork);
+        delete asynccallbackinfo;
+        asynccallbackinfo = nullptr;
+        return isCallback ? Common::NapiGetNull(env) : promise;
+    }
 
-    if (isCallback) {
+    if (asynccallbackinfo->info.isCallback) {
         ANS_LOGD("null isCallback");
         return Common::NapiGetNull(env);
     } else {
@@ -404,7 +521,7 @@ napi_value ParseRequestEnableParameters(const napi_env &env, const napi_callback
         } else {
             ANS_LOGE("Only support stage mode");
             std::string msg = "Incorrect parameter types.Only support stage mode.";
-            Common::NapiThrow(env, ERROR_PARAM_INVALID, msg);
+            Common::NapiThrow(env, ERR_ANS_INNER_INVALID_PARAM, msg);
             return nullptr;
         }
     } else {
@@ -465,7 +582,7 @@ napi_value NapiGetAllNotificationEnabledBundles(napi_env env, napi_callback_info
     ANS_LOGD("called");
     int32_t userId = SUBSCRIBE_USER_INIT;
     if (!ParseUserIdParameters(env, info, userId)) {
-        Common::NapiThrow(env, ERROR_PARAM_INVALID);
+        Common::NapiThrow(env, ERR_ANS_INNER_INVALID_PARAM);
         return Common::NapiGetUndefined(env);
     }
     napi_ref callback = nullptr;
@@ -473,47 +590,62 @@ napi_value NapiGetAllNotificationEnabledBundles(napi_env env, napi_callback_info
         new (std::nothrow) AsyncCallbackInfoEnableStatus{ .env = env, .asyncWork = nullptr, .userId = userId };
     if (asynccallbackinfo == nullptr) {
         ANS_LOGE("null asynccallbackinfo");
-        Common::NapiThrow(env, ERROR_INTERNAL_ERROR);
+        Common::NapiThrow(env, ERR_ANS_INNER_TASK_ERR);
         return Common::NapiGetUndefined(env);
     }
     napi_value promise = nullptr;
     Common::PaddingCallbackPromiseInfo(env, callback, asynccallbackinfo->info, promise);
     napi_value resourceName = nullptr;
     napi_create_string_latin1(env, "getAllNotificationEnabledBundles", NAPI_AUTO_LENGTH, &resourceName);
-    napi_create_async_work(
+    napi_status status = napi_create_async_work(
         env, nullptr, resourceName,
         [](napi_env env, void *data) {
             AsyncCallbackInfoEnableStatus *asynccallbackinfo = static_cast<AsyncCallbackInfoEnableStatus *>(data);
             if (asynccallbackinfo != nullptr) {
                 if (asynccallbackinfo->userId != SUBSCRIBE_USER_INIT) {
                     asynccallbackinfo->info.errorCode =
-                        NotificationHelper::GetAllNotificationEnabledBundles(
+                        AnsNotification::GetInstance()->GetAllNotificationEnabledBundles(
                             asynccallbackinfo->bundleOptionVector, asynccallbackinfo->userId);
-                    ANS_LOGD("asynccallbackinfo->info.errorCode = %{public}d", asynccallbackinfo->info.errorCode);
+                    ANS_LOGD("asynccallbackinfo->info.errorCode = %{public}u", asynccallbackinfo->info.errorCode);
                 } else {
                     asynccallbackinfo->info.errorCode =
-                        NotificationHelper::GetAllNotificationEnabledBundles(asynccallbackinfo->bundleOptionVector);
-                    ANS_LOGD("asynccallbackinfo->info.errorCode = %{public}d", asynccallbackinfo->info.errorCode);
+                        AnsNotification::GetInstance()->GetAllNotificationEnabledBundles(
+                            asynccallbackinfo->bundleOptionVector);
+                    ANS_LOGD("asynccallbackinfo->info.errorCode = %{public}u", asynccallbackinfo->info.errorCode);
                 }
             }
         },
         AsyncCompleteCallbackNapiGetAllNotificationEnableStatus, (void *)asynccallbackinfo,
         &asynccallbackinfo->asyncWork);
-    bool isCallback = asynccallbackinfo->info.isCallback;
-    napi_status status = napi_queue_async_work_with_qos(env, asynccallbackinfo->asyncWork, napi_qos_user_initiated);
     if (status != napi_ok) {
-        asynccallbackinfo->info.errorCode = ERROR_INTERNAL_ERROR;
+        ANS_LOGE("Create NapiGetAllNotificationEnabledBundles async work failed.");
+        asynccallbackinfo->info.errorCode = ERR_ANS_INNER_TASK_ERR;
         Common::CreateReturnValue(env, asynccallbackinfo->info, Common::NapiGetNull(env));
+        bool isCallback = asynccallbackinfo->info.isCallback;
         if (asynccallbackinfo->info.callback != nullptr) {
-            ANS_LOGD("Delete callback reference.");
+            napi_delete_reference(env, asynccallbackinfo->info.callback);
+        }
+        delete asynccallbackinfo;
+        asynccallbackinfo = nullptr;
+        return isCallback ? Common::NapiGetNull(env) : promise;
+    }
+
+    status = napi_queue_async_work_with_qos(env, asynccallbackinfo->asyncWork, napi_qos_user_initiated);
+    if (status != napi_ok) {
+        ANS_LOGE("Queue NapiGetAllNotificationEnabledBundles async work failed.");
+        asynccallbackinfo->info.errorCode = ERR_ANS_INNER_TASK_ERR;
+        Common::CreateReturnValue(env, asynccallbackinfo->info, Common::NapiGetNull(env));
+        bool isCallback = asynccallbackinfo->info.isCallback;
+        if (asynccallbackinfo->info.callback != nullptr) {
             napi_delete_reference(env, asynccallbackinfo->info.callback);
         }
         napi_delete_async_work(env, asynccallbackinfo->asyncWork);
         delete asynccallbackinfo;
         asynccallbackinfo = nullptr;
+        return isCallback ? Common::NapiGetNull(env) : promise;
     }
 
-    if (isCallback) {
+    if (asynccallbackinfo->info.isCallback) {
         ANS_LOGD("null isCallback");
         return Common::NapiGetNull(env);
     } else {
@@ -527,12 +659,12 @@ napi_value NapiIsNotificationEnabledSync(napi_env env, napi_callback_info info)
     IsEnableParams params {};
     if (ParseParameters(env, info, params) == nullptr) {
         ANS_LOGD("null ParseParameters");
-        Common::NapiThrow(env, ERROR_PARAM_INVALID);
+        Common::NapiThrow(env, ERR_ANS_INNER_INVALID_PARAM);
         return Common::NapiGetUndefined(env);
     }
 
     bool allowed = false;
-    NotificationHelper::IsAllowedNotifySelf(allowed);
+    AnsNotification::GetInstance()->IsAllowedNotifySelf(allowed);
     napi_value result = nullptr;
     napi_get_boolean(env, allowed, &result);
     return result;
@@ -611,7 +743,6 @@ ModalExtensionCallback::ModalExtensionCallback()
 ModalExtensionCallback::~ModalExtensionCallback()
 {}
 
-
 /*
  * when UIExtensionAbility use terminateSelfWithResult
  */
@@ -645,7 +776,7 @@ void ModalExtensionCallback::OnError(int32_t code, const std::string& name, cons
 {
     ANS_LOGD("called, name = %{public}s, message = %{public}s", name.c_str(), message.c_str());
     ReleaseOrErrorHandle(code);
-    NotificationHelper::RemoveEnableNotificationDialog();
+    AnsNotification::GetInstance()->RemoveEnableNotificationDialog();
 }
 
 /*
@@ -664,7 +795,6 @@ void ModalExtensionCallback::OnDestroy()
 {
     ANS_LOGD("called");
 }
-
 
 void ModalExtensionCallback::SetSessionId(int32_t sessionId)
 {

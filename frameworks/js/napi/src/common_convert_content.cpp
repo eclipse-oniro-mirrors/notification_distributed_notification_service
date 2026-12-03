@@ -456,8 +456,11 @@ napi_value Common::SetConversationalMessage(const napi_env &env,
     napi_set_named_property(env, result, "mimeType", value);
 
     // uri: string
-    napi_create_string_utf8(env, conversationalMessage->GetUri()->ToString().c_str(), NAPI_AUTO_LENGTH, &value);
-    napi_set_named_property(env, result, "uri", value);
+    auto uri = conversationalMessage->GetUri();
+    if (uri != nullptr) {
+        napi_create_string_utf8(env, uri->ToString().c_str(), NAPI_AUTO_LENGTH, &value);
+        napi_set_named_property(env, result, "uri", value);
+    }
 
     return NapiGetBoolean(env, true);
 }
@@ -469,6 +472,8 @@ napi_value Common::GetNotificationContent(const napi_env &env, const napi_value 
     napi_value result = AppExecFwk::GetPropertyValueByPropertyName(env, value, "content", napi_object);
     if (result == nullptr) {
         ANS_LOGE("null result");
+        std::string msg = "Incorrect parameter types. The type of content must be object.";
+        Common::SetParamErrorMsg(msg);
         return nullptr;
     }
 
@@ -534,6 +539,8 @@ napi_value Common::GetNotificationBasicContent(
     NAPI_CALL(env, napi_has_named_property(env, result, "normal", &hasProperty));
     if (!hasProperty) {
         ANS_LOGE("Property normal expected.");
+        std::string msg = "Mandatory parameters are left unspecified. The normal parameter is required.";
+        Common::SetParamErrorMsg(msg);
         return nullptr;
     }
     napi_get_named_property(env, result, "normal", &contentResult);
@@ -541,7 +548,7 @@ napi_value Common::GetNotificationBasicContent(
     if (valuetype != napi_object) {
         ANS_LOGE("Wrong argument type. Object expected.");
         std::string msg = "Incorrect parameter types. The type of normal must be object.";
-        Common::NapiThrow(env, ERROR_PARAM_INVALID, msg);
+        Common::NapiThrowLegacy(env, ERROR_PARAM_INVALID, msg);
         return nullptr;
     }
 
@@ -575,14 +582,14 @@ napi_value Common::GetNotificationBasicContentDetailed(
     if (value == nullptr) {
         ANS_LOGE("null value");
         std::string msg = "Incorrect parameter types. The type of title must be string.";
-        Common::NapiThrow(env, ERROR_PARAM_INVALID, msg);
+        Common::NapiThrowLegacy(env, ERROR_PARAM_INVALID, msg);
         return nullptr;
     }
     NAPI_CALL(env, napi_get_value_string_utf8(env, value, shortStr, SHORT_TEXT_SIZE - 1, &strLen));
     if (std::strlen(shortStr) == 0) {
         ANS_LOGE("Property title is empty");
         std::string msg = "Incorrect parameter. Property title is empty.";
-        Common::NapiThrow(env, ERROR_PARAM_INVALID, msg);
+        Common::NapiThrowLegacy(env, ERROR_PARAM_INVALID, msg);
         return nullptr;
     }
     basicContent->SetTitle(shortStr);
@@ -592,14 +599,14 @@ napi_value Common::GetNotificationBasicContentDetailed(
     if (value == nullptr) {
         ANS_LOGE("null value");
         std::string msg = "Incorrect parameter types. The type of text must be string.";
-        Common::NapiThrow(env, ERROR_PARAM_INVALID, msg);
+        Common::NapiThrowLegacy(env, ERROR_PARAM_INVALID, msg);
         return nullptr;
     }
     NAPI_CALL(env, napi_get_value_string_utf8(env, value, commonStr, COMMON_TEXT_SIZE - 1, &strLen));
     if (std::strlen(commonStr) == 0) {
         ANS_LOGE("Property text is empty");
         std::string msg = "Incorrect parameter. Property text is empty";
-        Common::NapiThrow(env, ERROR_PARAM_INVALID, msg);
+        Common::NapiThrowLegacy(env, ERROR_PARAM_INVALID, msg);
         return nullptr;
     }
     basicContent->SetText(commonStr);
@@ -611,7 +618,7 @@ napi_value Common::GetNotificationBasicContentDetailed(
         if (value == nullptr) {
             ANS_LOGE("null value");
             std::string msg = "Incorrect parameter types. The type of additionalText must be string.";
-            Common::NapiThrow(env, ERROR_PARAM_INVALID, msg);
+            Common::NapiThrowLegacy(env, ERROR_PARAM_INVALID, msg);
             return nullptr;
         }
         NAPI_CALL(env, napi_get_value_string_utf8(env, value, commonStr, COMMON_TEXT_SIZE - 1, &strLen));
@@ -639,6 +646,8 @@ napi_value Common::GetNotificationLongTextContent(
     NAPI_CALL(env, napi_has_named_property(env, result, "longText", &hasProperty));
     if (!hasProperty) {
         ANS_LOGE("Property longText expected.");
+        std::string msg = "Mandatory parameters are left unspecified. The longText parameter is required.";
+        Common::SetParamErrorMsg(msg);
         return nullptr;
     }
 
@@ -647,7 +656,7 @@ napi_value Common::GetNotificationLongTextContent(
     if (valuetype != napi_object) {
         ANS_LOGE("Wrong argument type. Object expected.");
         std::string msg = "Incorrect parameter types. The type of longText must be object.";
-        Common::NapiThrow(env, ERROR_PARAM_INVALID, msg);
+        Common::NapiThrowLegacy(env, ERROR_PARAM_INVALID, msg);
         return nullptr;
     }
 
@@ -695,7 +704,7 @@ napi_value Common::GetNotificationLongTextContentDetailed(
     if (valuetype != napi_string) {
         ANS_LOGE("Wrong argument type. String expected.");
         std::string msg = "Incorrect parameter types. The type of longText must be string.";
-        Common::NapiThrow(env, ERROR_PARAM_INVALID, msg);
+        Common::NapiThrowLegacy(env, ERROR_PARAM_INVALID, msg);
         return nullptr;
     }
     NAPI_CALL(env, napi_get_value_string_utf8(env, longContentResult, commonStr, COMMON_TEXT_SIZE-1, &strLen));
@@ -716,7 +725,7 @@ napi_value Common::GetNotificationLongTextContentDetailed(
     if (valuetype != napi_string) {
         ANS_LOGE("Wrong argument type. String expected.");
         std::string msg = "Incorrect parameter types. The type of briefText must be string.";
-        Common::NapiThrow(env, ERROR_PARAM_INVALID, msg);
+        Common::NapiThrowLegacy(env, ERROR_PARAM_INVALID, msg);
         return nullptr;
     }
     NAPI_CALL(env, napi_get_value_string_utf8(env, longContentResult, shortStr, SHORT_TEXT_SIZE - 1, &strLen));
@@ -737,7 +746,7 @@ napi_value Common::GetNotificationLongTextContentDetailed(
     if (valuetype != napi_string) {
         ANS_LOGE("Wrong argument type. String expected.");
         std::string msg = "Incorrect parameter types. The type of expandedTitle must be string.";
-        Common::NapiThrow(env, ERROR_PARAM_INVALID, msg);
+        Common::NapiThrowLegacy(env, ERROR_PARAM_INVALID, msg);
         return nullptr;
     }
     NAPI_CALL(env, napi_get_value_string_utf8(env, longContentResult, shortStr, SHORT_TEXT_SIZE - 1, &strLen));
@@ -762,6 +771,8 @@ napi_value Common::GetNotificationPictureContent(
     NAPI_CALL(env, napi_has_named_property(env, result, "picture", &hasProperty));
     if (!hasProperty) {
         ANS_LOGE("Property picture expected.");
+        std::string msg = "Mandatory parameters are left unspecified. The picture parameter is required.";
+        Common::SetParamErrorMsg(msg);
         return nullptr;
     }
     napi_get_named_property(env, result, "picture", &contentResult);
@@ -769,7 +780,7 @@ napi_value Common::GetNotificationPictureContent(
     if (valuetype != napi_object) {
         ANS_LOGE("Wrong argument type. Object expected.");
         std::string msg = "Incorrect parameter types. The type of picture must be object.";
-        Common::NapiThrow(env, ERROR_PARAM_INVALID, msg);
+        Common::NapiThrowLegacy(env, ERROR_PARAM_INVALID, msg);
         return nullptr;
     }
 
@@ -814,7 +825,7 @@ napi_value Common::GetNotificationPictureContentDetailed(const napi_env &env,
     if (valuetype != napi_string) {
         ANS_LOGE("Wrong argument type. String expected.");
         std::string msg = "Incorrect parameter types. The type of briefText must be string.";
-        Common::NapiThrow(env, ERROR_PARAM_INVALID, msg);
+        Common::NapiThrowLegacy(env, ERROR_PARAM_INVALID, msg);
         return nullptr;
     }
     NAPI_CALL(env, napi_get_value_string_utf8(env, pictureContentResult, shortStr, SHORT_TEXT_SIZE - 1, &strLen));
@@ -835,7 +846,7 @@ napi_value Common::GetNotificationPictureContentDetailed(const napi_env &env,
     if (valuetype != napi_string) {
         ANS_LOGE("Wrong argument type. String expected.");
         std::string msg = "Incorrect parameter types. The type of expandedTitle must be string.";
-        Common::NapiThrow(env, ERROR_PARAM_INVALID, msg);
+        Common::NapiThrowLegacy(env, ERROR_PARAM_INVALID, msg);
         return nullptr;
     }
     NAPI_CALL(env, napi_get_value_string_utf8(env, pictureContentResult, shortStr, SHORT_TEXT_SIZE - 1, &strLen));
@@ -856,7 +867,7 @@ napi_value Common::GetNotificationPictureContentDetailed(const napi_env &env,
     if (valuetype != napi_object) {
         ANS_LOGE("Wrong argument type. Object expected.");
         std::string msg = "Incorrect parameter types. The type of picture must be object.";
-        Common::NapiThrow(env, ERROR_PARAM_INVALID, msg);
+        Common::NapiThrowLegacy(env, ERROR_PARAM_INVALID, msg);
         return nullptr;
     }
     std::shared_ptr<Media::PixelMap> pixelMap = nullptr;
@@ -883,6 +894,8 @@ napi_value Common::GetNotificationConversationalContent(
     NAPI_CALL(env, napi_has_named_property(env, result, "conversation", &hasProperty));
     if (!hasProperty) {
         ANS_LOGE("Property conversation expected.");
+        std::string msg = "Mandatory parameters are left unspecified. The conversation parameter is required.";
+        Common::SetParamErrorMsg(msg);
         return nullptr;
     }
     napi_get_named_property(env, result, "conversation", &contentResult);
@@ -890,7 +903,7 @@ napi_value Common::GetNotificationConversationalContent(
     if (valuetype != napi_object) {
         ANS_LOGE("Wrong argument type. Object expected.");
         std::string msg = "Incorrect parameter types. The type of conversation must be object.";
-        Common::NapiThrow(env, ERROR_PARAM_INVALID, msg);
+        Common::NapiThrowLegacy(env, ERROR_PARAM_INVALID, msg);
         return nullptr;
     }
 
@@ -943,7 +956,7 @@ napi_value Common::GetNotificationConversationalContentByUser(
     if (valuetype != napi_object) {
         ANS_LOGE("Wrong argument type. Object expected.");
         std::string msg = "Incorrect parameter types. The type of user must be object.";
-        Common::NapiThrow(env, ERROR_PARAM_INVALID, msg);
+        Common::NapiThrowLegacy(env, ERROR_PARAM_INVALID, msg);
         return nullptr;
     }
     if (!GetMessageUser(env, userResult, user)) {
@@ -993,7 +1006,7 @@ napi_value Common::GetMessageUserByString(const napi_env &env, const napi_value 
     if (valuetype != napi_string) {
         ANS_LOGE("Wrong argument type. String expected.");
         std::string msg = "Incorrect parameter types. The type of name must be string.";
-        Common::NapiThrow(env, ERROR_PARAM_INVALID, msg);
+        Common::NapiThrowLegacy(env, ERROR_PARAM_INVALID, msg);
         return nullptr;
     }
     NAPI_CALL(env, napi_get_value_string_utf8(env, nameResult, str, STR_MAX_SIZE - 1, &strLen));
@@ -1012,7 +1025,7 @@ napi_value Common::GetMessageUserByString(const napi_env &env, const napi_value 
     if (valuetype != napi_string) {
         ANS_LOGE("Wrong argument type. String expected.");
         std::string msg = "Incorrect parameter types. The type of key must be string.";
-        Common::NapiThrow(env, ERROR_PARAM_INVALID, msg);
+        Common::NapiThrowLegacy(env, ERROR_PARAM_INVALID, msg);
         return nullptr;
     }
     NAPI_CALL(env, napi_get_value_string_utf8(env, keyResult, str, STR_MAX_SIZE - 1, &strLen));
@@ -1031,7 +1044,7 @@ napi_value Common::GetMessageUserByString(const napi_env &env, const napi_value 
     if (valuetype != napi_string) {
         ANS_LOGE("Wrong argument type. String expected.");
         std::string msg = "Incorrect parameter types. The type of uri must be string.";
-        Common::NapiThrow(env, ERROR_PARAM_INVALID, msg);
+        Common::NapiThrowLegacy(env, ERROR_PARAM_INVALID, msg);
         return nullptr;
     }
     NAPI_CALL(env, napi_get_value_string_utf8(env, uriResult, str, STR_MAX_SIZE - 1, &strLen));
@@ -1060,7 +1073,7 @@ napi_value Common::GetMessageUserByBool(const napi_env &env, const napi_value &r
     if (valuetype != napi_boolean) {
         ANS_LOGE("Wrong argument type. Bool expected.");
         std::string msg = "Incorrect parameter types. The type of isMachine must be boolean.";
-        Common::NapiThrow(env, ERROR_PARAM_INVALID, msg);
+        Common::NapiThrowLegacy(env, ERROR_PARAM_INVALID, msg);
         return nullptr;
     }
     bool machine = false;
@@ -1079,7 +1092,7 @@ napi_value Common::GetMessageUserByBool(const napi_env &env, const napi_value &r
     if (valuetype != napi_boolean) {
         ANS_LOGE("Wrong argument type. Bool expected.");
         std::string msg = "Incorrect parameter types. The type of isUserImportant must be bool.";
-        Common::NapiThrow(env, ERROR_PARAM_INVALID, msg);
+        Common::NapiThrowLegacy(env, ERROR_PARAM_INVALID, msg);
         return nullptr;
     }
     bool important = false;
@@ -1106,7 +1119,7 @@ napi_value Common::GetMessageUserByCustom(const napi_env &env, const napi_value 
         if (valuetype != napi_object) {
             ANS_LOGE("Wrong argument type. Object expected.");
             std::string msg = "Incorrect parameter types. The type of icon must be object.";
-            Common::NapiThrow(env, ERROR_PARAM_INVALID, msg);
+            Common::NapiThrowLegacy(env, ERROR_PARAM_INVALID, msg);
             return nullptr;
         }
         std::shared_ptr<Media::PixelMap> pixelMap = nullptr;
@@ -1269,7 +1282,7 @@ napi_value Common::GetConversationalMessageBasicInfo(const napi_env &env, const 
     }
     NAPI_CALL(env, napi_get_value_string_utf8(env, textResult, commonStr, COMMON_TEXT_SIZE - 1, &strLen));
     text = commonStr;
-    ANS_LOGD("conversationalMessage::text = %{public}s", commonStr);
+    ANS_LOGD("conversationalMessage::text = %{private}s", commonStr);
 
     // timestamp: number
     NAPI_CALL(env, napi_has_named_property(env, conversationalMessage, "timestamp", &hasProperty));
@@ -1377,12 +1390,16 @@ napi_value Common::GetNotificationMultiLineContent(
     NAPI_CALL(env, napi_has_named_property(env, result, "multiLine", &hasProperty));
     if (!hasProperty) {
         ANS_LOGE("Property multiLine expected.");
+        std::string msg = "Mandatory parameters are left unspecified. The multiLine parameter is required.";
+        Common::SetParamErrorMsg(msg);
         return nullptr;
     }
     napi_get_named_property(env, result, "multiLine", &contentResult);
     NAPI_CALL(env, napi_typeof(env, contentResult, &valuetype));
     if (valuetype != napi_object) {
         ANS_LOGE("Wrong argument type. Object expected.");
+        std::string msg = "Incorrect parameter types. The type of multiLine must be object.";
+        Common::SetParamErrorMsg(msg);
         return nullptr;
     }
 
@@ -1401,17 +1418,23 @@ napi_value Common::GetNotificationMultiLineContent(
     NAPI_CALL(env, napi_has_named_property(env, contentResult, "briefText", &hasProperty));
     if (!hasProperty) {
         ANS_LOGE("Property briefText expected.");
+        std::string msg = "Mandatory parameters are left unspecified. The briefText parameter is required.";
+        Common::SetParamErrorMsg(msg);
         return nullptr;
     }
     napi_get_named_property(env, contentResult, "briefText", &multiLineContentResult);
     NAPI_CALL(env, napi_typeof(env, multiLineContentResult, &valuetype));
     if (valuetype != napi_string) {
         ANS_LOGE("Wrong argument type. String expected.");
+        std::string msg = "Incorrect parameter types. The type of briefText must be string.";
+        Common::SetParamErrorMsg(msg);
         return nullptr;
     }
     NAPI_CALL(env, napi_get_value_string_utf8(env, multiLineContentResult, shortStr, SHORT_TEXT_SIZE - 1, &strLen));
     if (std::strlen(shortStr) == 0) {
         ANS_LOGE("Property briefText is empty");
+        std::string msg = "Incorrect parameter. Property briefText is empty";
+        Common::SetParamErrorMsg(msg);
         return nullptr;
     }
     multiLineContent->SetBriefText(shortStr);
@@ -1420,17 +1443,23 @@ napi_value Common::GetNotificationMultiLineContent(
     NAPI_CALL(env, napi_has_named_property(env, contentResult, "longTitle", &hasProperty));
     if (!hasProperty) {
         ANS_LOGE("Property longTitle expected.");
+        std::string msg = "Mandatory parameters are left unspecified. The longTitle parameter is required.";
+        Common::SetParamErrorMsg(msg);
         return nullptr;
     }
     napi_get_named_property(env, contentResult, "longTitle", &multiLineContentResult);
     NAPI_CALL(env, napi_typeof(env, multiLineContentResult, &valuetype));
     if (valuetype != napi_string) {
         ANS_LOGE("Wrong argument type. String expected.");
+        std::string msg = "Incorrect parameter types. The type of longTitle must be string.";
+        Common::SetParamErrorMsg(msg);
         return nullptr;
     }
     NAPI_CALL(env, napi_get_value_string_utf8(env, multiLineContentResult, shortStr, SHORT_TEXT_SIZE - 1, &strLen));
     if (std::strlen(shortStr) == 0) {
         ANS_LOGE("Property longTitle is empty");
+        std::string msg = "Incorrect parameter. Property longTitle is empty";
+        Common::SetParamErrorMsg(msg);
         return nullptr;
     }
     multiLineContent->SetExpandedTitle(shortStr);
@@ -1439,6 +1468,8 @@ napi_value Common::GetNotificationMultiLineContent(
     NAPI_CALL(env, napi_has_named_property(env, contentResult, "lines", &hasProperty));
     if (!hasProperty) {
         ANS_LOGE("Property lines expected.");
+        std::string msg = "Mandatory parameters are left unspecified. The lines parameter is required.";
+        Common::SetParamErrorMsg(msg);
         return nullptr;
     }
     if (GetNotificationMultiLineContentLines(env, contentResult, multiLineContent) == nullptr) {
@@ -1475,12 +1506,16 @@ napi_value Common::GetNotificationMultiLineContentLines(const napi_env &env, con
     napi_is_array(env, multilines, &isArray);
     if (!isArray) {
         ANS_LOGE("Property lines is expected to be an array.");
+        std::string msg = "Incorrect parameter types. The type of lines must be array.";
+        Common::SetParamErrorMsg(msg);
         return nullptr;
     }
 
     napi_get_array_length(env, multilines, &length);
     if (length == 0) {
         ANS_LOGE("The array is empty.");
+        std::string msg = "Incorrect parameter. The lines array is empty";
+        Common::SetParamErrorMsg(msg);
         return nullptr;
     }
     for (size_t i = 0; i < length; i++) {
@@ -1489,6 +1524,8 @@ napi_value Common::GetNotificationMultiLineContentLines(const napi_env &env, con
         NAPI_CALL(env, napi_typeof(env, line, &valuetype));
         if (valuetype != napi_string) {
             ANS_LOGE("Wrong argument type. String expected.");
+            std::string msg = "Incorrect parameter types. The type of lines item must be string.";
+            Common::SetParamErrorMsg(msg);
             return nullptr;
         }
         NAPI_CALL(env, napi_get_value_string_utf8(env, line, shortStr, SHORT_TEXT_SIZE - 1, &strLen));
@@ -1519,7 +1556,7 @@ napi_value Common::GetNotificationContentLineWantAgents(const napi_env &env, con
         if (!isArray) {
             ANS_LOGE("lineWantAgents is expected to be an array.");
             std::string msg = "Incorrect parameter types. The type of lineWantAgents must be array.";
-            Common::NapiThrow(env, ERROR_PARAM_INVALID, msg);
+            Common::NapiThrowLegacy(env, ERROR_PARAM_INVALID, msg);
             return nullptr;
         }
         napi_get_array_length(env, value, &length);
@@ -1530,7 +1567,7 @@ napi_value Common::GetNotificationContentLineWantAgents(const napi_env &env, con
             if (valuetype != napi_object) {
                 ANS_LOGE("Wrong agrument type. Object expected.");
                 std::string msg = "Incorrect parameter types. The type of lineWantAgents item must be object.";
-                Common::NapiThrow(env, ERROR_PARAM_INVALID, msg);
+                Common::NapiThrowLegacy(env, ERROR_PARAM_INVALID, msg);
                 return nullptr;
             }
             AbilityRuntime::WantAgent::WantAgent *wantAgent = nullptr;
@@ -1542,7 +1579,7 @@ napi_value Common::GetNotificationContentLineWantAgents(const napi_env &env, con
             if (lineWantAgents.size() >= multiLineContent->GetAllLines().size()) {
                 ANS_LOGE("lineWantAgents size is larger than lines size.");
                 std::string msg = "Incorrect parameter types. LineWantAgents size is larger than lines size.";
-                Common::NapiThrow(env, ERROR_PARAM_INVALID, msg);
+                Common::NapiThrowLegacy(env, ERROR_PARAM_INVALID, msg);
                 return nullptr;
             }
             lineWantAgents.push_back(std::make_shared<AbilityRuntime::WantAgent::WantAgent>(*wantAgent));
@@ -1563,7 +1600,7 @@ napi_value Common::GetLockScreenPicture(
         if (value == nullptr) {
             ANS_LOGE("null value");
             std::string msg = "Incorrect parameter types. The type of lockscreenPicture must be object.";
-            Common::NapiThrow(env, ERROR_PARAM_INVALID, msg);
+            Common::NapiThrowLegacy(env, ERROR_PARAM_INVALID, msg);
             return nullptr;
         }
         auto pixelMap = Media::PixelMapNapi::GetPixelMap(env, value);
@@ -1681,7 +1718,7 @@ napi_value Common::GetStructuredText(
     if (jsType != napi_object) {
         ANS_LOGE("Obejct expected.");
         std::string msg = "Incorrect parameter types. The type of normal must be object.";
-        Common::NapiThrow(env, ERROR_PARAM_INVALID, msg);
+        Common::NapiThrowLegacy(env, ERROR_PARAM_INVALID, msg);
         return nullptr;
     }
 

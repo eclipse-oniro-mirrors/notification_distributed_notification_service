@@ -14,6 +14,7 @@
  */
 
 #include "ans_template.h"
+#include "ans_service_errors.h"
 #include "ans_inner_errors.h"
 
 namespace OHOS {
@@ -30,7 +31,7 @@ napi_value ParseParameters(const napi_env &env, const napi_callback_info &info, 
     NAPI_CALL(env, napi_get_cb_info(env, info, &argc, argv, &thisVar, NULL));
     if (argc < IS_TEMPLATE_MAX_PARA - 1) {
         ANS_LOGE("Wrong number of arguments");
-        Common::NapiThrow(env, ERROR_PARAM_INVALID, MANDATORY_PARAMETER_ARE_LEFT_UNSPECIFIED);
+        Common::NapiThrowLegacy(env, ERROR_PARAM_INVALID, MANDATORY_PARAMETER_ARE_LEFT_UNSPECIFIED);
         return nullptr;
     }
 
@@ -40,7 +41,7 @@ napi_value ParseParameters(const napi_env &env, const napi_callback_info &info, 
     if (valuetype != napi_string && valuetype != napi_number && valuetype != napi_boolean) {
         ANS_LOGE("Wrong argument type. String number boolean expected.");
         std::string msg = "Incorrect parameter types.The type of param must be string or number or boolean.";
-        Common::NapiThrow(env, ERROR_PARAM_INVALID, msg);
+        Common::NapiThrowLegacy(env, ERROR_PARAM_INVALID, msg);
         return nullptr;
     }
     if (valuetype == napi_string) {
@@ -93,7 +94,7 @@ napi_value IsSupportTemplate(napi_env env, napi_callback_info info)
     napi_value resourceName = nullptr;
     napi_create_string_latin1(env, "IsSupportTemplate", NAPI_AUTO_LENGTH, &resourceName);
     // Async function call
-    napi_create_async_work(env,
+    napi_status status = napi_create_async_work(env,
         nullptr,
         resourceName,
         [](napi_env env, void *data) {
@@ -123,8 +124,33 @@ napi_value IsSupportTemplate(napi_env env, napi_callback_info info)
         },
         (void *)asyncCallbackinfo,
         &asyncCallbackinfo->asyncWork);
+    if (status != napi_ok) {
+        ANS_LOGE("Create IsSupportTemplate async work failed.");
+        asyncCallbackinfo->info.errorCode = ERR_ANS_INNER_TASK_ERR;
+        Common::CreateReturnValue(env, asyncCallbackinfo->info, Common::NapiGetNull(env));
+        bool isCallback = asyncCallbackinfo->info.isCallback;
+        if (asyncCallbackinfo->info.callback != nullptr) {
+            napi_delete_reference(env, asyncCallbackinfo->info.callback);
+        }
+        delete asyncCallbackinfo;
+        asyncCallbackinfo = nullptr;
+        return isCallback ? Common::NapiGetNull(env) : promise;
+    }
 
-    napi_queue_async_work_with_qos(env, asyncCallbackinfo->asyncWork, napi_qos_user_initiated);
+    status = napi_queue_async_work_with_qos(env, asyncCallbackinfo->asyncWork, napi_qos_user_initiated);
+    if (status != napi_ok) {
+        ANS_LOGE("Queue IsSupportTemplate async work failed.");
+        asyncCallbackinfo->info.errorCode = ERR_ANS_INNER_TASK_ERR;
+        Common::CreateReturnValue(env, asyncCallbackinfo->info, Common::NapiGetNull(env));
+        bool isCallback = asyncCallbackinfo->info.isCallback;
+        if (asyncCallbackinfo->info.callback != nullptr) {
+            napi_delete_reference(env, asyncCallbackinfo->info.callback);
+        }
+        napi_delete_async_work(env, asyncCallbackinfo->asyncWork);
+        delete asyncCallbackinfo;
+        asyncCallbackinfo = nullptr;
+        return isCallback ? Common::NapiGetNull(env) : promise;
+    }
 
     if (asyncCallbackinfo->info.isCallback) {
         return Common::NapiGetNull(env);

@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2021-2025 Huawei Device Co., Ltd.
+ * Copyright (c) 2021-2026 Huawei Device Co., Ltd.
  * Licensed under the Apache License, Version 2.0 (the "License");
  * you may not use this file except in compliance with the License.
  * You may obtain a copy of the License at
@@ -19,6 +19,7 @@
 #include <map>
 #include <string>
 #include <vector>
+#include <chrono>
 
 #include "notification_bundle_option.h"
 #include "notification_do_not_disturb_date.h"
@@ -28,9 +29,11 @@
 #include "advanced_notification_service.h"
 #include "notification_clone_bundle_info.h"
 #include "notification_disable.h"
+#include "notification_silent_auth.h"
 #include "notification_constant.h"
 #include "notification_ringtone_info.h"
 #include "notification_statistics.h"
+#include "utils/lru_cache.h"
 
 namespace OHOS {
 namespace Notification {
@@ -42,6 +45,7 @@ public:
         int32_t uid;
         NotificationConstant::SWITCH_STATE enableStatus {NotificationConstant::SWITCH_STATE::SYSTEM_DEFAULT_OFF};
     };
+
     class BundleInfo final {
     public:
         BundleInfo();
@@ -165,6 +169,20 @@ public:
         void SetSlotFlags(uint32_t slotFlags);
 
         /**
+         * @brief Get priority notification slotflags from bundle.
+         *
+         * @return Return priority notification slotFlags of bundle.
+         */
+        uint32_t GetPrioritySlotFlags();
+
+        /**
+         * @brief Set priority notification slotflags to bundle.
+         *
+         * @param slotFlags Indicates priority notification slotFlags of bundle.
+         */
+        void SetPrioritySlotFlags(uint32_t slotFlags);
+
+        /**
          * get slot type name string from slottype enum type.
          * @param type  slot type enum value.
          * @return slot type name string.
@@ -251,6 +269,7 @@ public:
         int32_t uid_ = 0;
         int32_t userId_ = -1;
         uint32_t slotFlags_ = 59; // 0b111011
+        uint32_t prioritySlotFlags_ = 63; // 0b111111
         int32_t importance_ = BUNDLE_IMPORTANCE;
         bool isShowBadge_ = BUNDLE_SHOW_BADGE;
         int32_t badgeTotalNum_ = BUNDLE_BADGE_TOTAL_NUM;
@@ -290,7 +309,7 @@ public:
      * @param info Indicates the bundle info.
      * @return Whether to get bundle info success.
      */
-    bool GetBundleInfo(const sptr<NotificationBundleOption> &bundleOption, BundleInfo &info) const;
+    bool GetBundleInfo(const sptr<NotificationBundleOption> &bundleOption, BundleInfo &info);
 
     /**
      * set silent reminder info into preferences info.
@@ -325,7 +344,7 @@ public:
      * @param bundleOption Indicates the bundle info label.
      * @return Whether to exsist bundle info.
      */
-    bool IsExsitBundleInfo(const sptr<NotificationBundleOption> &bundleOption) const;
+    bool IsExsitBundleInfo(const sptr<NotificationBundleOption> &bundleOption);
 
     /**
      * clear bundle info in the of preferences info.
@@ -379,10 +398,14 @@ public:
     void SetDisableNotificationInfo(const sptr<NotificationDisable> &notificationDisable);
     bool GetDisableNotificationInfo(NotificationDisable &notificationDisable);
     void AddDisableNotificationInfo(const std::string &value);
+    void SetSilentAuthNotificationInfo(const sptr<NotificationSilentAuth> &silentAuthInfo);
+    bool GetSilentAuthNotificationInfo(NotificationSilentAuth &silentAuthInfo);
+    void AddSilentAuthNotificationInfo(const std::string &value);
     ErrCode GetAllLiveViewEnabledBundles(const int32_t userId, std::vector<NotificationBundleOption> &bundleOption);
     void SetkioskAppTrustList(const std::vector<std::string> &kioskAppTrustList);
     bool GetkioskAppTrustList(std::vector<std::string> &kioskAppTrustList) const;
     bool GetUserDisableNotificationInfo(int32_t userId, NotificationDisable &notificationDisable);
+    bool GetUserSilentAuthNotificationInfo(int32_t userId, NotificationSilentAuth &silentAuthInfo);
     bool IsRestrictedMode(const int32_t &userId);
     void SetRestrictedModeTrustList(const std::unordered_map<int32_t,
         std::vector<std::string>> &restrictedModeTrustList);
@@ -393,11 +416,36 @@ public:
     void RemoveNotificationStatisticsByBundle(int32_t bundleId);
     void UpdateNotificationStatisticsTime(int64_t offsetTime);
     std::vector<NotificationStatistics> GetNotificationStatisticsAll();
+
+    // LRU Cache internal management
+    size_t GetCacheSize() const;
+    void GetCacheStats(size_t& hitCount, size_t& missCount) const;
+
+    /**
+     * @brief Evict expired entries from the bundle cache.
+     * @return Number of entries evicted.
+     */
+    size_t EvictExpiredBundleCache();
+
+    /**
+     * @brief Check if the bundle cache is empty.
+     * @return true if empty, false otherwise.
+     */
+    bool IsBundleCacheEmpty();
+
+private:
+    std::string GenerateBundleKey(const std::string& bundleName, int32_t uid) const;
+
 private:
     std::map<int32_t, bool> isEnabledAllNotification_;
     std::map<int32_t, sptr<NotificationDoNotDisturbDate>> doNotDisturbDate_;
     std::map<std::string, sptr<NotificationDoNotDisturbProfile>> doNotDisturbProfiles_;
-    std::map<std::string, BundleInfo> infos_;
+
+    // LRU Cache replaces the original infos_ and infosMeta_
+    // Key: bundleKey (bundleName + uid), Value: BundleInfo
+    using BundleKey = std::string;
+    LRUCache<BundleKey, BundleInfo> bundleCache_;
+
     std::vector<std::string> kioskAppTrustList_;
     std::unordered_map<int32_t, std::vector<std::string>> restrictedModeTrustList_;
     std::unordered_map<std::string, SilentReminderInfo> silentReminderInfos_;
@@ -408,6 +456,13 @@ private:
     };
     DisableNotificationInfo disableNotificationInfo_;
     std::map<int32_t, DisableNotificationInfo> userDisableNotificationInfo_;
+
+    struct SilentAuthNotificationInfo {
+        bool initialized = false;
+        std::vector<std::string> bundleList;
+    };
+    SilentAuthNotificationInfo silentAuthNotificationInfo_;
+    std::map<int32_t, SilentAuthNotificationInfo> userSilentAuthNotificationInfo_;
     std::map<int32_t, NotificationStatistics> notificationStatistics_ = {};
 };
 }  // namespace Notification

@@ -40,7 +40,13 @@ ExtensionWrapper::ExtensionWrapper()
 {
     InitExtentionWrapper();
 }
-ExtensionWrapper::~ExtensionWrapper() = default;
+ExtensionWrapper::~ExtensionWrapper()
+{
+    if (extensionWrapperHandle_ != nullptr) {
+        dlclose(extensionWrapperHandle_);
+        extensionWrapperHandle_ = nullptr;
+    }
+}
 
 
 #ifdef __cplusplus
@@ -49,7 +55,12 @@ extern "C" {
 
 void UpdateUnifiedGroupInfo(const std::string &key, std::shared_ptr<NotificationUnifiedGroupInfo> &groupInfo)
 {
-    AdvancedNotificationService::GetInstance()->UpdateUnifiedGroupInfo(key, groupInfo);
+    auto service = AdvancedNotificationService::GetInstance();
+    if (service == nullptr) {
+        ANS_LOGE("AdvancedNotificationService instance is null.");
+        return;
+    }
+    service->UpdateUnifiedGroupInfo(key, groupInfo);
 }
 
 #ifdef ENABLE_ANS_PRIVILEGED_MESSAGE_EXT_WRAPPER
@@ -162,6 +173,18 @@ void ExtensionWrapper::InitExtentionWrapper()
         ANS_LOGE("extension wrapper symbol failed, error: %{public}s", dlerror());
         return;
     }
+    notificationContentControl_ = (NOTIFICATION_CONTENT_CONTROL)dlsym(extensionWrapperHandle_,
+        "NotificationContentControl");
+    if (notificationContentControl_ == nullptr) {
+        ANS_LOGE("extension wrapper symbol failed, error: %{public}s", dlerror());
+        return;
+    }
+    bannerControlFromProfile_ = (BANNER_CONTROL_FROM_PROFILE)dlsym(extensionWrapperHandle_,
+        "BannerControlFromProfile");
+    if (bannerControlFromProfile_ == nullptr) {
+        ANS_LOGE("extension wrapper symbol failed, error: %{public}s", dlerror());
+        return;
+    }
     ANS_LOGI("extension wrapper init success");
 }
 
@@ -176,12 +199,23 @@ void ExtensionWrapper::CheckIfSetlocalSwitch()
         isRegisterDataSettingObserver = true;
     }
     std::string enable = "";
-    AdvancedNotificationService::GetInstance()->GetUnifiedGroupInfoFromDb(enable);
+    auto service = AdvancedNotificationService::GetInstance();
+    if (service == nullptr) {
+        ANS_LOGE("AdvancedNotificationService instance is null.");
+        return;
+    }
+    if (service->GetUnifiedGroupInfoFromDb(enable) != ERR_OK) {
+        ANS_LOGE("GetUnifiedGroupInfoFromDb failed, skip setting local switch.");
+        return;
+    }
     SetlocalSwitch(enable);
 }
 
 void ExtensionWrapper::SetlocalSwitch(std::string &enable)
 {
+    if (setLocalSwitch_ == nullptr && extensionWrapperHandle_ != nullptr) {
+        setLocalSwitch_ = (SET_LOCAL_SWITCH)dlsym(extensionWrapperHandle_, "SetLocalSwitch");
+    }
     if (setLocalSwitch_ == nullptr) {
         return;
     }
@@ -216,6 +250,9 @@ ErrCode ExtensionWrapper::SyncAdditionConfig(const std::string& key, const std::
 
 void ExtensionWrapper::UpdateByCancel(const std::vector<sptr<Notification>>& notifications, int deleteReason)
 {
+    if (updateByCancel_ == nullptr && extensionWrapperHandle_ != nullptr) {
+        updateByCancel_ = (UPDATE_BY_CANCEL)dlsym(extensionWrapperHandle_, "UpdateByCancel");
+    }
     if (updateByCancel_ == nullptr) {
         return;
     }
@@ -225,6 +262,9 @@ void ExtensionWrapper::UpdateByCancel(const std::vector<sptr<Notification>>& not
 
 ErrCode ExtensionWrapper::GetUnifiedGroupInfo(const sptr<NotificationRequest> &request)
 {
+    if (getUnifiedGroupInfo_ == nullptr && extensionWrapperHandle_ != nullptr) {
+        getUnifiedGroupInfo_ = (GET_UNIFIED_GROUP_INFO)dlsym(extensionWrapperHandle_, "GetUnifiedGroupInfo");
+    }
     if (getUnifiedGroupInfo_ == nullptr) {
         return 0;
     }
@@ -330,6 +370,9 @@ __attribute__((no_sanitize("cfi"))) int32_t ExtensionWrapper::LocalControl(const
 
 void ExtensionWrapper::UpdateByBundle(const std::string bundleName, int deleteReason)
 {
+    if (updateByBundle_ == nullptr && extensionWrapperHandle_ != nullptr) {
+        updateByBundle_ = (UPDATE_BY_BUNDLE)dlsym(extensionWrapperHandle_, "UpdateByBundle");
+    }
     if (updateByBundle_ == nullptr) {
         return;
     }
@@ -346,6 +389,28 @@ bool ExtensionWrapper::NotificationDialogControl()
     bool result = notificationDialogControl_();
     ANS_LOGI("result = %{public}d", result);
     return result;
+}
+
+bool ExtensionWrapper::NotificationContentControl(const sptr<NotificationRequest> &request, const int32_t &userId)
+{
+    if (request == nullptr) {
+        ANS_LOGE("null request");
+        return false;
+    }
+    if (notificationContentControl_ == nullptr) {
+        ANS_LOGE("NotificationContentControl wrapper symbol failed");
+        return true;
+    }
+    return notificationContentControl_(request, userId);
+}
+
+int32_t ExtensionWrapper::BannerControlFromProfile(const std::string &bundleName, const int32_t &userId, bool &enabled)
+{
+    if (bannerControlFromProfile_ == nullptr) {
+        ANS_LOGE("BannerControlFromProfile wrapper symbol failed");
+        return -1;
+    }
+    return bannerControlFromProfile_(bundleName, userId, enabled);
 }
 
 int32_t ExtensionWrapper::convertToDelType(int32_t deleteReason)

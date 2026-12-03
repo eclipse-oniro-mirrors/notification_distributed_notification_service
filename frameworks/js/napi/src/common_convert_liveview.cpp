@@ -259,6 +259,10 @@ napi_value Common::SetObjectUint32Property(const napi_env &env, napi_value& obje
 napi_value Common::SetResourceObject(napi_env env, const std::shared_ptr<ResourceManager::Resource> &resource,
     napi_value &object)
 {
+    if (resource == nullptr) {
+        ANS_LOGE("null resource");
+        return NapiGetBoolean(env, false);
+    }
     if (SetObjectStringProperty(env, object, "bundleName", resource->bundleName) == nullptr) {
         ANS_LOGE("Failed to set property bundleName");
         return NapiGetBoolean(env, false);
@@ -497,12 +501,16 @@ napi_value Common::GetNotificationLocalLiveViewContent(
     NAPI_CALL(env, napi_has_named_property(env, result, "systemLiveView", &hasProperty));
     if (!hasProperty) {
         ANS_LOGE("Property localLiveView expected.");
+        std::string msg = "Mandatory parameters are left unspecified. The systemLiveView parameter is required.";
+        Common::SetParamErrorMsg(msg);
         return nullptr;
     }
     napi_get_named_property(env, result, "systemLiveView", &contentResult);
     NAPI_CALL(env, napi_typeof(env, contentResult, &valuetype));
     if (valuetype != napi_object) {
         ANS_LOGE("Wrong argument type. Object expected.");
+        std::string msg = "Incorrect parameter types. The type of systemLiveView must be object.";
+        Common::SetParamErrorMsg(msg);
         return nullptr;
     }
 
@@ -546,6 +554,8 @@ napi_value Common::GetNotificationLocalLiveViewCapsule(
     NAPI_CALL(env, napi_typeof(env, capsuleResult, &valuetype));
     if (valuetype != napi_object) {
         ANS_LOGE("Wrong argument type. Object expected.");
+        std::string msg = "Incorrect parameter types. The type of capsule must be object.";
+        Common::SetParamErrorMsg(msg);
         return nullptr;
     }
 
@@ -558,7 +568,7 @@ napi_value Common::GetNotificationLocalLiveViewCapsule(
         if (valuetype != napi_string) {
             ANS_LOGE("Wrong argument type. String expected.");
             std::string msg = "Incorrect parameter types. The type of title must be string.";
-            Common::NapiThrow(env, ERROR_PARAM_INVALID, msg);
+            Common::NapiThrowLegacy(env, ERROR_PARAM_INVALID, msg);
             return nullptr;
         }
 
@@ -573,7 +583,7 @@ napi_value Common::GetNotificationLocalLiveViewCapsule(
         if (valuetype != napi_string) {
             ANS_LOGE("Wrong argument type. String expected.");
             std::string msg = "Incorrect parameter types. The type of backgroundColor must be string.";
-            Common::NapiThrow(env, ERROR_PARAM_INVALID, msg);
+            Common::NapiThrowLegacy(env, ERROR_PARAM_INVALID, msg);
             return nullptr;
         }
         NAPI_CALL(env, napi_get_value_string_utf8(env, result, str, STR_MAX_SIZE - 1, &strLen));
@@ -588,7 +598,7 @@ napi_value Common::GetNotificationLocalLiveViewCapsule(
         if (valuetype != napi_string) {
             ANS_LOGE("Wrong argument type. String expected.");
             std::string msg = "Incorrect parameter types. The type of content must be string.";
-            Common::NapiThrow(env, ERROR_PARAM_INVALID, msg);
+            Common::NapiThrowLegacy(env, ERROR_PARAM_INVALID, msg);
             return nullptr;
         }
         NAPI_CALL(env, napi_get_value_string_utf8(env, result, str, STR_MAX_SIZE - 1, &strLen));
@@ -603,12 +613,14 @@ napi_value Common::GetNotificationLocalLiveViewCapsule(
         if (valuetype != napi_object) {
             ANS_LOGE("Wrong argument type. Object expected.");
             std::string msg = "Incorrect parameter types. The type of icon must be object.";
-            Common::NapiThrow(env, ERROR_PARAM_INVALID, msg);
+            Common::NapiThrowLegacy(env, ERROR_PARAM_INVALID, msg);
             return nullptr;
         }
         pixelMap = Media::PixelMapNapi::GetPixelMap(env, result);
         if (pixelMap == nullptr) {
             ANS_LOGE("null pixelMap");
+            std::string msg = "Incorrect parameter types. The type of icon must be image.PixelMap.";
+            Common::SetParamErrorMsg(msg);
             return nullptr;
         }
         capsule.SetIcon(pixelMap);
@@ -622,6 +634,8 @@ napi_value Common::GetNotificationLocalLiveViewCapsule(
         NAPI_CALL(env, napi_typeof(env, result, &valuetype));
         if (valuetype != napi_number) {
             ANS_LOGE("Wrong argument type. Number expected.");
+            std::string msg = "Incorrect parameter types. The type of time must be number.";
+            Common::SetParamErrorMsg(msg);
             return nullptr;
         }
         napi_get_value_int32(env, result, &intValue);
@@ -634,6 +648,8 @@ napi_value Common::GetNotificationLocalLiveViewCapsule(
         NAPI_CALL(env, napi_typeof(env, result, &valuetype));
         if (valuetype != napi_object) {
             ANS_LOGE("Wrong argument type. Object expected.");
+            std::string msg = "Incorrect parameter types. The type of capsuleButtons must be array.";
+            Common::SetParamErrorMsg(msg);
             return nullptr;
         }
         if (hasProperty && GetNotificationLocalLiveViewCapsuleCardButton(env, result, capsule) == nullptr) {
@@ -658,7 +674,7 @@ napi_value Common::GetNotificationLocalLiveViewCardButton(
     
     // 解析iconbutton数组
     std::vector<NotificationIconButton> cardButtons;
-    if (GetNotificationIconButton(env, buttonResult, cardButtons, BUTTON_MAX_SIZE) == nullptr) {
+    if (GetNotificationIconButton(env, buttonResult, "cardButtons", cardButtons, BUTTON_MAX_SIZE) == nullptr) {
         return nullptr;
     }
 
@@ -673,7 +689,8 @@ napi_value Common::GetNotificationLocalLiveViewCapsuleCardButton(
 {
     ANS_LOGD("called");
     std::vector<NotificationIconButton> cardButtons;
-    if (GetNotificationIconButton(env, capsuletResult, cardButtons, CAPSULE_BTN_MAX_SIZE) == nullptr) {
+    if (GetNotificationIconButton(env, capsuletResult, "capsuleButtons",
+        cardButtons, CAPSULE_BTN_MAX_SIZE) == nullptr) {
         return nullptr;
     }
 
@@ -682,7 +699,7 @@ napi_value Common::GetNotificationLocalLiveViewCapsuleCardButton(
 }
 
 napi_value Common::GetNotificationIconButton(
-    const napi_env &env, const napi_value &buttonResult,
+    const napi_env &env, const napi_value &buttonResult, const std::string &paramName,
     std::vector<NotificationIconButton> &cardButtons, const uint32_t maxLen)
 {
     // cardButton_item?: NotificationIconButton;
@@ -702,6 +719,8 @@ napi_value Common::GetNotificationIconButton(
     napi_is_array(env, buttonResult, &isArray);
     if (!isArray) {
         ANS_LOGE("Property names is expected to be an array.");
+        std::string msg = "Incorrect parameter types. The type of " + paramName + " must be array.";
+        Common::SetParamErrorMsg(msg);
         return nullptr;
     }
     napi_get_array_length(env, buttonResult, &length);
@@ -715,6 +734,8 @@ napi_value Common::GetNotificationIconButton(
         NAPI_CALL(env, napi_typeof(env, cardButton, &valuetype));
         if (valuetype != napi_object) {
             ANS_LOGE("Wrong argument type. Object expected.");
+            std::string msg = "Incorrect parameter types. The type of " + paramName + " item must be object.";
+            Common::SetParamErrorMsg(msg);
             return nullptr;
         }
         // 数组item
@@ -723,12 +744,16 @@ napi_value Common::GetNotificationIconButton(
         NAPI_CALL(env, napi_has_named_property(env, cardButton, "name", &hasProperty));
         if (!hasProperty) {
             ANS_LOGE("Property name expected.");
+            std::string msg = "Mandatory parameters are left unspecified. The name parameter is required.";
+            Common::SetParamErrorMsg(msg);
             return nullptr;
         } else {
             napi_get_named_property(env, cardButton, "name", &result);
             NAPI_CALL(env, napi_typeof(env, result, &valuetype));
             if (valuetype != napi_string) {
                 ANS_LOGE("Wrong argument type. String expected.");
+                std::string msg = "Incorrect parameter types. The type of name must be string.";
+                Common::SetParamErrorMsg(msg);
                 return nullptr;
             }
             NAPI_CALL(env, napi_get_value_string_utf8(env, result, str, STR_MAX_SIZE - 1, &strLen));
@@ -739,6 +764,8 @@ napi_value Common::GetNotificationIconButton(
         NAPI_CALL(env, napi_has_named_property(env, cardButton, "iconResource", &hasProperty));
         if (!hasProperty) {
             ANS_LOGE("Property iconResource expected.");
+            std::string msg = "Mandatory parameters are left unspecified. The iconResource parameter is required.";
+            Common::SetParamErrorMsg(msg);
             return nullptr;
         } else {
             // if icon type is Rersouce, get the resource object and return.
@@ -747,6 +774,8 @@ napi_value Common::GetNotificationIconButton(
             NAPI_CALL(env, napi_typeof(env, iconResource, &valuetype));
             if (valuetype != napi_object) {
                 ANS_LOGE("Wrong argument type. iconResource Object expected.");
+                std::string msg = "Incorrect parameter types. The type of iconResource must be object.";
+                Common::SetParamErrorMsg(msg);
                 return nullptr;
             }
 
@@ -774,6 +803,8 @@ napi_value Common::GetNotificationIconButton(
             NAPI_CALL(env, napi_typeof(env, result, &valuetype));
             if (valuetype != napi_string) {
                 ANS_LOGE("Wrong argument type. String expected.");
+                std::string msg = "Incorrect parameter types. The type of text must be string.";
+                Common::SetParamErrorMsg(msg);
                 return nullptr;
             }
             NAPI_CALL(env, napi_get_value_string_utf8(env, result, str, STR_MAX_SIZE - 1, &strLen));
@@ -787,6 +818,8 @@ napi_value Common::GetNotificationIconButton(
             NAPI_CALL(env, napi_typeof(env, result, &valuetype));
             if (valuetype != napi_boolean) {
                 ANS_LOGE("Wrong argument type. bool expected.");
+                std::string msg = "Incorrect parameter types. The type of hidePanel must be boolean.";
+                Common::SetParamErrorMsg(msg);
                 return nullptr;
             }
             napi_get_value_bool(env, result, &boolValue);
@@ -838,7 +871,7 @@ napi_value Common::GetResourceObject(napi_env env,
     if (valueType != napi_number) {
         ANS_LOGE("Failed to get resource name string");
         std::string msg = "Incorrect parameter types. The type of id must be number.";
-        Common::NapiThrow(env, ERROR_PARAM_INVALID, msg);
+        Common::NapiThrowLegacy(env, ERROR_PARAM_INVALID, msg);
         return nullptr;
     }
     int32_t resId = 0;
@@ -872,6 +905,8 @@ napi_value Common::GetNotificationLocalLiveViewButton(
     NAPI_CALL(env, napi_typeof(env, buttonResult, &valuetype));
     if (valuetype != napi_object) {
         ANS_LOGE("Wrong argument type. Object expected.");
+        std::string msg = "Incorrect parameter types. The type of button must be object.";
+        Common::SetParamErrorMsg(msg);
         return nullptr;
     }
 
@@ -883,6 +918,8 @@ napi_value Common::GetNotificationLocalLiveViewButton(
         napi_is_array(env, result, &isArray);
         if (!isArray) {
             ANS_LOGE("Property names is expected to be an array.");
+            std::string msg = "Incorrect parameter types. The type of names must be array.";
+            Common::SetParamErrorMsg(msg);
             return nullptr;
         }
         napi_get_array_length(env, result, &length);
@@ -892,6 +929,8 @@ napi_value Common::GetNotificationLocalLiveViewButton(
             NAPI_CALL(env, napi_typeof(env, buttonName, &valuetype));
             if (valuetype != napi_string) {
                 ANS_LOGE("Wrong argument type. String expected.");
+                std::string msg = "Incorrect parameter types. The type of names item must be string.";
+                Common::SetParamErrorMsg(msg);
                 return nullptr;
             }
             NAPI_CALL(env, napi_get_value_string_utf8(env, buttonName, str, STR_MAX_SIZE - 1, &strLen));
@@ -906,6 +945,8 @@ napi_value Common::GetNotificationLocalLiveViewButton(
         napi_is_array(env, result, &isArray);
         if (!isArray) {
             ANS_LOGE("Property icons is expected to be an array.");
+            std::string msg = "Incorrect parameter types. The type of icons must be array.";
+            Common::SetParamErrorMsg(msg);
             return nullptr;
         }
         napi_get_array_length(env, result, &length);
@@ -916,15 +957,24 @@ napi_value Common::GetNotificationLocalLiveViewButton(
             NAPI_CALL(env, napi_typeof(env, buttonIcon, &valuetype));
             if (valuetype != napi_object) {
                 ANS_LOGE("Wrong argument type. Object expected.");
+                std::string msg = "Incorrect parameter types. The type of icons item must be object.";
+                Common::SetParamErrorMsg(msg);
                 return nullptr;
             }
             pixelMap = Media::PixelMapNapi::GetPixelMap(env, buttonIcon);
-            if (pixelMap != nullptr && static_cast<uint32_t>(pixelMap->GetByteCount()) <= MAX_ICON_SIZE) {
-                button.addSingleButtonIcon(pixelMap);
-            } else {
-                ANS_LOGE("Invalid pixelMap object or pixelMap is over size.");
+            if (pixelMap == nullptr) {
+                ANS_LOGE("Invalid pixelMap object.");
+                std::string msg = "Incorrect parameter types. The type of icons item must be image.PixelMap.";
+                Common::SetParamErrorMsg(msg);
                 return nullptr;
             }
+            if (static_cast<uint32_t>(pixelMap->GetByteCount()) > MAX_ICON_SIZE) {
+                ANS_LOGE("pixelMap is over size.");
+                std::string msg = "Incorrect parameter. The icons item is over size";
+                Common::SetParamErrorMsg(msg);
+                return nullptr;
+            }
+            button.addSingleButtonIcon(pixelMap);
         }
     }
 
@@ -934,6 +984,8 @@ napi_value Common::GetNotificationLocalLiveViewButton(
         napi_is_array(env, result, &isArray);
         if (!isArray) {
             ANS_LOGE("Property icon resource is expected to be an array.");
+            std::string msg = "Incorrect parameter types. The type of iconsResource must be array.";
+            Common::SetParamErrorMsg(msg);
             return nullptr;
         }
         napi_get_array_length(env, result, &length);
@@ -944,10 +996,14 @@ napi_value Common::GetNotificationLocalLiveViewButton(
             NAPI_CALL(env, napi_typeof(env, iconResource, &valuetype));
             if (valuetype != napi_object) {
                 ANS_LOGE("Wrong argument type. Object expected.");
+                std::string msg = "Incorrect parameter types. The type of iconsResource item must be object.";
+                Common::SetParamErrorMsg(msg);
                 return nullptr;
             }
             if (Common::GetResourceObject(env, resource, iconResource) == nullptr) {
                 ANS_LOGW("Invalid icon resource object.");
+                std::string msg = "Incorrect parameter types. The type of iconsResource item must be Resource.";
+                Common::SetParamErrorMsg(msg);
                 return nullptr;
             } else {
                 button.addSingleButtonIconResource(resource);
@@ -989,7 +1045,7 @@ napi_value Common::GetNotificationLocalLiveViewProgress(const napi_env &env, con
         NAPI_CALL(env, napi_typeof(env, result, &valuetype));
         if (valuetype != napi_number) {
             std::string msg = "Incorrect parameter types. The type of maxValue must be number.";
-            Common::NapiThrow(env, ERROR_PARAM_INVALID, msg);
+            Common::NapiThrowLegacy(env, ERROR_PARAM_INVALID, msg);
             ANS_LOGE("Wrong argument type. Number expected.");
             return nullptr;
         }
@@ -1005,7 +1061,7 @@ napi_value Common::GetNotificationLocalLiveViewProgress(const napi_env &env, con
         if (valuetype != napi_number) {
             ANS_LOGE("Wrong argument type. Number expected.");
             std::string msg = "Incorrect parameter types. The type of currentValue must be number.";
-            Common::NapiThrow(env, ERROR_PARAM_INVALID, msg);
+            Common::NapiThrowLegacy(env, ERROR_PARAM_INVALID, msg);
             return nullptr;
         }
         napi_get_value_int32(env, result, &intValue);
@@ -1020,7 +1076,7 @@ napi_value Common::GetNotificationLocalLiveViewProgress(const napi_env &env, con
         if (valuetype != napi_boolean) {
             ANS_LOGE("Wrong argument type. bool expected.");
             std::string msg = "Incorrect parameter types. The type of isPercentage must be bool.";
-            Common::NapiThrow(env, ERROR_PARAM_INVALID, msg);
+            Common::NapiThrowLegacy(env, ERROR_PARAM_INVALID, msg);
             return nullptr;
         }
         napi_get_value_bool(env, result, &boolValue);
@@ -1062,7 +1118,7 @@ napi_value Common::GetNotificationLocalLiveViewTime(const napi_env &env, const n
         if (valuetype != napi_number) {
             ANS_LOGE("Wrong argument type. Number expected.");
             std::string msg = "Incorrect parameter types. The type of initialTime must be number.";
-            Common::NapiThrow(env, ERROR_PARAM_INVALID, msg);
+            Common::NapiThrowLegacy(env, ERROR_PARAM_INVALID, msg);
             return nullptr;
         }
         napi_get_value_int32(env, result, &intValue);
@@ -1078,7 +1134,7 @@ napi_value Common::GetNotificationLocalLiveViewTime(const napi_env &env, const n
         if (valuetype != napi_boolean) {
             ANS_LOGE("Wrong argument type. bool expected.");
             std::string msg = "Incorrect parameter types. The type of isCountDown must be bool.";
-            Common::NapiThrow(env, ERROR_PARAM_INVALID, msg);
+            Common::NapiThrowLegacy(env, ERROR_PARAM_INVALID, msg);
             return nullptr;
         }
         napi_get_value_bool(env, result, &boolValue);
@@ -1093,7 +1149,7 @@ napi_value Common::GetNotificationLocalLiveViewTime(const napi_env &env, const n
         if (valuetype != napi_boolean) {
             ANS_LOGE("Wrong argument type. bool expected.");
             std::string msg = "Incorrect parameter types. The type of isPaused must be bool.";
-            Common::NapiThrow(env, ERROR_PARAM_INVALID, msg);
+            Common::NapiThrowLegacy(env, ERROR_PARAM_INVALID, msg);
             return nullptr;
         }
         napi_get_value_bool(env, result, &boolValue);
@@ -1108,7 +1164,7 @@ napi_value Common::GetNotificationLocalLiveViewTime(const napi_env &env, const n
         if (valuetype != napi_boolean) {
             ANS_LOGE("Wrong argument type. bool expected.");
             std::string msg = "Incorrect parameter types. The type of isInTitle must be bool.";
-            Common::NapiThrow(env, ERROR_PARAM_INVALID, msg);
+            Common::NapiThrowLegacy(env, ERROR_PARAM_INVALID, msg);
             return nullptr;
         }
         napi_get_value_bool(env, result, &boolValue);
@@ -1150,7 +1206,7 @@ napi_value Common::GetNotificationLocalLiveViewContentDetailed(
     if (valuetype != napi_number) {
         ANS_LOGE("Wrong argument typeCode. Number expected.");
         std::string msg = "Incorrect parameter types. The type of typeCode must be number.";
-        Common::NapiThrow(env, ERROR_PARAM_INVALID, msg);
+        Common::NapiThrowLegacy(env, ERROR_PARAM_INVALID, msg);
         return nullptr;
     }
     napi_get_value_int32(env, result, &type);
@@ -1209,6 +1265,8 @@ napi_value Common::GetNotificationLiveViewContent(
     napi_value contentResult = AppExecFwk::GetPropertyValueByPropertyName(env, result, "liveView", napi_object);
     if (contentResult == nullptr) {
         ANS_LOGE("null contentResult");
+        std::string msg = "Incorrect parameter types. The type of liveView must be object.";
+        Common::SetParamErrorMsg(msg);
         return nullptr;
     }
 
@@ -1317,7 +1375,7 @@ napi_value Common::GetLiveViewWantAgent(const napi_env &env, const napi_value &v
         if (valuetype != napi_object) {
             ANS_LOGE("Wrong argument type. Object expected.");
             std::string msg = "Incorrect parameter types. The type of wantAgent must be object.";
-            Common::NapiThrow(env, ERROR_PARAM_INVALID, msg);
+            Common::NapiThrowLegacy(env, ERROR_PARAM_INVALID, msg);
             return nullptr;
         }
         napi_unwrap(env, result, (void **)&wantAgent);

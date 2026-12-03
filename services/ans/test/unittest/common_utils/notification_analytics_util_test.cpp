@@ -18,9 +18,13 @@
 #define private public
 
 #include "ans_inner_errors.h"
+#include "ans_service_errors.h"
 #include "notification_analytics_util.h"
 #include "mock_common_event_manager.h"
+#include "mock_notification_config_parse_report.h"
+#include "mock_time_service_client.h"
 #include "string_wrapper.h"
+#include "int_wrapper.h"
 #include "want_params_wrapper.h"
 #include "distributed_device_status.h"
 
@@ -28,10 +32,18 @@ using namespace testing::ext;
 
 namespace OHOS {
 namespace Notification {
-
 std::string GetClientBundleName()
 {
     return "test.bundle";
+}
+
+static void DrainReportCache()
+{
+    // ExecuteCacheList publishes only the front entry per call, so drain a bounded number of times.
+    constexpr int32_t MAX_DRAIN_TIMES = 64;
+    for (int32_t i = 0; i < MAX_DRAIN_TIMES; ++i) {
+        NotificationAnalyticsUtil::ExecuteCacheList();
+    }
 }
 
 class NotificationAnalyticsUtilTest : public testing::Test {
@@ -39,7 +51,13 @@ public:
     static void SetUpTestCase() {};
     static void TearDownTestCase() {};
     void SetUp() {};
-    void TearDown() {};
+    void TearDown()
+    {
+        NotificationAnalyticsUtil::ExecuteCacheList();
+        NotificationAnalyticsUtil::ExecuteLiveViewReport();
+        NotificationAnalyticsUtil::ExecuteSlotReportList();
+        ResetTimeServiceMock();
+    };
 };
 
 /**
@@ -406,10 +424,10 @@ HWTEST_F(NotificationAnalyticsUtilTest, RemoveExpired_001, Function | SmallTest 
     auto now = std::chrono::system_clock::now();
     list.push_back(now);
     EXPECT_EQ(list.size(), 1);
-    
+
     NotificationAnalyticsUtil::RemoveExpired(list, now, 100);
     EXPECT_EQ(list.size(), 1);
-    
+
     NotificationAnalyticsUtil::RemoveExpired(list, now, -1);
     EXPECT_EQ(list.size(), 0);
 }
@@ -486,7 +504,7 @@ HWTEST_F(NotificationAnalyticsUtilTest, NeedReport_300, Function | SmallTest | L
 HWTEST_F(NotificationAnalyticsUtilTest, NeedReport_400, Function | SmallTest | Level1)
 {
     HaMetaMessage message;
-    message.errorCode_ = ERR_ANS_INVALID_PARAM;
+    message.errorCode_ = ERR_ANS_INNER_INVALID_PARAM;
     message.checkfailed_ = true;
 
     auto ret = message.NeedReport();
@@ -503,7 +521,7 @@ HWTEST_F(NotificationAnalyticsUtilTest, Message_001, Function | SmallTest | Leve
 {
     HaMetaMessage message;
     std::string testMessage = "Test message";
-    message.errorCode_ = ERR_ANS_INVALID_PARAM;
+    message.errorCode_ = ERR_ANS_INNER_INVALID_PARAM;
 
     auto& ret = message.Message(testMessage, true);
 
@@ -519,7 +537,7 @@ HWTEST_F(NotificationAnalyticsUtilTest, Message_002, Function | SmallTest | Leve
 {
     HaMetaMessage message;
     std::string testMessage = "Test message";
-    message.errorCode_ = ERR_ANS_INVALID_PARAM;
+    message.errorCode_ = ERR_ANS_INNER_INVALID_PARAM;
 
     auto& ret = message.Message(testMessage, false);
 
@@ -894,6 +912,176 @@ HWTEST_F(NotificationAnalyticsUtilTest, ReportPublishSuccessEvent_001, Function 
 }
 
 /**
+ * @tc.name: ReportLiveViewNumber_001
+ * @tc.desc: Test ReportLiveViewNumber via ReportPublishFailedEvent when contentType is LIVE_VIEW but
+ *           GetContent() returns nullptr (type field set, content pointer null - IPC inconsistent state).
+ *           Verifies the failure-reporting path does not crash.
+ * @tc.type: FUNC
+ */
+HWTEST_F(NotificationAnalyticsUtilTest, ReportLiveViewNumber_001, Function | SmallTest | Level1)
+{
+    HaMetaMessage message;
+    message.sceneId_ = 1;
+    message.branchId_ = 1;
+    sptr<NotificationRequest> request = new (std::nothrow) NotificationRequest();
+    ASSERT_NE(request, nullptr);
+    auto liveViewContent = std::make_shared<NotificationLiveViewContent>();
+    auto content = std::make_shared<NotificationContent>(liveViewContent);
+    request->SetContent(content);
+    ASSERT_EQ(request->GetNotificationType(), NotificationContent::Type::LIVE_VIEW);
+    request->notificationContent_ = nullptr;
+    ASSERT_EQ(request->GetNotificationType(), NotificationContent::Type::LIVE_VIEW);
+    ASSERT_EQ(request->GetContent(), nullptr);
+
+    EXPECT_NO_THROW(NotificationAnalyticsUtil::ReportPublishFailedEvent(request, message));
+}
+
+/**
+ * @tc.name: ReportLiveViewNumber_002
+ * @tc.desc: Test ReportLiveViewNumber via ReportPublishSuccessEvent when GetContent() is non-null but
+ *           GetNotificationContent() returns nullptr (inner content_ null while outer wrapper exists).
+ *           Verifies the success-reporting path does not crash on inner null.
+ * @tc.type: FUNC
+ */
+HWTEST_F(NotificationAnalyticsUtilTest, ReportLiveViewNumber_002, Function | SmallTest | Level1)
+{
+    HaMetaMessage message;
+    sptr<NotificationRequest> request = new (std::nothrow) NotificationRequest();
+    ASSERT_NE(request, nullptr);
+    auto liveViewContent = std::make_shared<NotificationLiveViewContent>();
+    auto content = std::make_shared<NotificationContent>(liveViewContent);
+    request->SetContent(content);
+    ASSERT_EQ(request->GetNotificationType(), NotificationContent::Type::LIVE_VIEW);
+    request->GetContent()->content_ = nullptr;
+    ASSERT_NE(request->GetContent(), nullptr);
+    ASSERT_EQ(request->GetContent()->GetNotificationContent(), nullptr);
+
+    EXPECT_NO_THROW(NotificationAnalyticsUtil::ReportPublishSuccessEvent(request, message));
+}
+
+/**
+ * @tc.name: ReportLiveViewNumber_003
+ * @tc.desc: Test ReportLiveViewNumber via ReportPublishFailedEvent when GetContent() is non-null but
+ *           GetNotificationContent() returns nullptr. Verifies failure path does not crash on inner null.
+ * @tc.type: FUNC
+ */
+HWTEST_F(NotificationAnalyticsUtilTest, ReportLiveViewNumber_003, Function | SmallTest | Level1)
+{
+    HaMetaMessage message;
+    message.sceneId_ = 1;
+    message.branchId_ = 1;
+    sptr<NotificationRequest> request = new (std::nothrow) NotificationRequest();
+    ASSERT_NE(request, nullptr);
+    auto liveViewContent = std::make_shared<NotificationLiveViewContent>();
+    auto content = std::make_shared<NotificationContent>(liveViewContent);
+    request->SetContent(content);
+    ASSERT_EQ(request->GetNotificationType(), NotificationContent::Type::LIVE_VIEW);
+    request->GetContent()->content_ = nullptr;
+    ASSERT_EQ(request->GetContent()->GetNotificationContent(), nullptr);
+
+    EXPECT_NO_THROW(NotificationAnalyticsUtil::ReportPublishFailedEvent(request, message));
+}
+
+/**
+ * @tc.name: ReportLiveViewNumber_004
+ * @tc.desc: Test ReportLiveViewNumber via ReportPublishSuccessEvent with LIVE_VIEW type and null content,
+ *           verifies the success-reporting path does not crash on inconsistent request state.
+ * @tc.type: FUNC
+ */
+HWTEST_F(NotificationAnalyticsUtilTest, ReportLiveViewNumber_004, Function | SmallTest | Level1)
+{
+    HaMetaMessage message;
+    sptr<NotificationRequest> request = new (std::nothrow) NotificationRequest();
+    ASSERT_NE(request, nullptr);
+    auto liveViewContent = std::make_shared<NotificationLiveViewContent>();
+    auto content = std::make_shared<NotificationContent>(liveViewContent);
+    request->SetContent(content);
+    request->notificationContent_ = nullptr;
+
+    EXPECT_NO_THROW(NotificationAnalyticsUtil::ReportPublishSuccessEvent(request, message));
+}
+
+/**
+ * @tc.name: ReportLiveViewNumber_EventNotPartOfKey_001
+ * @tc.desc: Test the live view aggregation key only contains the bundle name. Different
+ *           client-controlled extraInfo "event" values must NOT create separate map entries,
+ *           otherwise an attacker could create unbounded entries (memory DoS) or squeeze out
+ *           statistics of other bundles.
+ * @tc.type: FUNC
+ */
+HWTEST_F(NotificationAnalyticsUtilTest, ReportLiveViewNumber_EventNotPartOfKey_001,
+    Function | SmallTest | Level1)
+{
+    // drain entries possibly left by previous cases
+    NotificationAnalyticsUtil::AggregateLiveView();
+ 
+    const std::string bundleName = "attacker.bundle";
+    const std::string fakeEvents[] = {"fake_event_a", "fake_event_b"};
+    for (const auto &fakeEvent : fakeEvents) {
+        sptr<NotificationRequest> request = new (std::nothrow) NotificationRequest();
+        ASSERT_NE(request, nullptr);
+        request->SetCreatorBundleName(bundleName);
+        auto liveViewContent = std::make_shared<NotificationLiveViewContent>();
+        liveViewContent->SetLiveViewStatus(NotificationLiveViewContent::LiveViewStatus::LIVE_VIEW_CREATE);
+        auto extras = std::make_shared<AAFwk::WantParams>();
+        extras->SetParam("event", AAFwk::String::Box(fakeEvent));
+        liveViewContent->SetExtraInfo(extras);
+        request->SetContent(std::make_shared<NotificationContent>(liveViewContent));
+        // 0 is PUBLISH_ERROR_EVENT_CODE (file-local constant, not visible here)
+        NotificationAnalyticsUtil::ReportLiveViewNumber(request, 0);
+    }
+    {
+        // third report without extraInfo: must also be counted after the fix
+        // (no longer requires extraInfo to be present)
+        sptr<NotificationRequest> request = new (std::nothrow) NotificationRequest();
+        ASSERT_NE(request, nullptr);
+        request->SetCreatorBundleName(bundleName);
+        auto liveViewContent = std::make_shared<NotificationLiveViewContent>();
+        liveViewContent->SetLiveViewStatus(NotificationLiveViewContent::LiveViewStatus::LIVE_VIEW_CREATE);
+        request->SetContent(std::make_shared<NotificationContent>(liveViewContent));
+        NotificationAnalyticsUtil::ReportLiveViewNumber(request, 0);
+    }
+ 
+    ReportCache reportCache = NotificationAnalyticsUtil::AggregateLiveView();
+    std::string ansData = reportCache.want.GetStringParam("ansData");
+    // all three reports collapse into one entry with aggregated failed count 3
+    EXPECT_NE(ansData.find(bundleName + ":0,3"), std::string::npos);
+    size_t count = 0;
+    size_t pos = ansData.find(bundleName);
+    while (pos != std::string::npos) {
+        count++;
+        pos = ansData.find(bundleName, pos + bundleName.length());
+    }
+    EXPECT_EQ(count, 1);
+}
+ 
+/**
+ * @tc.name: ReportLiveViewNumber_EmptyBundleNameSkip_001
+ * @tc.desc: Test ReportLiveViewNumber skips reporting when the bundle name cannot be resolved
+ *           (empty), so unresolved bundles never share or pollute one aggregation entry.
+ * @tc.type: FUNC
+ */
+HWTEST_F(NotificationAnalyticsUtilTest, ReportLiveViewNumber_EmptyBundleNameSkip_001,
+    Function | SmallTest | Level1)
+{
+    // drain entries possibly left by previous cases
+    NotificationAnalyticsUtil::AggregateLiveView();
+ 
+    sptr<NotificationRequest> request = new (std::nothrow) NotificationRequest();
+    ASSERT_NE(request, nullptr);
+    auto liveViewContent = std::make_shared<NotificationLiveViewContent>();
+    liveViewContent->SetLiveViewStatus(NotificationLiveViewContent::LiveViewStatus::LIVE_VIEW_CREATE);
+    request->SetContent(std::make_shared<NotificationContent>(liveViewContent));
+    // owner and creator bundle names are both empty by default
+ 
+    NotificationAnalyticsUtil::ReportLiveViewNumber(request, 0);
+ 
+    ReportCache reportCache = NotificationAnalyticsUtil::AggregateLiveView();
+    std::string ansData = reportCache.want.GetStringParam("ansData");
+    EXPECT_NE(ansData.find("\"data\":\"\""), std::string::npos);
+}
+
+/**
  * @tc.name: ReportBadgeChange_001
  * @tc.desc: Test ReportBadgeChange with nullptr badgeData
  * @tc.type: FUNC
@@ -948,6 +1136,28 @@ HWTEST_F(NotificationAnalyticsUtilTest, BuildAnsData_002, Function | SmallTest |
 }
 
 /**
+ * @tc.name: BuildAnsData_003
+ * @tc.desc: Test BuildAnsData no longer reports the classification of the request.
+ * @tc.type: FUNC
+ * @tc.require: issue
+ */
+HWTEST_F(NotificationAnalyticsUtilTest, BuildAnsData_003, Function | SmallTest | Level1)
+{
+    HaMetaMessage message;
+    sptr<NotificationRequest> request = new (std::nothrow) NotificationRequest();
+    ASSERT_NE(request, nullptr);
+    request->SetClassification("IM");
+    auto flags = std::make_shared<NotificationFlags>();
+    request->SetFlags(flags);
+
+    auto ret = NotificationAnalyticsUtil::BuildAnsData(request, message);
+
+    // Other fields are still reported, so the check below is not vacuous.
+    ASSERT_TRUE(ret.find("\"uid\"") != std::string::npos);
+    EXPECT_EQ(ret.find("\"class\""), std::string::npos);
+}
+
+/**
  * @tc.name: BuildExtraInfoWithReq_001
  * @tc.desc: Test BuildExtraInfoWithReq with live view content
  * @tc.type: FUNC
@@ -966,6 +1176,330 @@ HWTEST_F(NotificationAnalyticsUtilTest, BuildExtraInfoWithReq_001, Function | Sm
     auto ret = NotificationAnalyticsUtil::BuildExtraInfoWithReq(message, request);
 
     ASSERT_TRUE(ret.find("scene") != std::string::npos);
+}
+
+/**
+ * @tc.name: BuildExtraInfoWithReq_002
+ * @tc.desc: Test BuildExtraInfoWithReq when contentType is LIVE_VIEW but GetContent() returns nullptr,
+ *           verifies no null deref when type field and content pointer are inconsistent.
+ * @tc.type: FUNC
+ */
+HWTEST_F(NotificationAnalyticsUtilTest, BuildExtraInfoWithReq_002, Function | SmallTest | Level1)
+{
+    HaMetaMessage message;
+    message.sceneId_ = 1;
+    message.branchId_ = 1;
+    message.errorCode_ = ERR_OK;
+    sptr<NotificationRequest> request = new (std::nothrow) NotificationRequest();
+    ASSERT_NE(request, nullptr);
+    auto liveViewContent = std::make_shared<NotificationLiveViewContent>();
+    auto content = std::make_shared<NotificationContent>(liveViewContent);
+    request->SetContent(content);
+    ASSERT_EQ(request->GetNotificationType(), NotificationContent::Type::LIVE_VIEW);
+    request->notificationContent_ = nullptr;
+    ASSERT_EQ(request->GetContent(), nullptr);
+
+    std::string ret;
+    EXPECT_NO_THROW(ret = NotificationAnalyticsUtil::BuildExtraInfoWithReq(message, request));
+    ASSERT_TRUE(ret.find("scene") != std::string::npos);
+}
+
+/**
+ * @tc.name: BuildExtraInfoWithReq_003
+ * @tc.desc: Test BuildExtraInfoWithReq when GetContent() is non-null but GetNotificationContent() returns nullptr,
+ *           verifies no null deref on inner content_ being null.
+ * @tc.type: FUNC
+ */
+HWTEST_F(NotificationAnalyticsUtilTest, BuildExtraInfoWithReq_003, Function | SmallTest | Level1)
+{
+    HaMetaMessage message;
+    message.sceneId_ = 1;
+    message.branchId_ = 1;
+    message.errorCode_ = ERR_OK;
+    sptr<NotificationRequest> request = new (std::nothrow) NotificationRequest();
+    ASSERT_NE(request, nullptr);
+    auto liveViewContent = std::make_shared<NotificationLiveViewContent>();
+    auto content = std::make_shared<NotificationContent>(liveViewContent);
+    request->SetContent(content);
+    ASSERT_EQ(request->GetNotificationType(), NotificationContent::Type::LIVE_VIEW);
+    request->GetContent()->content_ = nullptr;
+    ASSERT_NE(request->GetContent(), nullptr);
+    ASSERT_EQ(request->GetContent()->GetNotificationContent(), nullptr);
+
+    std::string ret;
+    EXPECT_NO_THROW(ret = NotificationAnalyticsUtil::BuildExtraInfoWithReq(message, request));
+    ASSERT_TRUE(ret.find("scene") != std::string::npos);
+}
+
+/**
+ * @tc.name: BuildExtraInfoWithReq_004
+ * @tc.desc: Test BuildExtraInfoWithReq with live view extraInfo: the event is still reported while
+ *           LayoutData.layoutType is no longer reported.
+ * @tc.type: FUNC
+ * @tc.require: issue
+ */
+HWTEST_F(NotificationAnalyticsUtilTest, BuildExtraInfoWithReq_004, Function | SmallTest | Level1)
+{
+    HaMetaMessage message;
+    message.sceneId_ = 1;
+    message.branchId_ = 1;
+    message.errorCode_ = ERR_OK;
+    sptr<NotificationRequest> request = new (std::nothrow) NotificationRequest();
+    ASSERT_NE(request, nullptr);
+    auto extraInfo = std::make_shared<AAFwk::WantParams>();
+    extraInfo->SetParam("event", AAFwk::String::Box("update"));
+    extraInfo->SetParam("LayoutData.layoutType", AAFwk::Integer::Box(5));
+    auto liveViewContent = std::make_shared<NotificationLiveViewContent>();
+    liveViewContent->SetExtraInfo(extraInfo);
+    auto content = std::make_shared<NotificationContent>(liveViewContent);
+    request->SetContent(content);
+
+    auto ret = NotificationAnalyticsUtil::BuildExtraInfoWithReq(message, request);
+
+    // The extraInfo branch is executed, so the check below is not vacuous.
+    ASSERT_TRUE(ret.find("et") != std::string::npos);
+    EXPECT_EQ(ret.find("lt"), std::string::npos);
+}
+
+/**
+ * @tc.name: BuildCloneReportData_001
+ * @tc.desc: Test BuildCloneReportData drops the subscription infos (Bluetooth addresses) and the
+ *           granted bundle list from the clone report, while the other clone fields are kept.
+ * @tc.type: FUNC
+ * @tc.require: issue
+ */
+HWTEST_F(NotificationAnalyticsUtilTest, BuildCloneReportData_001, Function | SmallTest | Level1)
+{
+    const std::string bluetoothAddress = "AA:BB:CC:DD:EE:FF";
+    const std::string grantedBundle = "com.test.granted";
+    NotificationCloneBundleInfo cloneBundleInfo;
+    cloneBundleInfo.SetBundleName("com.test.clone");
+    cloneBundleInfo.SetEnabledExtensionSubscription(NotificationConstant::SWITCH_STATE::USER_MODIFIED_ON);
+    sptr<NotificationExtensionSubscriptionInfo> subscriptionInfo =
+        new (std::nothrow) NotificationExtensionSubscriptionInfo(bluetoothAddress,
+            NotificationConstant::SubscribeType::BLUETOOTH);
+    ASSERT_NE(subscriptionInfo, nullptr);
+    cloneBundleInfo.SetExtensionSubscriptionInfos({ subscriptionInfo });
+    sptr<NotificationBundleOption> grantedBundleOption =
+        new (std::nothrow) NotificationBundleOption(grantedBundle, 100);
+    ASSERT_NE(grantedBundleOption, nullptr);
+    cloneBundleInfo.SetExtensionSubscriptionBundles({ grantedBundleOption });
+
+    auto data = NotificationAnalyticsUtil::BuildCloneReportData(cloneBundleInfo);
+    std::string report = data.dump();
+
+    // the subscription payload is neither present as a key nor as content
+    EXPECT_FALSE(data.contains("extensionSubscriptionInfo"));
+    EXPECT_FALSE(data.contains("extensionSubscriptionBundles"));
+    EXPECT_EQ(report.find(bluetoothAddress), std::string::npos);
+    EXPECT_EQ(report.find(grantedBundle), std::string::npos);
+    // the other clone fields are kept, including the extension subscription switch
+    ASSERT_TRUE(data.contains("name"));
+    EXPECT_EQ(data["name"].get<std::string>(), "com.test.clone");
+    ASSERT_TRUE(data.contains("enableExtensionSubscription"));
+    EXPECT_EQ(data["enableExtensionSubscription"].get<int32_t>(),
+        static_cast<int32_t>(NotificationConstant::SWITCH_STATE::USER_MODIFIED_ON));
+}
+
+/**
+ * @tc.name: BuildCloneReportData_002
+ * @tc.desc: Test BuildCloneReportData without subscription data: the two keys are absent and the
+ *           basic clone fields are still reported.
+ * @tc.type: FUNC
+ * @tc.require: issue
+ */
+HWTEST_F(NotificationAnalyticsUtilTest, BuildCloneReportData_002, Function | SmallTest | Level1)
+{
+    NotificationCloneBundleInfo cloneBundleInfo;
+    cloneBundleInfo.SetBundleName("com.test.clone");
+
+    auto data = NotificationAnalyticsUtil::BuildCloneReportData(cloneBundleInfo);
+
+    EXPECT_FALSE(data.contains("extensionSubscriptionInfo"));
+    EXPECT_FALSE(data.contains("extensionSubscriptionBundles"));
+    ASSERT_TRUE(data.contains("name"));
+    EXPECT_EQ(data["name"].get<std::string>(), "com.test.clone");
+}
+
+/**
+ * @tc.name: ReportTriggerLiveView_NotOverseaDevice_001
+ * @tc.desc: Test ReportTriggerLiveView still reports on a non-oversea device.
+ * @tc.type: FUNC
+ * @tc.require: issue
+ */
+HWTEST_F(NotificationAnalyticsUtilTest, ReportTriggerLiveView_NotOverseaDevice_001,
+    Function | SmallTest | Level1)
+{
+    ResetPublishCommonEventCount();
+
+    NotificationAnalyticsUtil::ReportTriggerLiveView({ "com.test.bundle" });
+
+    EXPECT_EQ(GetPublishCommonEventCount(), 1);
+}
+
+/**
+ * @tc.name: ReportVoiceBroadcastInfo_NotOverseaDevice_001
+ * @tc.desc: Test ReportVoiceBroadcastInfo still reports on a non-oversea device.
+ * @tc.type: FUNC
+ * @tc.require: issue
+ */
+HWTEST_F(NotificationAnalyticsUtilTest, ReportVoiceBroadcastInfo_NotOverseaDevice_001,
+    Function | SmallTest | Level1)
+{
+    ResetPublishCommonEventCount();
+
+    NotificationAnalyticsUtil::ReportVoiceBroadcastInfo(0, "hashCode", "externInfo");
+
+    EXPECT_EQ(GetPublishCommonEventCount(), 1);
+}
+
+/**
+ * @tc.name: ReportSkipFailedEvent_NotOverseaDevice_001
+ * @tc.desc: Test ReportSkipFailedEvent still caches the event on a non-oversea device, so that it is
+ *           published when the report cache is executed.
+ * @tc.type: FUNC
+ * @tc.require: issue
+ */
+HWTEST_F(NotificationAnalyticsUtilTest, ReportSkipFailedEvent_NotOverseaDevice_001,
+    Function | SmallTest | Level1)
+{
+    // Drain entries left by earlier cases: ExecuteCacheList publishes only the front entry per call.
+    constexpr int32_t MAX_DRAIN_TIMES = 64;
+    for (int32_t i = 0; i < MAX_DRAIN_TIMES; ++i) {
+        NotificationAnalyticsUtil::ExecuteCacheList();
+    }
+    ResetPublishCommonEventCount();
+    HaMetaMessage message;
+
+    NotificationAnalyticsUtil::ReportSkipFailedEvent(message);
+    NotificationAnalyticsUtil::ExecuteCacheList();
+
+    EXPECT_EQ(GetPublishCommonEventCount(), 1);
+}
+
+/**
+ * @tc.name: ReportSkipFailedEvent_Payload_001
+ * @tc.desc: Test ReportSkipFailedEvent publishes a modify event carrying the scene, the branch and
+ *           the detail of the message. The slot type is not part of this event's payload.
+ * @tc.type: FUNC
+ * @tc.require: issue
+ */
+HWTEST_F(NotificationAnalyticsUtilTest, ReportSkipFailedEvent_Payload_001, Function | SmallTest | Level1)
+{
+    DrainReportCache();
+    ResetPublishCommonEventCount();
+    HaMetaMessage message = HaMetaMessage(EventSceneId::SCENE_1, EventBranchId::BRANCH_5)
+        .Message("type unmatch, id:100");
+
+    NotificationAnalyticsUtil::ReportSkipFailedEvent(message);
+    NotificationAnalyticsUtil::ExecuteCacheList();
+
+    EXPECT_EQ(GetPublishCommonEventCount(), 1);
+    EXPECT_EQ(GetLastPublishedCode(), 6);
+    EventFwk::Want want = GetLastPublishedWant();
+    // ReportSkipFailedEvent does not carry slotType in the published want.
+    EXPECT_FALSE(want.HasParameter("slotType"));
+    std::string extraInfo = want.GetStringParam("extraInfo");
+    EXPECT_NE(extraInfo.find("\"scene\":1"), std::string::npos);
+    EXPECT_NE(extraInfo.find("\"branch\":5"), std::string::npos);
+    EXPECT_NE(extraInfo.find("type unmatch, id:100"), std::string::npos);
+}
+
+/**
+ * @tc.name: ReportTriggerLiveView_Payload_001
+ * @tc.desc: Test ReportTriggerLiveView publishes the bundle list with the live view trigger sub code.
+ * @tc.type: FUNC
+ * @tc.require: issue
+ */
+HWTEST_F(NotificationAnalyticsUtilTest, ReportTriggerLiveView_Payload_001, Function | SmallTest | Level1)
+{
+    ResetPublishCommonEventCount();
+
+    NotificationAnalyticsUtil::ReportTriggerLiveView({ "com.test.a", "com.test.b" });
+
+    EXPECT_EQ(GetPublishCommonEventCount(), 1);
+    nlohmann::json jsonData = nlohmann::json::parse(GetLastPublishedWant().GetStringParam("ansData"));
+    EXPECT_EQ(jsonData["subCode"].get<std::string>(), "103");
+    EXPECT_EQ(jsonData["data"], nlohmann::json::array({ "com.test.a", "com.test.b" }));
+}
+
+/**
+ * @tc.name: ReportVoiceBroadcastInfo_Payload_001
+ * @tc.desc: Test ReportVoiceBroadcastInfo publishes the voice broadcast fields with its sub code.
+ * @tc.type: FUNC
+ * @tc.require: issue
+ */
+HWTEST_F(NotificationAnalyticsUtilTest, ReportVoiceBroadcastInfo_Payload_001, Function | SmallTest | Level1)
+{
+    ResetPublishCommonEventCount();
+
+    NotificationAnalyticsUtil::ReportVoiceBroadcastInfo(3, "hash", "extern");
+
+    EXPECT_EQ(GetPublishCommonEventCount(), 1);
+    nlohmann::json jsonData = nlohmann::json::parse(GetLastPublishedWant().GetStringParam("ansData"));
+    EXPECT_EQ(jsonData["subCode"].get<std::string>(), "105");
+    EXPECT_EQ(jsonData["data"]["errorCode"].get<int32_t>(), 3);
+    EXPECT_EQ(jsonData["data"]["hashCode"].get<std::string>(), "hash");
+    EXPECT_EQ(jsonData["data"]["externInfo"].get<std::string>(), "extern");
+}
+
+/**
+ * @tc.name: ReportCloneInfo_NotTrustBundle_001
+ * @tc.desc: Test ReportCloneInfo publishes nothing for a bundle outside the report trust list.
+ * @tc.type: FUNC
+ * @tc.require: issue
+ */
+HWTEST_F(NotificationAnalyticsUtilTest, ReportCloneInfo_NotTrustBundle_001, Function | SmallTest | Level1)
+{
+    NotificationCloneBundleInfo cloneBundleInfo;
+    cloneBundleInfo.SetBundleName("com.test.clone");
+    ResetReportTrustBundles();
+    ResetPublishCommonEventCount();
+
+    NotificationAnalyticsUtil::ReportCloneInfo(cloneBundleInfo);
+
+    EXPECT_EQ(GetPublishCommonEventCount(), 0);
+}
+
+/**
+ * @tc.name: ReportCloneInfo_TrustBundle_001
+ * @tc.desc: Test ReportCloneInfo publishes subCode 104 for a trusted bundle, and the published ansData
+ *           carries neither the subscription infos nor the granted bundle list.
+ * @tc.type: FUNC
+ * @tc.require: issue
+ */
+HWTEST_F(NotificationAnalyticsUtilTest, ReportCloneInfo_TrustBundle_001, Function | SmallTest | Level1)
+{
+    const std::string bluetoothAddress = "AA:BB:CC:DD:EE:FF";
+    const std::string grantedBundle = "com.test.granted";
+    NotificationCloneBundleInfo cloneBundleInfo;
+    cloneBundleInfo.SetBundleName("com.test.clone");
+    cloneBundleInfo.SetEnabledExtensionSubscription(NotificationConstant::SWITCH_STATE::USER_MODIFIED_ON);
+    sptr<NotificationExtensionSubscriptionInfo> subscriptionInfo = new NotificationExtensionSubscriptionInfo(
+        bluetoothAddress, NotificationConstant::SubscribeType::BLUETOOTH);
+    ASSERT_NE(subscriptionInfo, nullptr);
+    cloneBundleInfo.SetExtensionSubscriptionInfos({ subscriptionInfo });
+    sptr<NotificationBundleOption> grantedBundleOption = new NotificationBundleOption(grantedBundle, 100);
+    ASSERT_NE(grantedBundleOption, nullptr);
+    cloneBundleInfo.SetExtensionSubscriptionBundles({ grantedBundleOption });
+    MockReportTrustBundles({ "com.test.clone" });
+    ResetPublishCommonEventCount();
+
+    NotificationAnalyticsUtil::ReportCloneInfo(cloneBundleInfo);
+
+    EXPECT_EQ(GetPublishCommonEventCount(), 1);
+    EXPECT_EQ(GetLastPublishedCode(), 7);
+    std::string ansData = GetLastPublishedWant().GetStringParam("ansData");
+    nlohmann::json jsonData = nlohmann::json::parse(ansData);
+    EXPECT_EQ(jsonData["subCode"].get<std::string>(), "104");
+    EXPECT_FALSE(jsonData["data"].contains("extensionSubscriptionInfo"));
+    EXPECT_FALSE(jsonData["data"].contains("extensionSubscriptionBundles"));
+    EXPECT_EQ(jsonData["data"]["enableExtensionSubscription"].get<int32_t>(),
+        static_cast<int32_t>(NotificationConstant::SWITCH_STATE::USER_MODIFIED_ON));
+    EXPECT_EQ(jsonData["data"]["name"].get<std::string>(), "com.test.clone");
+    EXPECT_EQ(ansData.find(bluetoothAddress), std::string::npos);
+    EXPECT_EQ(ansData.find(grantedBundle), std::string::npos);
+    ResetReportTrustBundles();
 }
 
 /**
@@ -1378,6 +1912,250 @@ HWTEST_F(NotificationAnalyticsUtilTest, MakeRequestBundle_002, Function | SmallT
 
     ASSERT_EQ(request->GetOwnerBundleName(), "owner.bundle");
     ASSERT_EQ(request->GetCreatorBundleName(), "creator.bundle");
+}
+
+/**
+ * @tc.name: EventSceneId_SCENE_34_001
+ * @tc.desc: Test EventSceneId::SCENE_34 exists and can be used
+ * @tc.type: FUNC
+ * @tc.require: issueI5WRQ2
+ */
+HWTEST_F(NotificationAnalyticsUtilTest, EventSceneId_SCENE_34_001, Function | SmallTest | Level1)
+{
+    HaMetaMessage message(EventSceneId::SCENE_34, EventBranchId::BRANCH_0);
+    ASSERT_EQ(message.sceneId_, static_cast<uint32_t>(EventSceneId::SCENE_34));
+    ASSERT_EQ(message.branchId_, static_cast<uint32_t>(EventBranchId::BRANCH_0));
+}
+
+/**
+ * @tc.name: EventSceneId_SCENE_34_002
+ * @tc.desc: Test HaMetaMessage with SCENE_34 for IsBannerEnabled scenario
+ * @tc.type: FUNC
+ * @tc.require: issueI5WRQ2
+ */
+HWTEST_F(NotificationAnalyticsUtilTest, EventSceneId_SCENE_34_002, Function | SmallTest | Level1)
+{
+    HaMetaMessage message(EventSceneId::SCENE_34, EventBranchId::BRANCH_0);
+    std::string errMessage = "not in profile,  bundleName :testBundle";
+    message.Message(errMessage);
+    ASSERT_EQ(message.sceneId_, static_cast<uint32_t>(EventSceneId::SCENE_34));
+    ASSERT_TRUE(message.message_.find("testBundle") != std::string::npos);
+}
+
+/**
+ * @tc.name: ExecuteCacheList_StartTimerFailed_001
+ * @tc.desc: Test ExecuteCacheList when StartTimer returns false. DestroyTimer should be called.
+ * @tc.type: FUNC
+ */
+HWTEST_F(NotificationAnalyticsUtilTest, ExecuteCacheList_StartTimerFailed_001, Function | SmallTest | Level1)
+{
+    MockStartTimerFailed(true);
+    EventFwk::Want want;
+    want.SetAction("notification.event.PUSH_AGENT");
+    NotificationAnalyticsUtil::AddListCache(want, 6);
+    EXPECT_TRUE(IsDestroyTimerCalled());
+}
+
+/**
+ * @tc.name: ExecuteCacheList_StartTimerSuccess_001
+ * @tc.desc: Test ExecuteCacheList when StartTimer returns true. DestroyTimer should not be called.
+ * @tc.type: FUNC
+ */
+HWTEST_F(NotificationAnalyticsUtilTest, ExecuteCacheList_StartTimerSuccess_001, Function | SmallTest | Level1)
+{
+    MockStartTimerFailed(false);
+    EventFwk::Want want;
+    want.SetAction("notification.event.PUSH_AGENT");
+    NotificationAnalyticsUtil::AddListCache(want, 6);
+    EXPECT_FALSE(IsDestroyTimerCalled());
+}
+
+/**
+ * @tc.name: ExecuteCacheList_SelfHealing_001
+ * @tc.desc: Test self-healing: StartTimer fails then succeeds on next AddListCache.
+ * @tc.type: FUNC
+ */
+HWTEST_F(NotificationAnalyticsUtilTest, ExecuteCacheList_SelfHealing_001, Function | SmallTest | Level1)
+{
+    MockStartTimerFailed(false);
+    NotificationAnalyticsUtil::ExecuteCacheList();
+
+    MockStartTimerFailed(true);
+    EventFwk::Want want;
+    want.SetAction("notification.event.PUSH_AGENT");
+    NotificationAnalyticsUtil::AddListCache(want, 6);
+    EXPECT_TRUE(IsDestroyTimerCalled());
+
+    int32_t countAfterFirst = GetCreateTimerCallCount();
+    ResetTimeServiceMock();
+    MockStartTimerFailed(false);
+    NotificationAnalyticsUtil::AddListCache(want, 6);
+    EXPECT_FALSE(IsDestroyTimerCalled());
+    EXPECT_GT(GetCreateTimerCallCount(), countAfterFirst);
+}
+
+/**
+ * @tc.name: StartSuccessReportTimer_StartTimerFailed_001
+ * @tc.desc: Test StartSuccessReportTimer when StartTimer returns false.
+ * @tc.type: FUNC
+ */
+HWTEST_F(NotificationAnalyticsUtilTest, StartSuccessReportTimer_StartTimerFailed_001, Function | SmallTest | Level1)
+{
+    MockStartTimerFailed(false);
+    EventFwk::Want want;
+    want.SetAction("notification.event.PUSH_AGENT");
+    NotificationAnalyticsUtil::AddSuccessListCache(want, 7);
+
+    ResetTimeServiceMock();
+    MockStartTimerFailed(true);
+    NotificationAnalyticsUtil::StartSuccessReportTimer();
+    EXPECT_TRUE(IsDestroyTimerCalled());
+}
+
+/**
+ * @tc.name: StartSuccessReportTimer_StartTimerSuccess_001
+ * @tc.desc: Test StartSuccessReportTimer when StartTimer returns true.
+ * @tc.type: FUNC
+ */
+HWTEST_F(NotificationAnalyticsUtilTest, StartSuccessReportTimer_StartTimerSuccess_001, Function | SmallTest | Level1)
+{
+    MockStartTimerFailed(false);
+    NotificationAnalyticsUtil::StartSuccessReportTimer();
+    EXPECT_FALSE(IsDestroyTimerCalled());
+}
+
+/**
+ * @tc.name: CreateLiveViewTimerExecute_StartTimerFailed_001
+ * @tc.desc: Test CreateLiveViewTimerExecute when StartTimer returns false. DestroyTimer should be called.
+ * @tc.type: FUNC
+ */
+HWTEST_F(NotificationAnalyticsUtilTest, CreateLiveViewTimerExecute_StartTimerFailed_001, Function | SmallTest | Level1)
+{
+    MockStartTimerFailed(true);
+    NotificationAnalyticsUtil::CreateLiveViewTimerExecute();
+    EXPECT_TRUE(IsDestroyTimerCalled());
+}
+
+/**
+ * @tc.name: ExecuteLiveViewReport_StartTimerFailed_001
+ * @tc.desc: Test ExecuteLiveViewReport when liveViewMessages is empty. StartTimer not called.
+ * @tc.type: FUNC
+ */
+HWTEST_F(NotificationAnalyticsUtilTest, ExecuteLiveViewReport_StartTimerFailed_001, Function | SmallTest | Level1)
+{
+    MockStartTimerFailed(true);
+    EXPECT_NO_THROW(NotificationAnalyticsUtil::ExecuteLiveViewReport());
+    EXPECT_FALSE(IsDestroyTimerCalled());
+}
+
+/**
+ * @tc.name: CreateSlotTimerExecute_StartTimerFailed_001
+ * @tc.desc: Test CreateSlotTimerExecute when StartTimer returns false. Should return false.
+ * @tc.type: FUNC
+ */
+HWTEST_F(NotificationAnalyticsUtilTest, CreateSlotTimerExecute_StartTimerFailed_001, Function | SmallTest | Level1)
+{
+    MockStartTimerFailed(true);
+    std::vector<int32_t> userIds = {0};
+    auto ret = NotificationAnalyticsUtil::CreateSlotTimerExecute(userIds);
+    EXPECT_FALSE(ret);
+    EXPECT_TRUE(IsDestroyTimerCalled());
+}
+
+/**
+ * @tc.name: ExecuteSlotReportList_StartTimerFailed_001
+ * @tc.desc: Test ExecuteSlotReportList when slotEnabledList_ is empty. StartTimer not called.
+ * @tc.type: FUNC
+ */
+HWTEST_F(NotificationAnalyticsUtilTest, ExecuteSlotReportList_StartTimerFailed_001, Function | SmallTest | Level1)
+{
+    MockStartTimerFailed(true);
+    EXPECT_NO_THROW(NotificationAnalyticsUtil::ExecuteSlotReportList());
+    EXPECT_FALSE(IsDestroyTimerCalled());
+}
+
+/**
+ * @tc.name: HaMetaMessage_DefaultValues_001
+ * @tc.desc: Test default-constructed HaMetaMessage has sceneId_ == 0 and branchId_ == 0.
+ * @tc.type: FUNC
+ */
+HWTEST_F(NotificationAnalyticsUtilTest, HaMetaMessage_DefaultValues_001, Function | SmallTest | Level1)
+{
+    HaMetaMessage message;
+    ASSERT_EQ(message.sceneId_, 0u);
+    ASSERT_EQ(message.branchId_, 0u);
+}
+
+/**
+ * @tc.name: CreateCleanExperDataTimerExecute_CreateTimerFailed_001
+ * @tc.desc: Test CreateCleanExperDataTimerExecute when CreateTimer returns 0, should return early
+ *           without starting or destroying timer.
+ * @tc.type: FUNC
+ */
+HWTEST_F(NotificationAnalyticsUtilTest, CreateCleanExperDataTimerExecute_CreateTimerFailed_001,
+    Function | SmallTest | Level1)
+{
+    ResetTimeServiceMock();
+    MockCreateTimerFailed(true);
+    NotificationAnalyticsUtil::CreateCleanExperDataTimerExecute();
+    EXPECT_EQ(GetCreateTimerCallCount(), 1);
+    EXPECT_FALSE(IsDestroyTimerCalled());
+    ResetTimeServiceMock();
+}
+
+/**
+ * @tc.name: CreateCleanExperDataTimerExecute_StartTimerFailed_001
+ * @tc.desc: Test CreateCleanExperDataTimerExecute when StartTimer returns false, DestroyTimer
+ *           should be called and timer id should be reset.
+ * @tc.type: FUNC
+ */
+HWTEST_F(NotificationAnalyticsUtilTest, CreateCleanExperDataTimerExecute_StartTimerFailed_001,
+    Function | SmallTest | Level1)
+{
+    ResetTimeServiceMock();
+    MockStartTimerFailed(true);
+    NotificationAnalyticsUtil::CreateCleanExperDataTimerExecute();
+    EXPECT_TRUE(IsDestroyTimerCalled());
+    ResetTimeServiceMock();
+}
+
+/**
+ * @tc.name: CreateCleanExperDataTimerExecute_StartTimerSuccess_001
+ * @tc.desc: Test CreateCleanExperDataTimerExecute when StartTimer returns true, DestroyTimer
+ *           should not be called.
+ * @tc.type: FUNC
+ */
+HWTEST_F(NotificationAnalyticsUtilTest, CreateCleanExperDataTimerExecute_StartTimerSuccess_001,
+    Function | SmallTest | Level1)
+{
+    ResetTimeServiceMock();
+    MockStartTimerFailed(false);
+    NotificationAnalyticsUtil::CreateCleanExperDataTimerExecute();
+    EXPECT_FALSE(IsDestroyTimerCalled());
+    ResetTimeServiceMock();
+}
+
+/**
+ * @tc.name: CreateCleanExperDataTimerExecute_SelfHealing_001
+ * @tc.desc: Test self-healing: after StartTimer fails, next CreateCleanExperDataTimerExecute
+ *           creates timer again and succeeds.
+ * @tc.type: FUNC
+ */
+HWTEST_F(NotificationAnalyticsUtilTest, CreateCleanExperDataTimerExecute_SelfHealing_001,
+    Function | SmallTest | Level1)
+{
+    ResetTimeServiceMock();
+    MockStartTimerFailed(true);
+    NotificationAnalyticsUtil::CreateCleanExperDataTimerExecute();
+    EXPECT_TRUE(IsDestroyTimerCalled());
+
+    // timer id was reset to 0, next call should create timer again and start successfully
+    ResetTimeServiceMock();
+    MockStartTimerFailed(false);
+    NotificationAnalyticsUtil::CreateCleanExperDataTimerExecute();
+    EXPECT_GT(GetCreateTimerCallCount(), 0);
+    EXPECT_FALSE(IsDestroyTimerCalled());
+    ResetTimeServiceMock();
 }
 }
 }

@@ -14,8 +14,10 @@
  */
 
 #include "advanced_notification_service.h"
+#include "ans_service_errors.h"
 
 #include "advanced_notification_priority_helper.h"
+#include "ans_common_utils.h"
 #include "ans_permission_def.h"
 #include "bundle_manager_helper.h"
 #include "notification_ai_extension_wrapper.h"
@@ -72,22 +74,24 @@ ErrCode AdvancedNotificationService::SetPriorityEnabledByBundle(
     if (bundle == nullptr) {
         ANS_LOGE("bundle is nullptr");
         HaMetaMessage message = HaMetaMessage(EventSceneId::SCENE_30, EventBranchId::BRANCH_26);
-        message.Message("bundle: " + bundleOption->GetBundleName() + ", id: " +
-            std::to_string(bundleOption->GetUid()) + ", en:" + std::to_string(enableStatusInt));
-        message.ErrorCode(ERR_ANS_INVALID_BUNDLE);
+        if (bundleOption != nullptr) {
+            message.Message("bundle: " + bundleOption->GetBundleName() + ", id: " +
+                std::to_string(bundleOption->GetUid()) + ", en:" + std::to_string(enableStatusInt));
+        }
+        message.ErrorCode(ERR_ANS_INNER_INVALID_BUNDLE);
         NotificationAnalyticsUtil::ReportModifyEvent(message);
-        return ERR_ANS_INVALID_BUNDLE;
+        return ERR_ANS_INNER_INVALID_BUNDLE;
     }
     std::string bundleName = BundleManagerHelper::GetInstance()->GetBundleNameByUid(bundle->GetUid());
     if (bundleName.empty() || bundleName != bundle->GetBundleName()) {
         ANS_LOGW("Invalid bundleOption name: %{public}s not match uid: %{public}s-%{public}d.",
             bundle->GetBundleName().c_str(), bundleName.c_str(), bundle->GetUid());
-        return ERR_ANS_INVALID_BUNDLE;
+        return ERR_ANS_INNER_INVALID_BUNDLE;
     }
     if (enableStatusInt < static_cast<int32_t>(NotificationConstant::PriorityEnableStatus::DISABLE) ||
         enableStatusInt > static_cast<int32_t>(NotificationConstant::PriorityEnableStatus::ENABLE)) {
         ANS_LOGE("EnableStatus out of range %{public}d.", enableStatusInt);
-        return ERR_ANS_INVALID_PARAM;
+        return ERR_ANS_INNER_INVALID_PARAM;
     }
     return SetPriorityEnabledByBundleInner(bundle, enableStatusInt);
 }
@@ -146,7 +150,7 @@ ErrCode AdvancedNotificationService::IsPriorityEnabledByBundle(
     sptr<NotificationBundleOption> bundle = GenerateValidBundleOption(bundleOption);
     if (bundle == nullptr) {
         ANS_LOGE("bundle is nullptr");
-        return ERR_ANS_INVALID_BUNDLE;
+        return ERR_ANS_INNER_INVALID_BUNDLE;
     }
     NotificationConstant::PriorityEnableStatus enableStatus =
         NotificationConstant::PriorityEnableStatus::ENABLE_BY_INTELLIGENT;
@@ -163,17 +167,26 @@ ErrCode AdvancedNotificationService::TriggerUpdatePriorityType(const sptr<Notifi
     if (result != ERR_OK) {
         return result;
     }
+    if (request == nullptr) {
+        ANS_LOGE("TriggerUpdatePriorityType fail, request is null");
+        return ERR_ANS_INNER_INVALID_PARAM;
+    }
     auto submitResult = notificationSvrQueue_.SyncSubmit(std::bind([&]() {
         auto record = GetFromNotificationList(request->GetBaseKey(""));
         if (record == nullptr) {
             ANS_LOGE("TriggerUpdatePriorityType fail, notification not exist");
-            result = ERR_ANS_INVALID_PARAM;
+            result = ERR_ANS_INNER_INVALID_PARAM;
+            return;
+        }
+        if (record->notification == nullptr) {
+            ANS_LOGE("TriggerUpdatePriorityType fail, record notification not exist");
+            result = ERR_ANS_INNER_INVALID_PARAM;
             return;
         }
         auto cacheRequest = record->notification->GetNotificationRequestPoint();
         if (cacheRequest == nullptr) {
             ANS_LOGE("TriggerUpdatePriorityType fail, cache request not exist");
-            result = ERR_ANS_INVALID_PARAM;
+            result = ERR_ANS_INNER_INVALID_PARAM;
             return;
         }
         cacheRequest->SetInnerPriorityNotificationType(request->GetPriorityNotificationType());
@@ -201,16 +214,19 @@ ErrCode AdvancedNotificationService::SetBundlePriorityConfig(
     if (bundle == nullptr) {
         ANS_LOGE("bundle is nullptr");
         HaMetaMessage message = HaMetaMessage(EventSceneId::SCENE_30, EventBranchId::BRANCH_28);
-        message.Message("bundle: " + bundleOption->GetBundleName() + ", id: " + std::to_string(bundleOption->GetUid()));
-        message.ErrorCode(ERR_ANS_INVALID_BUNDLE).Append(" bundle name is empty");
+        if (bundleOption != nullptr) {
+            message.Message("bundle: " + bundleOption->GetBundleName() +
+                ", id: " + std::to_string(bundleOption->GetUid()));
+        }
+        message.ErrorCode(ERR_ANS_INNER_INVALID_BUNDLE).Append(" bundle name is empty");
         NotificationAnalyticsUtil::ReportModifyEvent(message);
-        return ERR_ANS_INVALID_BUNDLE;
+        return ERR_ANS_INNER_INVALID_BUNDLE;
     }
     std::string bundleName = BundleManagerHelper::GetInstance()->GetBundleNameByUid(bundle->GetUid());
     if (bundleName.empty() || bundleName != bundle->GetBundleName()) {
         ANS_LOGW("Invalid bundleOption name: %{public}s not match uid: %{public}s-%{public}d.",
             bundle->GetBundleName().c_str(), bundleName.c_str(), bundle->GetUid());
-        return ERR_ANS_INVALID_BUNDLE;
+        return ERR_ANS_INNER_INVALID_BUNDLE;
     }
     return SetBundlePriorityConfigInner(bundle, value);
 }
@@ -227,7 +243,7 @@ ErrCode AdvancedNotificationService::SetBundlePriorityConfigInner(
         ANS_LOGI("SyncBundleKeywords %{public}s_%{public}d result: %{public}d",
             bundleOption->GetBundleName().c_str(), bundleOption->GetUid(), aiResult);
         if (aiResult == NOTIFICATION_AI_EXTENSION_WRAPPER->ErrorCode::ERR_FAIL) {
-            result = ERR_ANS_SERVICE_NOT_READY;
+            result = ERR_ANS_INNER_SERVICE_NOT_READY;
             return;
         }
         result = NotificationPreferences::GetInstance()->SetBundlePriorityConfig(bundleOption, value);
@@ -258,7 +274,7 @@ ErrCode AdvancedNotificationService::GetBundlePriorityConfig(
     sptr<NotificationBundleOption> bundle = GenerateValidBundleOption(bundleOption);
     if (bundle == nullptr) {
         ANS_LOGE("bundle is nullptr");
-        return ERR_ANS_INVALID_BUNDLE;
+        return ERR_ANS_INNER_INVALID_BUNDLE;
     }
     return NotificationPreferences::GetInstance()->GetBundlePriorityConfig(bundle, value);
 }
@@ -271,8 +287,7 @@ void AdvancedNotificationService::GetRequestsFromNotification(
             continue;
         }
 #ifdef ANS_FEATURE_PRIORITY_NOTIFICATION
-        if (AdvancedNotificationPriorityHelper::GetInstance()->IsCollaborationNotification(
-            notification->GetNotificationRequestPoint())) {
+        if (AnsCommonUtils::IsCollaborationNotification(notification->GetNotificationRequestPoint())) {
             continue;
         }
         if (notification->GetNotificationRequestPoint()->GetSlotType() == NotificationConstant::SlotType::LIVE_VIEW) {
@@ -280,6 +295,7 @@ void AdvancedNotificationService::GetRequestsFromNotification(
         }
 #endif
         MessageParcel parcel;
+        parcel.SetMaxCapacity(NotificationConstant::CAPACITY_520);
         if (!parcel.WriteParcelable(notification)) {
             ANS_LOGE("GetRequestsFromNotification writeParcelable failed.");
             continue;
@@ -300,11 +316,13 @@ ErrCode AdvancedNotificationService::GetValidMapByBundle(const EventBranchId bra
     for (auto &iter : originMap) {
         sptr<NotificationBundleOption> bundle = GenerateValidBundleOption(iter.first);
         if (bundle == nullptr) {
+            std::string bundleName = iter.first != nullptr ? iter.first->GetBundleName() : "";
+            int32_t uid = iter.first != nullptr ? iter.first->GetUid() : -1;
             ANS_LOGW("GetValidMapByBundle invalid bundleOption name: %{public}s, uid: %{public}d.",
-                iter.first->GetBundleName().c_str(), iter.first->GetUid());
+                bundleName.c_str(), uid);
             HaMetaMessage message = HaMetaMessage(EventSceneId::SCENE_30, branchId);
-            message.Message("bundle:" + iter.first->GetBundleName() + ", id:" + std::to_string(iter.first->GetUid()));
-            message.ErrorCode(ERR_ANS_INVALID_BUNDLE).Append(" bundle name is empty");
+            message.Message("bundle:" + bundleName + ", id:" + std::to_string(uid));
+            message.ErrorCode(ERR_ANS_INNER_INVALID_BUNDLE).Append(" bundle name is empty");
             NotificationAnalyticsUtil::ReportModifyEvent(message);
             continue;
         }
@@ -318,7 +336,7 @@ ErrCode AdvancedNotificationService::GetValidMapByBundle(const EventBranchId bra
     }
     if (validMap.size() == 0) {
         ANS_LOGE("OriginMap is invalid.");
-        return ERR_ANS_INVALID_BUNDLE;
+        return ERR_ANS_INNER_INVALID_BUNDLE;
     }
     return ERR_OK;
 }
@@ -330,8 +348,10 @@ ErrCode AdvancedNotificationService::GetValidBundles(
     for (auto &bundleOption : bundleOptions) {
         sptr<NotificationBundleOption> bundle = GenerateValidBundleOption(bundleOption);
         if (bundle == nullptr) {
+            std::string bundleName = bundleOption != nullptr ? bundleOption->GetBundleName() : "";
+            int32_t uid = bundleOption != nullptr ? bundleOption->GetUid() : -1;
             ANS_LOGW("GetValidBundles invalid bundleOption name: %{public}s, uid: %{public}d.",
-                bundleOption->GetBundleName().c_str(), bundleOption->GetUid());
+                bundleName.c_str(), uid);
             continue;
         }
         std::string bundleName = BundleManagerHelper::GetInstance()->GetBundleNameByUid(bundle->GetUid());
@@ -344,7 +364,7 @@ ErrCode AdvancedNotificationService::GetValidBundles(
     }
     if (validBundleOptions.size() == 0) {
         ANS_LOGE("BundleOptions is invalid.");
-        return ERR_ANS_INVALID_BUNDLE;
+        return ERR_ANS_INNER_INVALID_BUNDLE;
     }
     return ERR_OK;
 }
@@ -372,7 +392,7 @@ ErrCode AdvancedNotificationService::SetPriorityEnabledByBundles(
 ErrCode AdvancedNotificationService::SetPriorityEnabledByBundlesInner(
     const std::map<sptr<NotificationBundleOption>, NotificationConstant::SWITCH_STATE> &priorityEnable)
 {
-    ErrCode result = ERR_ANS_PREFERENCES_NOTIFICATION_DB_OPERATION_FAILED;
+    ErrCode result = ERR_ANS_INNER_PREFERENCES_NOTIFICATION_DB_OPERATION_FAILED;
     auto submitResult = notificationSvrQueue_.SyncSubmit(std::bind([&]() {
         std::vector<sptr<NotificationRequest>> requests;
         std::map<sptr<NotificationBundleOption>, bool> effectPriorityEnable;
@@ -419,7 +439,7 @@ ErrCode AdvancedNotificationService::GetPriorityEnabledByBundles(
         return result;
     }
     priorityEnable.clear();
-    result = ERR_ANS_PREFERENCES_NOTIFICATION_DB_OPERATION_FAILED;
+    result = ERR_ANS_INNER_PREFERENCES_NOTIFICATION_DB_OPERATION_FAILED;
     for (auto &bundleOption : validBundleOptions) {
         NotificationConstant::SWITCH_STATE priorityStatus = NotificationConstant::SWITCH_STATE::SYSTEM_DEFAULT_ON;
         ErrCode dbResult =
@@ -431,8 +451,7 @@ ErrCode AdvancedNotificationService::GetPriorityEnabledByBundles(
         priorityEnable[bundleOption] = (priorityStatus == NotificationConstant::SWITCH_STATE::SYSTEM_DEFAULT_ON ||
             priorityStatus == NotificationConstant::SWITCH_STATE::USER_MODIFIED_ON);
     }
-    ANS_LOGI("GetPriorityEnabledByBundles result %{public}d, priorityEnable size: %{public}d.",
-        result, static_cast<int32_t>(priorityEnable.size()));
+    ANS_LOGI("prioEn ret=%{public}d n=%{public}d", result, static_cast<int32_t>(priorityEnable.size()));
     return result;
 }
 
@@ -497,7 +516,7 @@ ErrCode AdvancedNotificationService::GetPriorityStrategyByBundles(
         return result;
     }
     strategies.clear();
-    result = ERR_ANS_PREFERENCES_NOTIFICATION_DB_OPERATION_FAILED;
+    result = ERR_ANS_INNER_PREFERENCES_NOTIFICATION_DB_OPERATION_FAILED;
     for (auto &bundleOption : validBundleOptions) {
         int64_t strategy = PRIORITY_STRATEGY_DEFAULT;
         ErrCode dbResult = NotificationPreferences::GetInstance()->GetPriorityStrategyByBundle(bundleOption, strategy);
@@ -507,8 +526,7 @@ ErrCode AdvancedNotificationService::GetPriorityStrategyByBundles(
         result = ERR_OK;
         strategies[bundleOption] = strategy;
     }
-    ANS_LOGI("GetPriorityStrategyByBundles result %{public}d, strategies size: %{public}d.",
-        result, static_cast<int32_t>(strategies.size()));
+    ANS_LOGI("prioStgy ret=%{public}d n=%{public}d", result, static_cast<int32_t>(strategies.size()));
     return result;
 }
 
@@ -530,7 +548,7 @@ ErrCode AdvancedNotificationService::SetPriorityStrategyByBundles(
 ErrCode AdvancedNotificationService::SetPriorityStrategyByBundlesInner(
     const std::map<sptr<NotificationBundleOption>, int64_t> &strategies)
 {
-    ErrCode result = ERR_ANS_PREFERENCES_NOTIFICATION_DB_OPERATION_FAILED;
+    ErrCode result = ERR_ANS_INNER_PREFERENCES_NOTIFICATION_DB_OPERATION_FAILED;
     auto submitResult = notificationSvrQueue_.SyncSubmit(std::bind([&]() {
         std::vector<sptr<NotificationRequest>> requests;
         std::map<sptr<NotificationBundleOption>, int64_t> effectStrategies;
@@ -538,7 +556,7 @@ ErrCode AdvancedNotificationService::SetPriorityStrategyByBundlesInner(
             if (iter.second < 0 || iter.second > PRIORITY_STRATEGY_MAX) {
                 ANS_LOGW("Invalid strategy %{public}d, %{public}s_%{public}d",
                     static_cast<int32_t>(iter.second), iter.first->GetBundleName().c_str(), iter.first->GetUid());
-                result = ERR_ANS_INVALID_PARAM;
+                result = ERR_ANS_INNER_INVALID_PARAM;
                 continue;
             }
             ErrCode dbResult =

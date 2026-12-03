@@ -14,6 +14,7 @@
  */
 #include "notification_check_info.h"
 #include "ans_log_wrapper.h"
+#include "notification_want_params_helper.h"
 #include "want_params_wrapper.h"
 #include "nlohmann/json.hpp"
 
@@ -114,15 +115,19 @@ void NotificationCheckInfo::ConvertJsonExtraInfoToValue(nlohmann::json &jsonobj)
     }
     auto extraInfoStr = jsonobj.at("extraInfo").get<std::string>();
     if (!extraInfoStr.empty()) {
-        AAFwk::WantParams params = AAFwk::WantParamWrapper::ParseWantParams(extraInfoStr);
+        AAFwk::WantParams params = NotificationWantParamsHelper::ParseWantParams(extraInfoStr);
         extraInfo_ = std::make_shared<AAFwk::WantParams>(params);
     }
 }
 
 void NotificationCheckInfo::ConvertJsonStringToValue(const std::string &notificationData)
 {
-    nlohmann::json jsonobj = nlohmann::json::parse(notificationData);
-    if (jsonobj.is_null() || !jsonobj.is_object()) {
+    if (notificationData.empty() || !nlohmann::json::accept(notificationData)) {
+        ANS_LOGE("Invalid json string");
+        return;
+    }
+    nlohmann::json jsonobj = nlohmann::json::parse(notificationData, nullptr, false);
+    if (jsonobj.is_discarded() || jsonobj.is_null() || !jsonobj.is_object()) {
         ANS_LOGE("Invalid JSON object");
         return;
     }

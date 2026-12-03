@@ -16,9 +16,14 @@
 #ifndef BASE_NOTIFICATION_DISTRIBUTED_NOTIFICATION_SERVICE_SERVICES_INCLUDE_NOTIFICATION_SUBSCRIBER_MANAGER_H
 #define BASE_NOTIFICATION_DISTRIBUTED_NOTIFICATION_SERVICE_SERVICES_INCLUDE_NOTIFICATION_SUBSCRIBER_MANAGER_H
 
+#include <atomic>
 #include <list>
 #include <memory>
 #include <mutex>
+#include <set>
+#include <string>
+#include <unordered_map>
+#include <unordered_set>
 
 #include "errors.h"
 #include "event_handler.h"
@@ -36,6 +41,7 @@
 #include "notification_request.h"
 #include "notification_sorting_map.h"
 #include "notification_subscribe_info.h"
+#include "notification_switch_changed_callback_data.h"
 
 namespace OHOS {
 namespace Notification {
@@ -56,6 +62,9 @@ public:
         std::set<NotificationConstant::SlotType> slotTypes {};
         bool isSubscribeSelf = false;
         uint32_t subscribedFlags_ {0};
+        bool enableClassification = false;
+        bool needSilentReplayOnSubscribe = false;
+        int32_t priorityStrategy_ = 0;
     };
 
     /**
@@ -152,11 +161,26 @@ public:
         const sptr<EnabledPriorityNotificationByBundleCallbackData> &callbackData);
 
     /**
+     * @brief Notify when the aggregation switch is changed.
+     *
+     * @param callbackData Indicates the NotificationSwitchChangedCallbackData object.
+     */
+    void NotifyNotificationSwitchChanged(const sptr<NotificationSwitchChangedCallbackData> &callbackData);
+
+    /**
+     * @brief Checks whether any active subscriber has aggregation classification enabled.
+     * Used to determine whether to call the AI extension for classification.
+     * @return Returns true if at least one subscriber with aggregation capability is registered.
+     */
+    bool HasAggregationSubscriber();
+
+    /**
      * @brief notify when the system properties of notification changed.
      *
      * @param notification Indicates the Notification object.
      */
-    void NotifySystemUpdate(const sptr<Notification> &notification);
+    void NotifySystemUpdate(const sptr<Notification> &notification,
+        const sptr<NotificationClassification>& notificationClassification = nullptr);
 
     /**
      * @brief Notify all subscribers on badge enabled state changed.
@@ -185,6 +209,7 @@ public:
      * @brief Reset ffrt queue
      */
     void ResetFfrtQueue();
+    void WaitForFfrtQueue();
 
     /**
      * @brief Distribution operation based on hashCode.
@@ -224,6 +249,7 @@ public:
 
     void NotifyRefreshPriorityConfig(const std::vector<sptr<NotificationRequest>> &requests);
 private:
+    void NotifyNotificationSwitchChangedInner(const sptr<NotificationSwitchChangedCallbackData> &callbackData);
     void NotifyApplicationInfochangedInner(const sptr<NotificationApplicationChangeInfo>& applicationChangeInfo);
     std::shared_ptr<SubscriberRecord> FindSubscriberRecord(const wptr<IRemoteObject> &object);
     std::shared_ptr<SubscriberRecord> FindSubscriberRecord(const sptr<IAnsSubscriber> &subscriber);
@@ -237,15 +263,28 @@ private:
     ErrCode RemoveSubscriberInner(
         const sptr<IAnsSubscriber> &subscriber, const sptr<NotificationSubscribeInfo> &subscribeInfo);
 
+    int32_t GetVoiceContentInfo(const sptr<Notification> &notification, std::set<std::string>& voiceFlag,
+        std::string& content);
     void NotifyConsumedInner(
         const sptr<Notification> &notification, const sptr<NotificationSortingMap> &notificationMap);
+    void NotifyPriorityRecordOnConsumed(const std::shared_ptr<SubscriberRecord> &record,
+        const sptr<Notification> &notification, const sptr<NotificationSortingMap> &notificationMap,
+        int64_t bundlePriorityStrategy);
+    void NotifyRecordOnConsumed(const std::shared_ptr<SubscriberRecord> &record,
+        const sptr<Notification> &notification, const sptr<NotificationSortingMap> &notificationMap,
+        const std::string &content, const std::set<std::string> &voiceFlag,
+        const std::vector<sptr<NotificationClassification>> &notificationClassifications);
     void BatchNotifyConsumedInner(const std::vector<sptr<Notification>> &notifications,
         const sptr<NotificationSortingMap> &notificationMap,
         const std::shared_ptr<SubscriberRecord> &record);
     void NotifyCanceledInner(const sptr<Notification> &notification,
         const sptr<NotificationSortingMap> &notificationMap, int32_t deleteReason);
+    void CollectCanceledNotifications(const std::shared_ptr<SubscriberRecord> &record,
+        const std::vector<sptr<Notification>> &notifications,
+        std::vector<sptr<Notification>> &currNotifications);
     void BatchNotifyCanceledInner(const std::vector<sptr<Notification>> &notifications,
         const sptr<NotificationSortingMap> &notificationMap, int32_t deleteReason);
+    void ClearLiveViewContent(sptr<Notification> &notification);
     void NotifyUpdatedInner(const sptr<NotificationSortingMap> &notificationMap);
     void NotifyDoNotDisturbDateChangedInner(const int32_t &userId, const sptr<NotificationDoNotDisturbDate> &date,
         int32_t uid);
@@ -255,15 +294,21 @@ private:
     void NotifyEnabledPriorityChangedInner(const sptr<EnabledNotificationCallbackData> &callbackData);
     void NotifyEnabledPriorityByBundleChangedInner(
         const sptr<EnabledPriorityNotificationByBundleCallbackData> &callbackData);
-    void NotifySystemUpdateInner(const sptr<Notification> &notification);
+    void NotifySystemUpdateInner(const sptr<Notification> &notification,
+        const sptr<NotificationClassification>& notificationClassification = nullptr);
     void NotifyBadgeEnabledChangedInner(const sptr<EnabledNotificationCallbackData> &callbackData);
     bool IsSystemUser(int32_t userId);
     bool IsSubscribedBysubscriber(
         const std::shared_ptr<SubscriberRecord> &record, const sptr<Notification> &notification);
     bool IsSubscribedByDeviceType(const std::shared_ptr<SubscriberRecord> &record,
         const sptr<Notification> &notification, bool checkConsumedDevice);
-    sptr<Notification> GenerateSubscribedNotification(
-        const std::shared_ptr<SubscriberRecord> &record, const sptr<Notification> &notification);
+    bool IsSubscribedByPriority(const std::shared_ptr<SubscriberRecord> &record,
+        const sptr<Notification> &notification, int64_t bundlePriorityStrategy);
+    int64_t GetBundlePriorityStrategy(const sptr<Notification> &notification);
+    bool MatchPriorityStrategy(int32_t strategy, int32_t priorityType);
+    bool IsPriorityNotification(const sptr<NotificationRequest> &request) const;
+    sptr<Notification> GenerateSubscribedNotification(const std::shared_ptr<SubscriberRecord> &record,
+        const sptr<Notification> &notification, const std::string& voiceContent = std::string());
     bool ConsumeRecordFilter(
         const std::shared_ptr<SubscriberRecord> &record, const sptr<Notification> &notification);
     bool IsNeedNotifySubscribers(const std::shared_ptr<SubscriberRecord> &record,
@@ -292,6 +337,31 @@ private:
     template <typename T>
     void SendCommonEvent(
         const uint32_t eventType, const std::map<sptr<NotificationBundleOption>, T> &params, int32_t code);
+    void NotifyVoiceNotificationCanceled(const sptr<NotificationRequest>& request);
+    void NotifyConsumedSubscribers(const sptr<Notification> &notification,
+        const sptr<NotificationSortingMap> &notificationMap, int32_t deleteReason);
+    bool ShouldDispatchToRecord(
+        const std::shared_ptr<SubscriberRecord> &record, const sptr<Notification> &notification);
+    bool IsConsumedBySubscriber(
+        const std::shared_ptr<SubscriberRecord> &record, const sptr<Notification> &notification);
+    void MarkConsumedBySubscriber(
+        const std::shared_ptr<SubscriberRecord> &record, const sptr<Notification> &notification);
+    void ClearConsumedRecords(const std::vector<sptr<Notification>> &notifications);
+    static std::string GetSubscriberKey(const std::shared_ptr<SubscriberRecord> &record);
+    static bool AdjustSubscribedFlags(const std::shared_ptr<SubscriberRecord> &record,
+        const sptr<Notification> &notificationStub);
+    void DispatchOnConsumed(const std::shared_ptr<SubscriberRecord> &record,
+        const sptr<Notification> &notificationStub, const sptr<NotificationSortingMap> &notificationMap);
+    void DispatchOnCanceled(const std::shared_ptr<SubscriberRecord> &record,
+        const sptr<Notification> &notificationStub, const sptr<NotificationSortingMap> &notificationMap,
+        int32_t deleteReason);
+    void DispatchOnConsumedList(const std::shared_ptr<SubscriberRecord> &record,
+        const std::vector<sptr<Notification>> &notificationStubs,
+        const sptr<NotificationSortingMap> &notificationMap);
+    void DispatchOnCanceledList(const std::shared_ptr<SubscriberRecord> &record,
+        const std::vector<sptr<Notification>> &notificationStubs,
+        const sptr<NotificationSortingMap> &notificationMap, int32_t deleteReason);
+    void ReportNotificationsRemovedEvent(const std::vector<sptr<Notification>> &notifications);
 
 private:
     ffrt::mutex subscriberRecordListMutex_;
@@ -302,6 +372,9 @@ private:
     sptr<IRemoteObject::DeathRecipient> recipient_ {};
     std::shared_ptr<ffrt::queue> notificationSubQueue_ = nullptr;
     std::function<void(const std::shared_ptr<SubscriberRecord> &)> onSubscriberAddCallback_ = nullptr;
+    ffrt::mutex onSubscriberAddCallbackMutex_;
+    std::unordered_map<std::string, std::unordered_set<std::string>> consumedRecords_;
+    ffrt::mutex consumedRecordsMutex_;
 
     DECLARE_DELAYED_SINGLETON(NotificationSubscriberManager);
     DISALLOW_COPY_AND_MOVE(NotificationSubscriberManager);

@@ -29,11 +29,6 @@ namespace Notification {
 
         std::vector<NotificationBundleOption> bundelOptions;
         int32_t userId = fuzzData->ConsumeIntegralInRange<int32_t>(0, 100);
-        int32_t bundleNum = fuzzData->ConsumeIntegral<uint32_t>();
-        for (int i = 0; i < bundleNum; i++) {
-            NotificationBundleOption bundleOption = *(ObjectBuilder<NotificationBundleOption>::Build(fuzzData));
-            bundelOptions.emplace_back(bundleOption);
-        }
         service->GetAllLiveViewEnabledBundles(bundelOptions, userId);
         return true;
     }
@@ -52,7 +47,6 @@ extern "C" int LLVMFuzzerTestOneInput(const uint8_t* data, size_t size)
     };
     MockRandomToken(&fdp, requestPermission);
     OHOS::Notification::DoSomethingInterestingWithMyAPI(&fdp);
-    constexpr int sleepMs = 1000;
-    std::this_thread::sleep_for(std::chrono::milliseconds(sleepMs));
+    ENSURE_ANS_SERVICE_CLEANED_AT_EXIT();
     return 0;
 }

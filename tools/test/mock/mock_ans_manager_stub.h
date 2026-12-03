@@ -54,18 +54,7 @@ public:
         return ERR_ANS_INVALID_PARAM;
     }
 
-    ErrCode Cancel(int notificationId, const std::string& label, const std::string& instanceKey,
-        const sptr<IAnsResultDataSynchronizer> &synchronizer) override
-    {
-        return ERR_ANS_INVALID_PARAM;
-    }
-
     ErrCode Cancel(int notificationId, const std::string& label, const std::string& instanceKey) override
-    {
-        return ERR_ANS_INVALID_PARAM;
-    }
-
-    ErrCode CancelAll(const std::string& instanceKey, const sptr<IAnsResultDataSynchronizer> &synchronizer) override
     {
         return ERR_ANS_INVALID_PARAM;
     }
@@ -75,30 +64,12 @@ public:
         return ERR_ANS_INVALID_PARAM;
     }
 
-    ErrCode CancelAsBundle(int32_t notificationId, const std::string& representativeBundle, int32_t userId,
-        const sptr<IAnsResultDataSynchronizer> &synchronizer) override
-    {
-        return ERR_ANS_INVALID_PARAM;
-    }
-
     ErrCode CancelAsBundle(int32_t notificationId, const std::string& representativeBundle, int32_t userId) override
     {
         return ERR_ANS_INVALID_PARAM;
     }
 
-    ErrCode CancelAsBundle(const sptr<NotificationBundleOption>& bundleOption, int32_t notificationId,
-        const sptr<IAnsResultDataSynchronizer> &synchronizer) override
-    {
-        return ERR_ANS_INVALID_PARAM;
-    }
-
     ErrCode CancelAsBundle(const sptr<NotificationBundleOption>& bundleOption, int32_t notificationId) override
-    {
-        return ERR_ANS_INVALID_PARAM;
-    }
-
-    ErrCode CancelAsBundle(const sptr<NotificationBundleOption>& bundleOption, int32_t notificationId,
-        int32_t userId, const sptr<IAnsResultDataSynchronizer> &synchronizer) override
     {
         return ERR_ANS_INVALID_PARAM;
     }
@@ -144,12 +115,6 @@ public:
         return ERR_ANS_INVALID_PARAM;
     }
 
-    ErrCode GetActiveNotifications(const std::string &instanceKey,
-        const sptr<IAnsResultDataSynchronizer> &synchronizer) override
-    {
-        return ERR_ANS_INVALID_PARAM;
-    }
-
     ErrCode GetActiveNotifications(
         std::vector<sptr<NotificationRequest>>& notifications, const std::string& instanceKey) override
     {
@@ -157,11 +122,6 @@ public:
     }
 
     ErrCode GetActiveNotificationNums(uint64_t& num) override
-    {
-        return ERR_ANS_INVALID_PARAM;
-    }
-
-    ErrCode GetAllActiveNotifications(const sptr<IAnsResultDataSynchronizer> &synchronizer) override
     {
         return ERR_ANS_INVALID_PARAM;
     }
@@ -227,6 +187,16 @@ public:
     }
 
     ErrCode RemoveNotifications(const std::vector<std::string>& hashcodes, int32_t removeReason) override
+    {
+        return ERR_ANS_INVALID_PARAM;
+    }
+
+    ErrCode RemoveNotificationAsAdmin(const std::string& hashCode) override
+    {
+        return ERR_ANS_INVALID_PARAM;
+    }
+
+    ErrCode RemoveAllNotificationsAsAdmin(int32_t userId) override
     {
         return ERR_ANS_INVALID_PARAM;
     }
@@ -298,18 +268,7 @@ public:
         return ERR_ANS_INVALID_PARAM;
     }
 
-    ErrCode GetShowBadgeEnabledForBundle(const sptr<NotificationBundleOption> &bundleOption,
-        const sptr<IAnsResultDataSynchronizer> &synchronizer) override
-    {
-        return ERR_ANS_INVALID_PARAM;
-    }
-
     ErrCode GetShowBadgeEnabledForBundle(const sptr<NotificationBundleOption>& bundleOption, bool& enabled) override
-    {
-        return ERR_ANS_INVALID_PARAM;
-    }
-
-    ErrCode GetShowBadgeEnabled(const sptr<IAnsResultDataSynchronizer> &synchronizer) override
     {
         return ERR_ANS_INVALID_PARAM;
     }
@@ -568,6 +527,13 @@ public:
         return ERR_ANS_INVALID_PARAM;
     }
 
+    ErrCode GetEnabledForBundleSlots(const std::vector<sptr<NotificationBundleOption>>& bundleOptions,
+        int32_t slotType,
+        std::map<sptr<NotificationBundleOption>, bool>& slotEnabled) override
+    {
+        return ERR_ANS_INVALID_PARAM;
+    }
+
     ErrCode GetEnabledForBundleSlotSelf(int32_t slotTypeInt, bool& enabled) override
     {
         return ERR_ANS_INVALID_PARAM;
@@ -599,12 +565,14 @@ public:
         return ERR_ANS_INVALID_PARAM;
     }
 
-    ErrCode GetSlotFlagsAsBundle(const sptr<NotificationBundleOption>& bundleOption, uint32_t& slotFlags) override
+    ErrCode GetSlotFlagsAsBundle(const sptr<NotificationBundleOption>& bundleOption, uint32_t& slotFlags,
+        int32_t notificationType) override
     {
         return ERR_ANS_INVALID_PARAM;
     }
 
-    ErrCode SetSlotFlagsAsBundle(const sptr<NotificationBundleOption>& bundleOption, uint32_t slotFlags) override
+    ErrCode SetSlotFlagsAsBundle(const sptr<NotificationBundleOption>& bundleOption, uint32_t slotFlags,
+        int32_t notificationType) override
     {
         return ERR_ANS_INVALID_PARAM;
     }
@@ -687,6 +655,11 @@ public:
         return ERR_ANS_INVALID_PARAM;
     }
 
+    ErrCode UpdateInnerConfig(const std::string& configKey, const std::string& configValue) override
+    {
+        return ERR_ANS_INVALID_PARAM;
+    }
+
     ErrCode SetPriorityEnabled(const bool enabled) override
     {
         return ERR_ANS_INVALID_PARAM;
@@ -742,6 +715,24 @@ public:
     }
 
     ErrCode TriggerUpdatePriorityType(const sptr<NotificationRequest> &request) override
+    {
+        return ERR_ANS_INVALID_PARAM;
+    }
+
+    ErrCode TriggerUpdateAiExtNotification(const sptr<NotificationRequest> &request,
+        const sptr<NotificationClassification> &notificationClassification) override
+    {
+        return ERR_ANS_INVALID_PARAM;
+    }
+
+    ErrCode SetNotificationSwitch(const std::string &switchName,
+        bool state, const int32_t userId) override
+    {
+        return ERR_ANS_INVALID_PARAM;
+    }
+
+    ErrCode GetNotificationSwitch(const std::string &switchName,
+        const int32_t userId, int32_t &state) override
     {
         return ERR_ANS_INVALID_PARAM;
     }
@@ -820,12 +811,6 @@ public:
         return ERR_ANS_INVALID_PARAM;
     }
 
-    ErrCode CancelAsBundleWithAgent(const sptr<NotificationBundleOption>& bundleOption, const int32_t id,
-        const sptr<IAnsResultDataSynchronizer> &synchronizer) override
-    {
-        return ERR_ANS_INVALID_PARAM;
-    }
-
     ErrCode CancelAsBundleWithAgent(const sptr<NotificationBundleOption>& bundleOption, const int32_t id) override
     {
         return ERR_ANS_INVALID_PARAM;
@@ -878,6 +863,11 @@ public:
         return ERR_ANS_INVALID_PARAM;
     }
 
+    ErrCode NotificationExtensionSubscribe(int32_t priorityStrategy) override
+    {
+        return ERR_ANS_INVALID_PARAM;
+    }
+
     ErrCode GetSubscribeInfo(std::vector<sptr<NotificationExtensionSubscriptionInfo>>& infos) override
     {
         return ERR_ANS_INVALID_PARAM;
@@ -918,6 +908,23 @@ public:
     }
 
     ErrCode DisableNotificationFeature(const sptr<NotificationDisable>& notificationDisable) override
+    {
+        return ERR_ANS_INVALID_PARAM;
+    }
+
+    ErrCode SetSilentAuthNotificationInfo(const sptr<NotificationSilentAuth>& silentAuthInfo) override
+    {
+        return ERR_ANS_INVALID_PARAM;
+    }
+
+    ErrCode GetNotificationSwitchLimitedBundles(
+        int32_t userId, std::map<std::string, bool>& switchLimited) override
+    {
+        return ERR_ANS_INVALID_PARAM;
+    }
+
+    ErrCode GetSilentAuthNotificationBundles(
+        int32_t userId, std::vector<std::string>& bundleList) override
     {
         return ERR_ANS_INVALID_PARAM;
     }
@@ -1076,6 +1083,17 @@ public:
         return ERR_ANS_INVALID_PARAM;
     }
 
+    ErrCode GetUserGrantedBundleIcon(const std::string& bundleName, sptr<NotificationBundleIconInfo>& icon)
+        override
+    {
+        return ERR_ANS_INVALID_PARAM;
+    }
+
+    ErrCode DisableUserGrantedByBundle(const sptr<NotificationBundleOption>& bundle) override
+    {
+        return ERR_ANS_INVALID_PARAM;
+    }
+
     ErrCode GetUserGrantedEnabledBundles(const sptr<NotificationBundleOption>& bundleOption,
         std::vector<sptr<NotificationBundleOption>>& enabledBundles) override
     {
@@ -1142,6 +1160,11 @@ public:
 
     ErrCode GetStatisticsByBundle(const std::vector<sptr<NotificationBundleOption>> &bundles,
         std::vector<NotificationStatistics> &statistics) override
+    {
+        return ERR_ANS_INVALID_PARAM;
+    }
+
+    ErrCode SnoozeNotification(const std::string &hashCode, const int64_t delayTime) override
     {
         return ERR_ANS_INVALID_PARAM;
     }

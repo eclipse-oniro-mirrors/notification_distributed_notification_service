@@ -15,7 +15,9 @@
 
 #include "napi_get_active.h"
 
+#include "ans_service_errors.h"
 #include "ans_inner_errors.h"
+#include "ans_notification.h"
 #include "get_active.h"
 #include "napi_common_util.h"
 #include "napi_common_want.h"
@@ -23,6 +25,7 @@
 
 namespace OHOS {
 namespace NotificationNapi {
+using OHOS::Notification::AnsNotification;
 void AsyncCompleteCallbackNapiGetAllActiveNotifications(napi_env env, napi_status status, void *data)
 {
     ANS_LOGD("called");
@@ -58,7 +61,7 @@ void AsyncCompleteCallbackNapiGetAllActiveNotifications(napi_env env, napi_statu
             ANS_LOGD("getAllActiveNotifications count=%{public}d", count);
             result = arr;
             if ((count == 0) && (asynccallbackinfo->notifications.size() > 0)) {
-                asynccallbackinfo->info.errorCode = ERROR;
+                asynccallbackinfo->info.errorCode = ERR_ANS_INNER_TASK_ERR;
                 result = Common::NapiGetNull(env);
             }
         }
@@ -79,14 +82,14 @@ napi_value NapiGetAllActiveNotifications(napi_env env, napi_callback_info info)
     napi_ref callback = nullptr;
     if (Common::ParseParaOnlyCallback(env, info, callback) == nullptr) {
         ANS_LOGD("null ParseParaOnlyCallback");
-        Common::NapiThrow(env, ERROR_PARAM_INVALID);
+        Common::NapiThrow(env, ERR_ANS_INNER_INVALID_PARAM);
         return Common::NapiGetUndefined(env);
     }
 
     auto asynccallbackinfo = new (std::nothrow) AsyncCallbackInfoActive {.env = env, .asyncWork = nullptr};
     if (!asynccallbackinfo) {
         ANS_LOGD("null asynccallbackinfo");
-        Common::NapiThrow(env, ERROR_INTERNAL_ERROR);
+        Common::NapiThrow(env, ERR_ANS_INNER_TASK_ERR);
         return Common::JSParaError(env, callback);
     }
     napi_value promise = nullptr;
@@ -95,7 +98,7 @@ napi_value NapiGetAllActiveNotifications(napi_env env, napi_callback_info info)
     napi_value resourceName = nullptr;
     napi_create_string_latin1(env, "getAllActiveNotifications", NAPI_AUTO_LENGTH, &resourceName);
     // Asynchronous function call
-    napi_create_async_work(
+    napi_status status = napi_create_async_work(
         env,
         nullptr,
         resourceName,
@@ -104,17 +107,42 @@ napi_value NapiGetAllActiveNotifications(napi_env env, napi_callback_info info)
             auto asynccallbackinfo = static_cast<AsyncCallbackInfoActive *>(data);
             if (asynccallbackinfo) {
                 asynccallbackinfo->info.errorCode =
-                    NotificationHelper::GetAllActiveNotifications(asynccallbackinfo->notifications);
+                    AnsNotification::GetInstance()->GetAllActiveNotifications(
+                        asynccallbackinfo->notifications);
             }
         },
         AsyncCompleteCallbackNapiGetAllActiveNotifications,
         (void *)asynccallbackinfo,
         &asynccallbackinfo->asyncWork);
+    if (status != napi_ok) {
+        ANS_LOGE("Create getAllActiveNotifications async work failed.");
+        asynccallbackinfo->info.errorCode = ERR_ANS_INNER_TASK_ERR;
+        Common::CreateReturnValue(env, asynccallbackinfo->info, Common::NapiGetNull(env));
+        bool isCallback = asynccallbackinfo->info.isCallback;
+        if (asynccallbackinfo->info.callback != nullptr) {
+            napi_delete_reference(env, asynccallbackinfo->info.callback);
+        }
+        delete asynccallbackinfo;
+        asynccallbackinfo = nullptr;
+        return isCallback ? Common::NapiGetNull(env) : promise;
+    }
 
-    bool isCallback = asynccallbackinfo->info.isCallback;
-    napi_queue_async_work_with_qos(env, asynccallbackinfo->asyncWork, napi_qos_user_initiated);
+    status = napi_queue_async_work_with_qos(env, asynccallbackinfo->asyncWork, napi_qos_user_initiated);
+    if (status != napi_ok) {
+        ANS_LOGE("Queue getAllActiveNotifications async work failed.");
+        asynccallbackinfo->info.errorCode = ERR_ANS_INNER_TASK_ERR;
+        Common::CreateReturnValue(env, asynccallbackinfo->info, Common::NapiGetNull(env));
+        bool isCallback = asynccallbackinfo->info.isCallback;
+        if (asynccallbackinfo->info.callback != nullptr) {
+            napi_delete_reference(env, asynccallbackinfo->info.callback);
+        }
+        napi_delete_async_work(env, asynccallbackinfo->asyncWork);
+        delete asynccallbackinfo;
+        asynccallbackinfo = nullptr;
+        return isCallback ? Common::NapiGetNull(env) : promise;
+    }
 
-    if (isCallback) {
+    if (asynccallbackinfo->info.isCallback) {
         ANS_LOGD("null isCallback");
         return Common::NapiGetNull(env);
     } else {
@@ -156,7 +184,7 @@ void AsyncCompleteCallbackNapiGetActiveNotifications(napi_env env, napi_status s
             ANS_LOGD("getActiveNotifications count=%{public}d", count);
             result = arr;
             if ((count == 0) && (asynccallbackinfo->requests.size() > 0)) {
-                asynccallbackinfo->info.errorCode = ERROR;
+                asynccallbackinfo->info.errorCode = ERR_ANS_INNER_TASK_ERR;
                 result = Common::NapiGetNull(env);
             }
         }
@@ -177,14 +205,14 @@ napi_value NapiGetActiveNotifications(napi_env env, napi_callback_info info)
     napi_ref callback = nullptr;
     if (Common::ParseParaOnlyCallback(env, info, callback) == nullptr) {
         ANS_LOGD("null ParseParaOnlyCallback");
-        Common::NapiThrow(env, ERROR_PARAM_INVALID);
+        Common::NapiThrow(env, ERR_ANS_INNER_INVALID_PARAM);
         return Common::NapiGetUndefined(env);
     }
 
     auto asynccallbackinfo = new (std::nothrow) AsyncCallbackInfoActive {.env = env, .asyncWork = nullptr};
     if (!asynccallbackinfo) {
         ANS_LOGD("Create asynccallbackinfo failed.");
-        Common::NapiThrow(env, ERROR_INTERNAL_ERROR);
+        Common::NapiThrow(env, ERR_ANS_INNER_TASK_ERR);
         return Common::JSParaError(env, callback);
     }
     napi_value promise = nullptr;
@@ -193,7 +221,7 @@ napi_value NapiGetActiveNotifications(napi_env env, napi_callback_info info)
     napi_value resourceName = nullptr;
     napi_create_string_latin1(env, "getActiveNotifications", NAPI_AUTO_LENGTH, &resourceName);
     // Asynchronous function call
-    napi_create_async_work(
+    napi_status status = napi_create_async_work(
         env,
         nullptr,
         resourceName,
@@ -203,18 +231,42 @@ napi_value NapiGetActiveNotifications(napi_env env, napi_callback_info info)
             if (asynccallbackinfo) {
                 std::string instanceKey = Common::GetAppInstanceKey();
                 asynccallbackinfo->info.errorCode =
-                    NotificationHelper::GetActiveNotifications(
+                    AnsNotification::GetInstance()->GetActiveNotifications(
                         asynccallbackinfo->requests, instanceKey);
             }
         },
         AsyncCompleteCallbackNapiGetActiveNotifications,
         (void *)asynccallbackinfo,
         &asynccallbackinfo->asyncWork);
+    if (status != napi_ok) {
+        ANS_LOGE("Create getActiveNotifications async work failed.");
+        asynccallbackinfo->info.errorCode = ERR_ANS_INNER_TASK_ERR;
+        Common::CreateReturnValue(env, asynccallbackinfo->info, Common::NapiGetNull(env));
+        bool isCallback = asynccallbackinfo->info.isCallback;
+        if (asynccallbackinfo->info.callback != nullptr) {
+            napi_delete_reference(env, asynccallbackinfo->info.callback);
+        }
+        delete asynccallbackinfo;
+        asynccallbackinfo = nullptr;
+        return isCallback ? Common::NapiGetNull(env) : promise;
+    }
 
-    bool isCallback = asynccallbackinfo->info.isCallback;
-    napi_queue_async_work_with_qos(env, asynccallbackinfo->asyncWork, napi_qos_user_initiated);
+    status = napi_queue_async_work_with_qos(env, asynccallbackinfo->asyncWork, napi_qos_user_initiated);
+    if (status != napi_ok) {
+        ANS_LOGE("Queue getActiveNotifications async work failed.");
+        asynccallbackinfo->info.errorCode = ERR_ANS_INNER_TASK_ERR;
+        Common::CreateReturnValue(env, asynccallbackinfo->info, Common::NapiGetNull(env));
+        bool isCallback = asynccallbackinfo->info.isCallback;
+        if (asynccallbackinfo->info.callback != nullptr) {
+            napi_delete_reference(env, asynccallbackinfo->info.callback);
+        }
+        napi_delete_async_work(env, asynccallbackinfo->asyncWork);
+        delete asynccallbackinfo;
+        asynccallbackinfo = nullptr;
+        return isCallback ? Common::NapiGetNull(env) : promise;
+    }
 
-    if (isCallback) {
+    if (asynccallbackinfo->info.isCallback) {
         ANS_LOGD("null isCallback");
         return Common::NapiGetNull(env);
     } else {
@@ -254,7 +306,7 @@ napi_value NapiGetActiveNotificationCount(napi_env env, napi_callback_info info)
     ANS_LOGD("called");
     napi_ref callback = nullptr;
     if (Common::ParseParaOnlyCallback(env, info, callback) == nullptr) {
-        Common::NapiThrow(env, ERROR_PARAM_INVALID);
+        Common::NapiThrow(env, ERR_ANS_INNER_INVALID_PARAM);
         return Common::NapiGetUndefined(env);
     }
 
@@ -268,7 +320,7 @@ napi_value NapiGetActiveNotificationCount(napi_env env, napi_callback_info info)
     napi_value resourceName = nullptr;
     napi_create_string_latin1(env, "getActiveNotificationCount", NAPI_AUTO_LENGTH, &resourceName);
     // Asynchronous function call
-    napi_create_async_work(
+    napi_status status = napi_create_async_work(
         env,
         nullptr,
         resourceName,
@@ -277,18 +329,43 @@ napi_value NapiGetActiveNotificationCount(napi_env env, napi_callback_info info)
             auto asynccallbackinfo = static_cast<AsyncCallbackInfoActive *>(data);
             if (asynccallbackinfo) {
                 asynccallbackinfo->info.errorCode =
-                    NotificationHelper::GetActiveNotificationNums(asynccallbackinfo->num);
+                    AnsNotification::GetInstance()->GetActiveNotificationNums(
+                        asynccallbackinfo->num);
                 ANS_LOGD("getActiveNotificationCount count=%{public}" PRIu64 "", asynccallbackinfo->num);
             }
         },
         AsyncCompleteCallbackNapiGetActiveNotificationCount,
         (void *)asynccallbackinfo,
         &asynccallbackinfo->asyncWork);
+    if (status != napi_ok) {
+        ANS_LOGE("Create getActiveNotificationCount async work failed.");
+        asynccallbackinfo->info.errorCode = ERR_ANS_INNER_TASK_ERR;
+        Common::CreateReturnValue(env, asynccallbackinfo->info, Common::NapiGetNull(env));
+        bool isCallback = asynccallbackinfo->info.isCallback;
+        if (asynccallbackinfo->info.callback != nullptr) {
+            napi_delete_reference(env, asynccallbackinfo->info.callback);
+        }
+        delete asynccallbackinfo;
+        asynccallbackinfo = nullptr;
+        return isCallback ? Common::NapiGetNull(env) : promise;
+    }
 
-    bool isCallback = asynccallbackinfo->info.isCallback;
-    napi_queue_async_work_with_qos(env, asynccallbackinfo->asyncWork, napi_qos_user_initiated);
+    status = napi_queue_async_work_with_qos(env, asynccallbackinfo->asyncWork, napi_qos_user_initiated);
+    if (status != napi_ok) {
+        ANS_LOGE("Queue getActiveNotificationCount async work failed.");
+        asynccallbackinfo->info.errorCode = ERR_ANS_INNER_TASK_ERR;
+        Common::CreateReturnValue(env, asynccallbackinfo->info, Common::NapiGetNull(env));
+        bool isCallback = asynccallbackinfo->info.isCallback;
+        if (asynccallbackinfo->info.callback != nullptr) {
+            napi_delete_reference(env, asynccallbackinfo->info.callback);
+        }
+        napi_delete_async_work(env, asynccallbackinfo->asyncWork);
+        delete asynccallbackinfo;
+        asynccallbackinfo = nullptr;
+        return isCallback ? Common::NapiGetNull(env) : promise;
+    }
 
-    if (isCallback) {
+    if (asynccallbackinfo->info.isCallback) {
         ANS_LOGD("null isCallback");
         return Common::NapiGetNull(env);
     } else {
@@ -346,7 +423,7 @@ napi_value ParseGetLiveViewParams(const napi_env &env, const napi_callback_info 
     NAPI_CALL(env, napi_get_cb_info(env, info, &argc, argv, NULL, NULL));
     if (argc < ARGS_ONE) {
         ANS_LOGE("Wrong number of arguments");
-        Common::NapiThrow(env, ERROR_PARAM_INVALID, MANDATORY_PARAMETER_ARE_LEFT_UNSPECIFIED);
+        Common::NapiThrow(env, ERR_ANS_INNER_INVALID_PARAM, MANDATORY_PARAMETER_ARE_LEFT_UNSPECIFIED);
         return nullptr;
     }
 
@@ -354,12 +431,12 @@ napi_value ParseGetLiveViewParams(const napi_env &env, const napi_callback_info 
     if (!AppExecFwk::IsTypeForNapiValue(env, argv[0], napi_object)) {
         ANS_LOGE("Wrong filter type. Object expected.");
         std::string msg = "Incorrect parameter types.The type of param must be object.";
-        Common::NapiThrow(env, ERROR_PARAM_INVALID, msg);
+        Common::NapiThrow(env, ERR_ANS_INNER_INVALID_PARAM, msg);
         return nullptr;
     }
     if (ParseGetLiveViewFilter(env, argv[0], filter) == nullptr) {
         ANS_LOGE("Parse filter from param failed.");
-        Common::NapiThrow(env, ERROR_PARAM_INVALID, PARAMETER_VERIFICATION_FAILED);
+        Common::NapiThrow(env, ERR_ANS_INNER_INVALID_PARAM, PARAMETER_VERIFICATION_FAILED);
         return nullptr;
     }
 
@@ -382,8 +459,9 @@ void AsyncGetLiveViewExecute(napi_env env, void *data)
 
     auto asyncLiveViewCallBackInfo = static_cast<AsyncLiveViewCallBackInfo *>(data);
     if (asyncLiveViewCallBackInfo) {
-        asyncLiveViewCallBackInfo->info.errorCode = NotificationHelper::GetActiveNotificationByFilter(
-            asyncLiveViewCallBackInfo->filter, asyncLiveViewCallBackInfo->notificationRequest);
+        asyncLiveViewCallBackInfo->info.errorCode =
+            AnsNotification::GetInstance()->GetActiveNotificationByFilter(
+                asyncLiveViewCallBackInfo->filter, asyncLiveViewCallBackInfo->notificationRequest);
     }
 }
 
@@ -429,7 +507,7 @@ napi_value NapiGetActiveNotificationByFilter(napi_env env, napi_callback_info in
     auto asyncLiveViewCallBackInfo = new (std::nothrow) AsyncLiveViewCallBackInfo {.env = env, .asyncWork = nullptr};
     if (asyncLiveViewCallBackInfo == nullptr) {
         ANS_LOGE("null asyncLiveViewCallBackInfo");
-        Common::NapiThrow(env, ERROR_PARAM_INVALID);
+        Common::NapiThrow(env, ERR_ANS_INNER_INVALID_PARAM);
         return Common::NapiGetUndefined(env);
     }
     napi_ref callback = nullptr;
@@ -437,7 +515,10 @@ napi_value NapiGetActiveNotificationByFilter(napi_env env, napi_callback_info in
         ANS_LOGE("null ParseGetLiveViewParams");
         delete asyncLiveViewCallBackInfo;
         asyncLiveViewCallBackInfo = nullptr;
-        Common::NapiThrow(env, ERROR_PARAM_INVALID);
+        Common::NapiThrow(env, ERR_ANS_INNER_INVALID_PARAM);
+        if (callback) {
+            napi_delete_reference(env, callback);
+        }
         return Common::NapiGetUndefined(env);
     }
     napi_value promise = nullptr;
@@ -445,16 +526,171 @@ napi_value NapiGetActiveNotificationByFilter(napi_env env, napi_callback_info in
 
     napi_value resourceName = nullptr;
     napi_create_string_latin1(env, "getActiveNotificationByFilter", NAPI_AUTO_LENGTH, &resourceName);
-    napi_create_async_work(env, nullptr, resourceName,
+    napi_status status = napi_create_async_work(env, nullptr, resourceName,
         AsyncGetLiveViewExecute, AsyncGetLiveViewComplete,
         (void *)asyncLiveViewCallBackInfo, &asyncLiveViewCallBackInfo->asyncWork);
+    if (status != napi_ok) {
+        ANS_LOGE("Create getActiveNotificationByFilter async work failed.");
+        asyncLiveViewCallBackInfo->info.errorCode = ERR_ANS_INNER_TASK_ERR;
+        Common::CreateReturnValue(env, asyncLiveViewCallBackInfo->info, Common::NapiGetNull(env));
+        bool isCallback = asyncLiveViewCallBackInfo->info.isCallback;
+        if (asyncLiveViewCallBackInfo->info.callback != nullptr) {
+            napi_delete_reference(env, asyncLiveViewCallBackInfo->info.callback);
+        }
+        delete asyncLiveViewCallBackInfo;
+        asyncLiveViewCallBackInfo = nullptr;
+        return isCallback ? Common::NapiGetNull(env) : promise;
+    }
 
-    bool isCallback = asyncLiveViewCallBackInfo->info.isCallback;
-    napi_queue_async_work_with_qos(env, asyncLiveViewCallBackInfo->asyncWork, napi_qos_user_initiated);
+    status = napi_queue_async_work_with_qos(env, asyncLiveViewCallBackInfo->asyncWork,
+        napi_qos_user_initiated);
+    if (status != napi_ok) {
+        ANS_LOGE("Queue getActiveNotificationByFilter async work failed.");
+        asyncLiveViewCallBackInfo->info.errorCode = ERR_ANS_INNER_TASK_ERR;
+        Common::CreateReturnValue(env, asyncLiveViewCallBackInfo->info, Common::NapiGetNull(env));
+        bool isCallback = asyncLiveViewCallBackInfo->info.isCallback;
+        if (asyncLiveViewCallBackInfo->info.callback != nullptr) {
+            napi_delete_reference(env, asyncLiveViewCallBackInfo->info.callback);
+        }
+        napi_delete_async_work(env, asyncLiveViewCallBackInfo->asyncWork);
+        delete asyncLiveViewCallBackInfo;
+        asyncLiveViewCallBackInfo = nullptr;
+        return isCallback ? Common::NapiGetNull(env) : promise;
+    }
 
-    if (isCallback) {
+    if (asyncLiveViewCallBackInfo->info.isCallback) {
         ANS_LOGD("null isCallback");
         return Common::NapiGetNull(env);
+    }
+
+    return promise;
+}
+
+void AsyncCompleteCallbackNapiGetActiveNotification(napi_env env, napi_status status, void *data)
+{
+    ANS_LOGD("called");
+    auto asynccallbackinfo = static_cast<AsyncGetActiveNotificationInfo *>(data);
+    if (!data) {
+        ANS_LOGE("Invalid async callback data.");
+        return;
+    }
+
+    napi_value result = nullptr;
+    if (asynccallbackinfo->info.errorCode != ERR_OK) {
+        result = Common::NapiGetNull(env);
+    } else if (asynccallbackinfo->notificationRequest == nullptr) {
+        asynccallbackinfo->info.errorCode = ERR_ANS_INNER_NOTIFICATION_NOT_EXISTS;
+        result = Common::NapiGetNull(env);
+    } else {
+        napi_create_object(env, &result);
+        if (!Common::SetNotificationRequest(env, asynccallbackinfo->notificationRequest, result)) {
+            result = Common::NapiGetNull(env);
+        }
+    }
+    Common::CreateReturnValue(env, asynccallbackinfo->info, result);
+    if (asynccallbackinfo->info.callback != nullptr) {
+        napi_delete_reference(env, asynccallbackinfo->info.callback);
+    }
+    napi_delete_async_work(env, asynccallbackinfo->asyncWork);
+    delete asynccallbackinfo;
+    asynccallbackinfo = nullptr;
+}
+
+bool ParseHashCodeParameter(napi_env env, napi_callback_info info, std::string &hashCode)
+{
+    size_t argc = ARGS_ONE;
+    napi_value argv[ARGS_ONE] = {nullptr};
+    if (napi_get_cb_info(env, info, &argc, argv, NULL, NULL) != napi_ok) {
+        ANS_LOGE("Failed to get callback info");
+        Common::NapiThrow(env, ERR_ANS_INNER_INVALID_PARAM);
+        return false;
+    }
+    if (argc < ARGS_ONE) {
+        ANS_LOGE("Wrong number of arguments");
+        Common::NapiThrow(env, ERR_ANS_INNER_INVALID_PARAM);
+        return false;
+    }
+    napi_valuetype valuetype = napi_undefined;
+    if (napi_typeof(env, argv[PARAM0], &valuetype) != napi_ok) {
+        ANS_LOGE("Failed to get argument type");
+        Common::NapiThrow(env, ERR_ANS_INNER_INVALID_PARAM);
+        return false;
+    }
+    if (valuetype != napi_string) {
+        ANS_LOGE("Wrong argument type. String expected.");
+        Common::NapiThrow(env, ERR_ANS_INNER_INVALID_PARAM);
+        return false;
+    }
+    char str[LONG_STR_MAX_SIZE] = {0};
+    size_t strLen = 0;
+    napi_get_value_string_utf8(env, argv[PARAM0], str, LONG_STR_MAX_SIZE - 1, &strLen);
+    hashCode = str;
+    return true;
+}
+
+napi_value HandleGetActiveNotificationAsyncWorkFailure(
+    napi_env env, AsyncGetActiveNotificationInfo *asynccallbackinfo, napi_value promise)
+{
+    asynccallbackinfo->info.errorCode = ERR_ANS_INNER_TASK_ERR;
+    Common::CreateReturnValue(env, asynccallbackinfo->info, Common::NapiGetNull(env));
+    if (asynccallbackinfo->info.callback != nullptr) {
+        napi_delete_reference(env, asynccallbackinfo->info.callback);
+    }
+    delete asynccallbackinfo;
+    return promise;
+}
+
+napi_value NapiGetActiveNotification(napi_env env, napi_callback_info info)
+{
+    ANS_LOGD("called");
+    std::string hashCode;
+    if (!ParseHashCodeParameter(env, info, hashCode)) {
+        return Common::NapiGetUndefined(env);
+    }
+
+    auto asynccallbackinfo = new (std::nothrow) AsyncGetActiveNotificationInfo {.env = env, .asyncWork = nullptr};
+    if (!asynccallbackinfo) {
+        ANS_LOGE("Create asynccallbackinfo failed.");
+        Common::NapiThrow(env, ERR_ANS_INNER_TASK_ERR);
+        return Common::NapiGetUndefined(env);
+    }
+    asynccallbackinfo->hashCode = hashCode;
+
+    napi_value promise = nullptr;
+    Common::PaddingCallbackPromiseInfo(env, nullptr, asynccallbackinfo->info, promise);
+
+    napi_value resourceName = nullptr;
+    napi_status status = napi_create_string_latin1(env, "getActiveNotification", NAPI_AUTO_LENGTH, &resourceName);
+    if (status != napi_ok) {
+        ANS_LOGE("Create resource name failed, status: %{public}d", status);
+        return HandleGetActiveNotificationAsyncWorkFailure(env, asynccallbackinfo, promise);
+    }
+    status = napi_create_async_work(
+        env,
+        nullptr,
+        resourceName,
+        [](napi_env env, void *data) {
+            ANS_LOGD("NapiGetActiveNotification work excute.");
+            auto asynccallbackinfo = static_cast<AsyncGetActiveNotificationInfo *>(data);
+            if (asynccallbackinfo) {
+                asynccallbackinfo->info.errorCode =
+                    AnsNotification::GetInstance()->GetNotificationRequestByHashCode(
+                        asynccallbackinfo->hashCode, asynccallbackinfo->notificationRequest);
+            }
+        },
+        AsyncCompleteCallbackNapiGetActiveNotification,
+        (void *)asynccallbackinfo,
+        &asynccallbackinfo->asyncWork);
+    if (status != napi_ok) {
+        ANS_LOGE("Create async work failed, status: %{public}d", status);
+        return HandleGetActiveNotificationAsyncWorkFailure(env, asynccallbackinfo, promise);
+    }
+
+    status = napi_queue_async_work_with_qos(env, asynccallbackinfo->asyncWork, napi_qos_user_initiated);
+    if (status != napi_ok) {
+        ANS_LOGE("Queue async work failed, status: %{public}d", status);
+        napi_delete_async_work(env, asynccallbackinfo->asyncWork);
+        return HandleGetActiveNotificationAsyncWorkFailure(env, asynccallbackinfo, promise);
     }
 
     return promise;

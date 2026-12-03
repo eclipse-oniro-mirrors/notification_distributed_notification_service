@@ -19,6 +19,7 @@
 #include "aes_gcm_helper.h"
 #include "nlohmann/json.hpp"
 #include "notification_content.h"
+#include "openssl/crypto.h"
 
 namespace OHOS::Notification::Domain {
 static bool UpdateContentByJsonObject(nlohmann::json &jsonObject, const std::string &wantAgent)
@@ -40,13 +41,8 @@ static bool UpdateContentByJsonObject(nlohmann::json &jsonObject, const std::str
     }
 
     auto contentType = contentObj.at("contentType");
-    if (!contentType.is_number_integer()) {
-        ANS_LOGE("ContentType is not integer");
-        return false;
-    }
-
-    if (static_cast<NotificationContent::Type>(contentType.get<int32_t>()) !=
-        NotificationContent::Type::LIVE_VIEW) {
+    if (!contentType.is_number() ||
+        contentType.get<int64_t>() != static_cast<int64_t>(NotificationContent::Type::LIVE_VIEW)) {
         ANS_LOGE("ContentType is not live view");
         return false;
     }
@@ -57,7 +53,7 @@ static bool UpdateContentByJsonObject(nlohmann::json &jsonObject, const std::str
     }
 
     auto liveviewObj = contentObj.at("content");
-    if (liveviewObj.is_null()) {
+    if (liveviewObj.is_null() || !liveviewObj.is_object()) {
         ANS_LOGE("Cannot convert liveview content from JSON");
         return false;
     }
@@ -78,10 +74,21 @@ static bool UpdateRequestByJsonObject(nlohmann::json &jsonObject)
         return false;
     }
 
-    if (!jsonObject.contains("actionButtons") || jsonObject.at("actionButtons").empty() ||
-        !jsonObject.at("actionButtons").is_array()) {
-        ANS_LOGW("Invalid or missing action button json");
+    // A live view published without any action button stores an empty actionButtons array
+    // (the request writer always serializes the field). Such a record carries no extension
+    // wantAgent in actionButtons[0] and is already compatible with the new format,
+    // so keep it as is instead of treating it as corrupt data.
+    if (!jsonObject.contains("actionButtons")) {
+        ANS_LOGI("Live view without actionButtons, keep the record without migration");
+        return true;
+    }
+    if (!jsonObject.at("actionButtons").is_array()) {
+        ANS_LOGW("Invalid action button json type");
         return false;
+    }
+    if (jsonObject.at("actionButtons").empty()) {
+        ANS_LOGI("Live view with empty actionButtons, keep the record without migration");
+        return true;
     }
 
     nlohmann::json extentionWantAgent;
@@ -115,15 +122,33 @@ bool OnRdbUpgradeLiveviewMigrate(const std::string &oldValue, std::string &newVa
 {
     // Decrypt the value
     std::string decryptedValue;
-    AesGcmHelper::Decrypt(decryptedValue, oldValue);
-    // Parse JSON
-    nlohmann::json jsonObject = nlohmann::json::parse(decryptedValue);
-    if (!UpdateRequestByJsonObject(jsonObject)) {
-        ANS_LOGE("UpdateRequestByJsonObject failed");
+    int32_t ret = AesGcmHelper::Decrypt(decryptedValue, oldValue);
+    if (ret != ERR_OK) {
+        ANS_LOGE("Decrypt failed");
         return false;
     }
-    // Encrypt the updated value
-    AesGcmHelper::Encrypt(jsonObject.dump(), newValue);
-    return true; // Indicate successful migration
+    bool migrateResult = false;
+    do {
+        // Parse JSON
+        if (decryptedValue.empty() || !nlohmann::json::accept(decryptedValue)) {
+            ANS_LOGE("Invalid json");
+            break;
+        }
+        nlohmann::json jsonObject = nlohmann::json::parse(decryptedValue, nullptr, false);
+        if (!UpdateRequestByJsonObject(jsonObject)) {
+            ANS_LOGE("UpdateRequestByJsonObject failed");
+            break;
+        }
+        // Encrypt the updated value
+        int32_t encryptRet = AesGcmHelper::Encrypt(
+            jsonObject.dump(-1, ' ', false, nlohmann::json::error_handler_t::replace), newValue);
+        if (encryptRet != ERR_OK) {
+            ANS_LOGE("Encrypt failed");
+            break;
+        }
+        migrateResult = true; // Indicate successful migration
+    } while (0);
+    OPENSSL_cleanse(decryptedValue.data(), decryptedValue.size());
+    return migrateResult;
 }
 }

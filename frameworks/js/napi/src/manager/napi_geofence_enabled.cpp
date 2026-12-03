@@ -15,9 +15,12 @@
 
 #include "napi_geofence_enabled.h"
 
+#include "ans_service_errors.h"
 #include "ans_inner_errors.h"
+#include "ans_notification.h"
 namespace OHOS {
 namespace NotificationNapi {
+using OHOS::Notification::AnsNotification;
 namespace {
 constexpr size_t ARGC_ZERO = 0;
 constexpr size_t ARGC_ONE = 1;
@@ -31,7 +34,7 @@ napi_value ParseParameters(const napi_env &env, const napi_callback_info &info, 
     NAPI_CALL(env, napi_get_cb_info(env, info, &argc, argv, &thisVar, NULL));
     if (argc != ARGC_ONE) {
         ANS_LOGE("Wrong number of arguments.");
-        Common::NapiThrow(env, ERROR_PARAM_INVALID, MANDATORY_PARAMETER_ARE_LEFT_UNSPECIFIED);
+        Common::NapiThrow(env, ERR_ANS_INNER_INVALID_PARAM, MANDATORY_PARAMETER_ARE_LEFT_UNSPECIFIED);
         return nullptr;
     }
     // argv[0]: boolean
@@ -40,10 +43,14 @@ napi_value ParseParameters(const napi_env &env, const napi_callback_info &info, 
     if (valuetype != napi_boolean) {
         ANS_LOGE("Wrong argument type. Bool expected.");
         std::string msg = "Incorrect parameter types.The type of enabled must be boolean.";
-        Common::NapiThrow(env, ERROR_PARAM_INVALID, msg);
+        Common::NapiThrow(env, ERR_ANS_INNER_INVALID_PARAM, msg);
         return nullptr;
     }
-    napi_get_value_bool(env, argv[PARAM0], &enabled);
+    if (napi_get_value_bool(env, argv[PARAM0], &enabled) != napi_ok) {
+        ANS_LOGE("Failed to parse the parameter as boolean, function: %{public}s, field: %{public}s",
+            __FUNCTION__, "enabled");
+        return nullptr;
+    }
     return Common::NapiGetNull(env);
 }
 
@@ -104,7 +111,7 @@ napi_value NapiSetGeofenceEnabled(napi_env env, napi_callback_info info)
     AsyncCallbackGeofenceEnabled *asynccallbackinfo =
         new (std::nothrow) AsyncCallbackGeofenceEnabled {.env = env, .asyncWork = nullptr, .enabled = enabled};
     if (!asynccallbackinfo) {
-        Common::NapiThrow(env, ERROR_INTERNAL_ERROR);
+        Common::NapiThrow(env, ERR_ANS_INNER_TASK_ERR);
         return Common::JSParaError(env, nullptr);
     }
     napi_value promise = nullptr;
@@ -113,7 +120,7 @@ napi_value NapiSetGeofenceEnabled(napi_env env, napi_callback_info info)
     napi_value resourceName = nullptr;
     napi_create_string_latin1(env, "setGeofenceEnabled", NAPI_AUTO_LENGTH, &resourceName);
     // Asynchronous function call
-    napi_create_async_work(env,
+    napi_status status = napi_create_async_work(env,
         nullptr,
         resourceName,
         [](napi_env env, void *data) {
@@ -121,16 +128,34 @@ napi_value NapiSetGeofenceEnabled(napi_env env, napi_callback_info info)
             AsyncCallbackGeofenceEnabled *asynccallbackinfo =
                 static_cast<AsyncCallbackGeofenceEnabled *>(data);
             if (asynccallbackinfo) {
-                asynccallbackinfo->info.errorCode = NotificationHelper::SetGeofenceEnabled(
-                    asynccallbackinfo->enabled);
-                ANS_LOGI("SetGeofenceEnabled errorCode=%{public}d", asynccallbackinfo->info.errorCode);
+                asynccallbackinfo->info.errorCode =
+                    AnsNotification::GetInstance()->SetGeofenceEnabled(
+                        asynccallbackinfo->enabled);
+                ANS_LOGI("SetGeofenceEnabled errorCode=%{public}u", asynccallbackinfo->info.errorCode);
             }
         },
         AsyncCompleteCallbackNapiSetGeofenceEnabled,
         (void *)asynccallbackinfo,
         &asynccallbackinfo->asyncWork);
+    if (status != napi_ok) {
+        ANS_LOGE("Create setGeofenceEnabled async work failed.");
+        asynccallbackinfo->info.errorCode = ERR_ANS_INNER_TASK_ERR;
+        Common::CreateReturnValue(env, asynccallbackinfo->info, Common::NapiGetNull(env));
+        delete asynccallbackinfo;
+        asynccallbackinfo = nullptr;
+        return promise;
+    }
 
-    napi_queue_async_work_with_qos(env, asynccallbackinfo->asyncWork, napi_qos_user_initiated);
+    status = napi_queue_async_work_with_qos(env, asynccallbackinfo->asyncWork, napi_qos_user_initiated);
+    if (status != napi_ok) {
+        ANS_LOGE("Queue setGeofenceEnabled async work failed.");
+        asynccallbackinfo->info.errorCode = ERR_ANS_INNER_TASK_ERR;
+        Common::CreateReturnValue(env, asynccallbackinfo->info, Common::NapiGetNull(env));
+        napi_delete_async_work(env, asynccallbackinfo->asyncWork);
+        delete asynccallbackinfo;
+        asynccallbackinfo = nullptr;
+        return promise;
+    }
 
     return promise;
 }
@@ -140,7 +165,7 @@ napi_value NapiIsGeofenceEnabled(napi_env env, napi_callback_info info)
     AsyncCallbackGeofenceEnabled *asynccallbackinfo =
         new (std::nothrow) AsyncCallbackGeofenceEnabled {.env = env, .asyncWork = nullptr, .enabled = false};
     if (!asynccallbackinfo) {
-        Common::NapiThrow(env, ERROR_INTERNAL_ERROR);
+        Common::NapiThrow(env, ERR_ANS_INNER_TASK_ERR);
         return Common::JSParaError(env, nullptr);
     }
     napi_value promise = nullptr;
@@ -149,7 +174,7 @@ napi_value NapiIsGeofenceEnabled(napi_env env, napi_callback_info info)
     napi_value resourceName = nullptr;
     napi_create_string_latin1(env, "isGeofenceEnabled", NAPI_AUTO_LENGTH, &resourceName);
     // Asynchronous function call
-    napi_create_async_work(env,
+    napi_status status = napi_create_async_work(env,
         nullptr,
         resourceName,
         [](napi_env env, void *data) {
@@ -157,16 +182,34 @@ napi_value NapiIsGeofenceEnabled(napi_env env, napi_callback_info info)
             AsyncCallbackGeofenceEnabled *asynccallbackinfo =
                 static_cast<AsyncCallbackGeofenceEnabled *>(data);
             if (asynccallbackinfo) {
-                asynccallbackinfo->info.errorCode = NotificationHelper::IsGeofenceEnabled(
-                    asynccallbackinfo->enabled);
+                asynccallbackinfo->info.errorCode =
+                    AnsNotification::GetInstance()->IsGeofenceEnabled(
+                        asynccallbackinfo->enabled);
                 ANS_LOGI("IsGeofenceEnabled enabled=%{public}d", asynccallbackinfo->enabled);
             }
         },
         AsyncCompleteCallbackNapiIsGeofenceEnabled,
         (void *)asynccallbackinfo,
         &asynccallbackinfo->asyncWork);
+    if (status != napi_ok) {
+        ANS_LOGE("Create isGeofenceEnabled async work failed.");
+        asynccallbackinfo->info.errorCode = ERR_ANS_INNER_TASK_ERR;
+        Common::CreateReturnValue(env, asynccallbackinfo->info, Common::NapiGetNull(env));
+        delete asynccallbackinfo;
+        asynccallbackinfo = nullptr;
+        return promise;
+    }
 
-    napi_queue_async_work_with_qos(env, asynccallbackinfo->asyncWork, napi_qos_user_initiated);
+    status = napi_queue_async_work_with_qos(env, asynccallbackinfo->asyncWork, napi_qos_user_initiated);
+    if (status != napi_ok) {
+        ANS_LOGE("Queue isGeofenceEnabled async work failed.");
+        asynccallbackinfo->info.errorCode = ERR_ANS_INNER_TASK_ERR;
+        Common::CreateReturnValue(env, asynccallbackinfo->info, Common::NapiGetNull(env));
+        napi_delete_async_work(env, asynccallbackinfo->asyncWork);
+        delete asynccallbackinfo;
+        asynccallbackinfo = nullptr;
+        return promise;
+    }
 
     return promise;
 }

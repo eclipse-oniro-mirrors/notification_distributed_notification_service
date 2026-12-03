@@ -37,13 +37,11 @@ ReminderRequestCalendar::ReminderRequestCalendar(const tm &dateTime, const std::
     SetRepeatDaysOfWeek(true, daysOfWeek);
     SetSnoozeTimes(DEFAULT_SNOOZE_TIMES);
 
-    // 2. should SetNextTriggerTime() after constructor
     InitDateTime(dateTime);
 }
 
 ReminderRequestCalendar::ReminderRequestCalendar(const ReminderRequestCalendar &other) : ReminderRequest(other)
 {
-    dateTime_ = other.dateTime_;
     firstDesignateYear_ = other.firstDesignateYear_;
     firstDesignateMonth_ = other.firstDesignateMonth_;
     firstDesignateDay_ = other.firstDesignateDay_;
@@ -193,28 +191,6 @@ bool ReminderRequestCalendar::InitTriggerTime()
     return true;
 }
 
-bool ReminderRequestCalendar::SetNextTriggerTime()
-{
-    hour_ = static_cast<uint8_t>(dateTime_.tm_hour);
-    minute_ = static_cast<uint8_t>(dateTime_.tm_min);
-    uint64_t nextTriggerTime = INVALID_LONG_LONG_VALUE;
-    if ((nextTriggerTime = GetNextTriggerTime()) != INVALID_LONG_LONG_VALUE) {
-        time_t target = static_cast<time_t>(nextTriggerTime / MILLI_SECONDS);
-        (void)localtime_r(&target, &dateTime_);
-    } else {
-        ANSR_LOGW("Not exist next trigger time, please check the param of ReminderRequestCalendar constructor.");
-        return false;
-    }
-
-    // set the time information (used to transfer to proxy service) which is decided to trigger firstly.
-    year_ = static_cast<uint16_t>(GetActualTime(TimeTransferType::YEAR, dateTime_.tm_year));
-    month_ = static_cast<uint8_t>(GetActualTime(TimeTransferType::MONTH, dateTime_.tm_mon));
-    day_ = static_cast<uint8_t>(dateTime_.tm_mday);
-    second_ = 0;
-    SetTriggerTimeInMilli(nextTriggerTime);
-    return true;
-}
-
 uint8_t ReminderRequestCalendar::GetDaysOfMonth(const uint16_t &year, const uint8_t &month)
 {
     uint8_t days;
@@ -225,43 +201,6 @@ uint8_t ReminderRequestCalendar::GetDaysOfMonth(const uint16_t &year, const uint
         days = DAY_ARRAY[month - 1];
     }
     return days;
-}
-
-uint8_t ReminderRequestCalendar::GetNextDay(
-    const uint16_t &settedYear, const uint8_t &settedMonth, const tm &now, const tm &target) const
-{
-    uint32_t repeatDayTmp = repeatDay_;
-    uint8_t daysOfSpecialMonth = GetDaysOfMonth(settedYear, settedMonth);
-    uint8_t setDayTmp = INVALID_U8_VALUE;
-    for (uint8_t i = 1; i <= daysOfSpecialMonth; i++) {
-        if ((repeatDayTmp & (1 << (i - 1))) > 0) {
-            struct tm setTime;
-            setTime.tm_year = GetCTime(TimeTransferType::YEAR, settedYear);
-            setTime.tm_mon = GetCTime(TimeTransferType::MONTH, settedMonth);
-            setTime.tm_mday = static_cast<int>(i);
-            setTime.tm_hour = target.tm_hour;
-            setTime.tm_min = target.tm_min;
-            setTime.tm_sec = target.tm_sec;
-            setTime.tm_isdst = -1;
-
-            struct tm nowTime;
-            nowTime.tm_year = now.tm_year;
-            nowTime.tm_mon = now.tm_mon;
-            nowTime.tm_mday = now.tm_mday;
-            nowTime.tm_hour = now.tm_hour;
-            nowTime.tm_min = now.tm_min;
-            nowTime.tm_sec = now.tm_sec;
-            nowTime.tm_isdst = -1;
-
-            if (mktime(&nowTime) >= mktime(&setTime)) {
-                continue;
-            } else {
-                setDayTmp = i;
-                return setDayTmp;
-            }
-        }
-    }
-    return setDayTmp;
 }
 
 bool ReminderRequestCalendar::CheckCalenderIsExpired(const uint64_t now)
@@ -288,6 +227,11 @@ bool ReminderRequestCalendar::OnDateTimeChange()
         return false;
     }
     if (startDateTime_ == endDateTime_) {
+        if (IsInExcludeDate()) {
+            uint64_t triggerTime = GetNextTriggerTime(true);
+            SetTriggerTimeInMilli(triggerTime);
+            return false;
+        }
         return ReminderRequest::OnDateTimeChange();
     }
     uint64_t now = GetNowInstantMilli();
@@ -302,6 +246,22 @@ bool ReminderRequestCalendar::OnDateTimeChange()
         SetTriggerTimeInMilli(triggerTime);
         return false;
     }
+}
+
+bool ReminderRequestCalendar::OnTimeZoneChange()
+{
+    if (GetTimeZoneType() == TimeZoneType::FIXED_TIME_ZONE) {
+        time_t t = static_cast<time_t>(GetTriggerTimeInMilli() / MILLI_SECONDS);
+        struct tm dateTime;
+        (void)localtime_r(&t, &dateTime);
+        year_ = static_cast<uint16_t>(GetActualTime(TimeTransferType::YEAR, dateTime.tm_year));
+        month_ = static_cast<uint8_t>(GetActualTime(TimeTransferType::MONTH, dateTime.tm_mon));
+        day_ = static_cast<uint8_t>(dateTime.tm_mday);
+        hour_ = static_cast<uint8_t>(dateTime.tm_hour);
+        minute_ = static_cast<uint8_t>(dateTime.tm_min);
+        second_ = static_cast<uint8_t>(dateTime.tm_sec);
+    }
+    return ReminderRequest::OnTimeZoneChange();
 }
 
 bool ReminderRequestCalendar::IsRepeat() const
@@ -398,7 +358,7 @@ uint64_t ReminderRequestCalendar::GetNextTriggerTime(const bool updateLast)
     const time_t target = mktime(&tarTime);
     ANSR_LOGD("Now time is: %{public}s", GetDateTimeInfo(now).c_str());
     if (repeatMonth_ > 0 && repeatDay_ > 0) {
-        triggerTimeInMilli = GetNextTriggerTimeAsRepeatReminder(nowTime, tarTime);
+        triggerTimeInMilli = GetNextTriggerTimeAsRepeatReminder(static_cast<int64_t>(now), nowTime, tarTime);
         startDateTime_ = triggerTimeInMilli;
         endDateTime_ = triggerTimeInMilli + durationTime_;
     } else if (repeatDaysOfWeek_ > 0 && (target <= now)) {
@@ -429,35 +389,58 @@ uint64_t ReminderRequestCalendar::GetNextTriggerTime(const bool updateLast)
     return triggerTimeInMilli;
 }
 
-uint64_t ReminderRequestCalendar::GetNextTriggerTimeAsRepeatReminder(const tm &nowTime, const tm &tarTime) const
+uint64_t ReminderRequestCalendar::GetNextTriggerTimeAsRepeatReminder(int64_t nowTimeInSecond, const tm &nowTime,
+    const tm &tarTime) const
 {
-    uint64_t triggerTimeInMilli = INVALID_LONG_LONG_VALUE;
-    uint16_t setYear = static_cast<uint16_t>(GetActualTime(TimeTransferType::YEAR, nowTime.tm_year));
-    uint8_t setMonth = INVALID_U8_VALUE;
-    uint8_t setDay = INVALID_U8_VALUE;
-    uint8_t beginMonth = static_cast<uint8_t>(GetActualTime(TimeTransferType::MONTH, nowTime.tm_mon));
-    uint8_t count = 1;
-    uint16_t repeatMonthTmp = repeatMonth_;
-    for (uint8_t i = beginMonth; i < (MAX_MONTHS_OF_YEAR + beginMonth + 1); i++) {
-        if ((repeatMonthTmp & (1 << ((i - 1) % MAX_MONTHS_OF_YEAR))) > 0) {
-            setMonth = (i % MAX_MONTHS_OF_YEAR);
-            setMonth = setMonth == 0 ? DECEMBER : setMonth;
-            if (count != 1) {
-                setYear = setMonth <= beginMonth ? setYear + 1 : setYear;
+    uint64_t nowMilli = static_cast<uint64_t>(nowTimeInSecond) * MILLI_SECONDS;
+    if (GetTriggerTimeInMilli() > nowMilli) {
+        return GetTriggerTimeInMilli();
+    }
+
+    int32_t baseYear = GetActualTime(TimeTransferType::YEAR, nowTime.tm_year);
+    int32_t baseMonth = GetActualTime(TimeTransferType::MONTH, nowTime.tm_mon);
+    int32_t baseDay = nowTime.tm_mday;
+    std::vector<uint8_t> repeatDays = GetRepeatDays();
+    if (repeatDays.empty()) {
+        return INVALID_LONG_LONG_VALUE;
+    }
+    constexpr int32_t MAX_SCAN_MONTHS = 5 * MAX_MONTHS_OF_YEAR;
+    int32_t baseAbsMonth = baseYear * MAX_MONTHS_OF_YEAR + (baseMonth - 1);
+    for (int32_t mIdx = 0; mIdx < MAX_SCAN_MONTHS; mIdx++) {
+        int32_t absMonth = baseAbsMonth + mIdx;
+        int32_t year = absMonth / MAX_MONTHS_OF_YEAR;
+        uint8_t month = static_cast<uint8_t>((absMonth % MAX_MONTHS_OF_YEAR) + 1);
+        if (!IsRepeatMonth(month)) {
+            continue;
+        }
+        uint8_t daysInMonth = GetDaysOfMonth(static_cast<uint16_t>(year), month);
+        uint8_t startDay = (mIdx == 0) ? static_cast<uint8_t>(baseDay) : 1;
+        for (uint8_t day : repeatDays) {
+            if (day < startDay || day > daysInMonth) {
+                continue;
             }
-            setDay = GetNextDay(setYear, setMonth, nowTime, tarTime);
+            struct tm candidate = {};
+            candidate.tm_year = GetCTime(TimeTransferType::YEAR, year);
+            candidate.tm_mon = GetCTime(TimeTransferType::MONTH, month);
+            candidate.tm_mday = day;
+            candidate.tm_hour = tarTime.tm_hour;
+            candidate.tm_min = tarTime.tm_min;
+            candidate.tm_sec = second_;
+            candidate.tm_isdst = -1;
+            time_t candidateT = mktime(&candidate);
+            if (candidateT == -1) {
+                continue;
+            }
+            uint64_t candidateMilli = ReminderRequest::GetDurationSinceEpochInMilli(candidateT);
+            if (candidateMilli > nowMilli && candidateMilli > startDateTime_) {
+                ANSR_LOGD("Next calendar time: %{public}d-%{public}d-%{public}d %{public}d:%{public}d",
+                    year, month, day, tarTime.tm_hour, tarTime.tm_min);
+                return candidateMilli;
+            }
         }
-        if (setDay != INVALID_U8_VALUE) {
-            break;
-        }
-        count++;
     }
-    if ((triggerTimeInMilli = GetTimeInstantMilli(setYear, setMonth, setDay, hour_, minute_, second_))
-        != INVALID_LONG_LONG_VALUE) {
-        ANSR_LOGD("Next calendar time:%{public}hu/%{public}hhu/%{public}hhu %{public}hhu:%{public}hhu:%{public}hhu",
-            setYear, setMonth, setDay, hour_, minute_, second_);
-    }
-    return triggerTimeInMilli;
+    ANSR_LOGW("No valid next trigger time found within scan range.");
+    return INVALID_LONG_LONG_VALUE;
 }
 
 uint64_t ReminderRequestCalendar::GetTimeInstantMilli(
@@ -482,27 +465,8 @@ uint64_t ReminderRequestCalendar::GetTimeInstantMilli(
     return ReminderRequest::GetDurationSinceEpochInMilli(target);
 }
 
-void ReminderRequestCalendar::InitDateTime()
-{
-    dateTime_.tm_year = GetCTime(TimeTransferType::YEAR, year_);
-    dateTime_.tm_mon = GetCTime(TimeTransferType::MONTH, month_);
-    dateTime_.tm_mday = static_cast<int>(day_);
-    dateTime_.tm_hour = static_cast<int>(hour_);
-    dateTime_.tm_min = static_cast<int>(minute_);
-    dateTime_.tm_sec = static_cast<int>(second_);
-    dateTime_.tm_isdst = -1;
-}
-
 void ReminderRequestCalendar::InitDateTime(const tm &dateTime)
 {
-    dateTime_.tm_year = dateTime.tm_year;
-    dateTime_.tm_mon = dateTime.tm_mon;
-    dateTime_.tm_mday = dateTime.tm_mday;
-    dateTime_.tm_hour = dateTime.tm_hour;
-    dateTime_.tm_min = dateTime.tm_min;
-    dateTime_.tm_sec = dateTime.tm_sec;
-    dateTime_.tm_isdst = -1;
-
     year_ = static_cast<uint16_t>(GetActualTime(TimeTransferType::YEAR, dateTime.tm_year));
     month_ = static_cast<uint8_t>(GetActualTime(TimeTransferType::MONTH, dateTime.tm_mon));
     day_ = static_cast<uint8_t>(dateTime.tm_mday);
@@ -510,7 +474,8 @@ void ReminderRequestCalendar::InitDateTime(const tm &dateTime)
     minute_ = static_cast<uint8_t>(dateTime.tm_min);
     second_ = static_cast<uint8_t>(dateTime.tm_sec);
 
-    time_t time = mktime(&dateTime_);
+    struct tm dateTimeCopy = dateTime;
+    time_t time = mktime(&dateTimeCopy);
     if (time == -1) {
         startDateTime_ = 0;
     } else {
@@ -730,8 +695,6 @@ bool ReminderRequestCalendar::ReadFromParcel(Parcel &parcel)
         READ_UINT64_RETURN_FALSE_LOG(parcel, startDateTime_, "startDateTime");
         READ_UINT64_RETURN_FALSE_LOG(parcel, endDateTime_, "endDateTime");
         READ_UINT64_RETURN_FALSE_LOG(parcel, lastStartDateTime_, "lastStartDateTime");
-
-        InitDateTime();
 
         READ_UINT16_RETURN_FALSE_LOG(parcel, firstDesignateYear_, "firstDesignateYear");
         READ_UINT8_RETURN_FALSE_LOG(parcel, firstDesignateMonth_, "firstDesignateMonth");

@@ -15,6 +15,7 @@
 
 #include "distributed_subscriber.h"
 
+#include "ans_service_errors.h"
 #include "ans_log_wrapper.h"
 #include "distributed_service.h"
 #include "notification_config_parse.h"
@@ -75,14 +76,14 @@ void DistribuedSubscriber::OnConsumed(const std::shared_ptr<Notification> &reque
     if (localDevice_.deviceType_ != DistributedHardware::DmDeviceType::DEVICE_TYPE_PHONE) {
         ANS_LOGI("No need consumed notification %{public}d %{public}s.",
             localDevice_.deviceType_, StringAnonymous(localDevice_.deviceId_).c_str());
-        ANS_LOGI("Dans OnConsumed %{public}s.", request->Dump().c_str());
+        return;
+    }
+    if (request == nullptr || request->GetNotificationRequestPoint() == nullptr) {
+        ANS_LOGE("Dans OnConsumed invalid notification request");
         return;
     }
     if (peerDevice_.deviceType_ == DistributedHardware::DmDeviceType::DEVICE_TYPE_WATCH) {
         DistributedService::GetInstance().OnConsumed(request, peerDevice_);
-        return;
-    }
-    if (request == nullptr || request->GetNotificationRequestPoint() == nullptr) {
         return;
     }
     auto requestPoint = request->GetNotificationRequestPoint();
@@ -156,14 +157,19 @@ bool DistribuedSubscriber::IsDistributedRemoveReason(const int32_t deleteReason)
 
 ErrCode DistribuedSubscriber::OnOperationResponse(const std::shared_ptr<NotificationOperationInfo> &operationInfo)
 {
+    if (operationInfo == nullptr) {
+        ANS_LOGE("Invalid operationInfo.");
+        return ERR_ANS_INNER_INVALID_PARAM;
+    }
     DistributedDeviceInfo operRespDevice;
-    DistributedDeviceService::GetInstance().GetDeviceInfoByUdid(operationInfo->GetNotificationUdid(), operRespDevice);
+    DistributedDeviceService::GetInstance().GetDeviceInfoByUdid(
+        operationInfo->GetNotificationUdid(), operRespDevice);
     ANS_LOGI("Subscriber on response %{public}d %{public}s %{public}d %{public}s, OperRespDeviceId: %{public}s.",
         peerDevice_.deviceType_, StringAnonymous(peerDevice_.deviceId_).c_str(), localDevice_.deviceType_,
         StringAnonymous(localDevice_.deviceId_).c_str(), StringAnonymous(operRespDevice.deviceId_).c_str());
     if (localDevice_.deviceType_ != DistributedHardware::DmDeviceType::DEVICE_TYPE_WATCH &&
         operRespDevice.deviceId_.compare(peerDevice_.deviceId_) != 0) {
-        return ERR_ANS_DISTRIBUTED_OPERATION_FAILED;
+        return ERR_ANS_INNER_DISTRIBUTED_OPERATION_FAILED;
     }
     return DistributedService::GetInstance().OnOperationResponse(operationInfo, peerDevice_);
 }

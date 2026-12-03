@@ -27,7 +27,7 @@ NotificationExtensionSubscriptionInfo::NotificationExtensionSubscriptionInfo(
 
 NotificationExtensionSubscriptionInfo::NotificationExtensionSubscriptionInfo(
     const NotificationExtensionSubscriptionInfo& info)
-    : addr_(info.addr_), isHfp_(info.isHfp_), type_(info.type_)
+    : addr_(info.addr_), type_(info.type_), priorityStrategy_(info.priorityStrategy_)
 {}
 
 NotificationExtensionSubscriptionInfo::~NotificationExtensionSubscriptionInfo()
@@ -43,16 +43,6 @@ void NotificationExtensionSubscriptionInfo::SetAddr(const std::string& addr)
     addr_ = addr;
 }
 
-bool NotificationExtensionSubscriptionInfo::IsHfp() const
-{
-    return isHfp_;
-}
-
-void NotificationExtensionSubscriptionInfo::SetHfp(const bool& hfp)
-{
-    isHfp_ = hfp;
-}
-
 NotificationConstant::SubscribeType NotificationExtensionSubscriptionInfo::GetType() const
 {
     return type_;
@@ -63,11 +53,22 @@ void NotificationExtensionSubscriptionInfo::SetType(const NotificationConstant::
     type_ = type;
 }
 
+int32_t NotificationExtensionSubscriptionInfo::GetPriorityStrategy() const
+{
+    return priorityStrategy_;
+}
+
+void NotificationExtensionSubscriptionInfo::SetPriorityStrategy(int32_t priorityStrategy)
+{
+    priorityStrategy_ = priorityStrategy;
+}
+
 std::string NotificationExtensionSubscriptionInfo::Dump()
 {
     return "NotificationExtensionSubscriptionInfo{ "
             "addr = " + addr_ +
             ", type = " + std::to_string(static_cast<int32_t>(type_)) +
+            ", priorityStrategy = " + std::to_string(priorityStrategy_) +
             " }";
 }
 
@@ -112,8 +113,8 @@ bool NotificationExtensionSubscriptionInfo::ReadFromParcel(Parcel& parcel)
 bool NotificationExtensionSubscriptionInfo::ToJson(nlohmann::json& jsonObject) const
 {
     jsonObject["addr"] = addr_;
-    jsonObject["isHfp"] = isHfp_;
     jsonObject["type"] = static_cast<int32_t>(type_);
+    jsonObject["priorityStrategy"] = priorityStrategy_;
 
     return true;
 }
@@ -137,13 +138,13 @@ NotificationExtensionSubscriptionInfo* NotificationExtensionSubscriptionInfo::Fr
         pDistributedBundleOption->addr_ = jsonObject.at("addr").get<std::string>();
     }
 
-    if (jsonObject.find("isHfp") != jsonEnd && jsonObject.at("isHfp").is_boolean()) {
-        pDistributedBundleOption->isHfp_ = jsonObject.at("isHfp").get<bool>();
-    }
-
     if (jsonObject.find("type") != jsonEnd && jsonObject.at("type").is_number_integer()) {
         auto typeValue  = jsonObject.at("type").get<int32_t>();
         pDistributedBundleOption->type_ = static_cast<NotificationConstant::SubscribeType>(typeValue);
+    }
+
+    if (jsonObject.find("priorityStrategy") != jsonEnd && jsonObject.at("priorityStrategy").is_number_integer()) {
+        pDistributedBundleOption->priorityStrategy_ = jsonObject.at("priorityStrategy").get<int32_t>();
     }
 
     return pDistributedBundleOption;

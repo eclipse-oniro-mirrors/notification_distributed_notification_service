@@ -19,6 +19,10 @@ export interface VoiceContentOptions {
   enabled?: boolean;
 }
 
+export interface PictureOptions {
+  preparseLiveViewPicList?: Array<string>;
+}
+
 export interface NotificationSubscribeInfo {
     bundleNames?: Array<string>;
     userId?: int;
@@ -26,6 +30,9 @@ export interface NotificationSubscribeInfo {
     filterLimit?: long;
     slotTypes?: Array<notificationManager.SlotType>;
     voiceContentOptions?: VoiceContentOptions;
+    pictureOptions?: PictureOptions;
+    enableClassification?: boolean;
+    needSilentReplayOnSubscribe?: boolean;
 }
 
 class NotificationSubscribeInfoInner implements NotificationSubscribeInfo {
@@ -35,4 +42,7 @@ class NotificationSubscribeInfoInner implements NotificationSubscribeInfo {
     public filterLimit?: long;
     public slotTypes?: Array<notificationManager.SlotType>;
     public voiceContentOptions?: VoiceContentOptions;
+    public pictureOptions?: PictureOptions;
+    public enableClassification?: boolean;
+    public needSilentReplayOnSubscribe?: boolean;
 }

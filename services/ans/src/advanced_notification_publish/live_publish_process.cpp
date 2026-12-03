@@ -14,6 +14,7 @@
  */
 
 #include "live_publish_process.h"
+#include "ans_service_errors.h"
 
 #include "access_token_helper.h"
 #include "advanced_notification_service.h"
@@ -50,7 +51,7 @@ AnsStatus LivePublishProcess::PublishPreWork(const sptr<NotificationRequest> &re
 {
     HaMetaMessage message = HaMetaMessage(EventSceneId::SCENE_1, EventBranchId::BRANCH_1);
     if (!CheckLocalLiveViewAllowed(request, isUpdateByOwnerAllowed)) {
-        return AnsStatus(ERR_ANS_NON_SYSTEM_APP, "CheckLocalLiveViewAllowed is false",
+        return AnsStatus(ERR_ANS_INNER_NON_SYSTEM_APP, "CheckLocalLiveViewAllowed is false",
             EventSceneId::SCENE_1, EventBranchId::BRANCH_1);
     }
 
@@ -84,6 +85,16 @@ AnsStatus LivePublishProcess::PublishNotificationByApp(const sptr<NotificationRe
         request->SetInProgress(false);
     }
 
+    if (request->IsInProgress() && AccessTokenHelper::IsSystemApp()) {
+        std::string bundleName = GetClientBundleName();
+        HaMetaMessage message = HaMetaMessage(EventSceneId::SCENE_37, EventBranchId::BRANCH_0)
+            .SlotType(static_cast<int32_t>(request->GetSlotType()))
+            .Message("sysApp inProgress, bn:" + bundleName +
+                ", ct:" + std::to_string(static_cast<int32_t>(request->GetNotificationType())) +
+                ", id:" + std::to_string(request->GetNotificationId()));
+        NotificationAnalyticsUtil::ReportModifyEvent(message);
+    }
+
     ansStatus = CommonPublishProcess(request);
     if (!ansStatus.Ok()) {
         return ansStatus;
@@ -98,6 +109,10 @@ bool LivePublishProcess::CheckLocalLiveViewSubscribed(
         return GetLiveViewSubscribeState(uid) || isUpdateByOwnerAllowed;
     }
     if (request->IsCommonLiveView()) {
+        if (request->GetContent() == nullptr || request->GetContent()->GetNotificationContent() == nullptr) {
+            ANS_LOGE("content info null");
+            return false;
+        }
         std::shared_ptr<NotificationLiveViewContent> liveViewContent = nullptr;
         liveViewContent = std::static_pointer_cast<NotificationLiveViewContent>(
             request->GetContent()->GetNotificationContent());

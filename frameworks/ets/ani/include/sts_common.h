@@ -20,11 +20,16 @@
 #include <map>
 #include <string>
 #include <vector>
+#include <set>
 #include "ans_log_wrapper.h"
 #include <ani_signature_builder.h>
+#ifdef ANS_FEATURE_API_METRICS_HISTOGRAM
+#include "histogram_plugin_macros.h"
+#endif
 
 namespace OHOS {
 namespace NotificationSts {
+using namespace OHOS::Notification;
 using namespace arkts::ani_signature;
 
 constexpr int32_t STR_MAX_SIZE = 202;
@@ -117,6 +122,13 @@ inline ani_boolean BoolToAniBoolean(bool value)
     return value ? ANI_TRUE : ANI_FALSE;
 }
 
+inline void HistogramBoolReport(const std::string &name, const bool isSuccess)
+{
+#ifdef ANS_FEATURE_API_METRICS_HISTOGRAM
+    HISTOGRAM_BOOLEAN(name.c_str(), isSuccess);
+#endif
+}
+
 template<typename valueType>
 static bool CallSetter(ani_env* env, ani_class cls, ani_object &object, const char* propertyName, valueType value)
 {
@@ -191,7 +203,12 @@ void deletePoint(T &result)
 template<class T>
 void deleteVectorWithPoints(std::vector<T> &results)
 {
-    for (auto result : results) {
+    std::set<T> deleted;
+    for (auto &result : results) {
+        if (result == nullptr || deleted.count(result) > 0) {
+            continue;
+        }
+        deleted.insert(result);
         deletePoint(result);
     }
     results.clear();

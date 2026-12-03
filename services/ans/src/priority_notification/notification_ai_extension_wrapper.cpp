@@ -21,6 +21,7 @@
 #include "ans_const_define.h"
 #include "notification_bundle_option.h"
 #include "notification_preferences.h"
+#include "voice_extension_wrapper.h"
 
 namespace OHOS::Notification {
 const std::string EXTENSION_NOTIFICATION_AI_PATH = "libnotification_ai.z.so";
@@ -91,15 +92,15 @@ void NotificationAiExtensionWrapper::CloseExtensionWrapper()
 
 int32_t NotificationAiExtensionWrapper::UpdateNotification(
     const std::vector<sptr<NotificationRequest>> &requests,
-    const std::string &command, std::vector<int32_t> &results,
-    const uint32_t aiStatus, const std::vector<int64_t> strategies)
+    const std::vector<nlohmann::json> &commands,
+    std::vector<sptr<NotificationClassification>> &notificationClassifications,
+    std::vector<int32_t> &results)
 {
     if (updateNotification_ == nullptr) {
         ANS_LOGE("update priority notification wrapper symbol failed");
         return ErrorCode::ERR_FAIL;
     }
-    
-    return updateNotification_(requests, command, results, aiStatus, strategies);
+    return updateNotification_(requests, commands, notificationClassifications, results);
 }
 
 void NotificationAiExtensionWrapper::Init()
@@ -122,6 +123,14 @@ void NotificationAiExtensionWrapper::Init()
             ANS_LOGE("sync ai rules failed");
         }
     }
+
+#ifdef NOTIFICATION_VOICE_BROADCAST_ENABLE
+    std::string voiceConfigs = NotificationPreferences::GetInstance()->GetAdditionalConfig(
+        VOICE_BROADCAST_CONFIG_RULE_KEY);
+    if (!voiceConfigs.empty()) {
+        VOICE_EXTENSION_WRAPPER.UpdateVoiceConfig(voiceConfigs);
+    }
+#endif
 }
 
 int32_t NotificationAiExtensionWrapper::SyncRules(const std::string &rules)
@@ -154,4 +163,5 @@ int32_t NotificationAiExtensionWrapper::NotifyPriorityEvent(
     }
     return notifyPriorityEvent_(event, bundleOptions, requests);
 }
-}
+
+}  // namespace OHOS::Notification

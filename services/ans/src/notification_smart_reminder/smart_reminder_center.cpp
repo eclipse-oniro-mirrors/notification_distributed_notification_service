@@ -15,6 +15,7 @@
 
 #ifdef NOTIFICATION_SMART_REMINDER_SUPPORTED
 #include "smart_reminder_center.h"
+#include "singleton.h"
 
 #include "ans_log_wrapper.h"
 #include "ipc_skeleton.h"
@@ -64,7 +65,8 @@ void SmartReminderCenter::GetMultiDeviceReminder()
         return;
     }
 
-    if (root.find(NotificationConfigParse::CFG_KEY_NOTIFICATION_SERVICE) == root.end()) {
+    if (!root.contains(NotificationConfigParse::CFG_KEY_NOTIFICATION_SERVICE) ||
+        !root[NotificationConfigParse::CFG_KEY_NOTIFICATION_SERVICE].is_object()) {
         ANS_LOGE("GetMultiDeviceReminder failed as can not find notificationService.");
         return;
     }
@@ -243,6 +245,23 @@ void SmartReminderCenter::ParseReminderFilterCode(
 
 bool SmartReminderCenter::IsCollaborationAllowed(const sptr<NotificationRequest>& request) const
 {
+    if (NotificationPreferences::GetInstance()->IsExamMode()) {
+        ANS_LOGW("Exam mode is on, collaboration not allowed.");
+        return false;
+    }
+    std::string bundleName = request->GetOwnerBundleName();
+    int32_t uid = request->GetOwnerUid();
+    if (!NotificationPreferences::GetInstance()->IsCollaborationAllowed(bundleName, uid)) {
+        ANS_LOGI("Collaboration blocked for bundle: %{public}s, uid: %{public}d",
+            bundleName.c_str(), uid);
+        return false;
+    }
+
+    if (request->IsSharedThirdpartyLiveView()) {
+        ANS_LOGD("share live view not allowed to collaborate");
+        return false;
+    }
+
     if (!request->IsSystemApp()) {
         ANS_LOGD("IsSystemApp <%{public}d> allowed to collaborate.", request->IsSystemApp());
         return true;
@@ -273,9 +292,29 @@ void SmartReminderCenter::SetSyncDevice(const sptr<NotificationRequest> &request
     if (extendInfo == nullptr) {
         extendInfo = std::make_shared<AAFwk::WantParams>();
     }
-    ANS_LOGW("SetSyncDevice %{public}zu, %{public}u.", syncDevices.size(), deviceList);
+    ANS_LOGW("syncDev:%{public}zu,%{public}u", syncDevices.size(), deviceList);
     extendInfo->SetParam("collaboration_device_list", AAFwk::Integer::Box(deviceList));
     request->SetExtendInfo(extendInfo);
+}
+
+void SmartReminderCenter::InitPriorityDeviceFlags(const sptr<NotificationRequest> &request,
+    const shared_ptr<map<string, shared_ptr<NotificationFlags>>> &notificationFlagsOfDevices) const
+{
+#ifdef ANS_FEATURE_PRIORITY_NOTIFICATION
+    auto priorityNotificationFlagsOfDevices = make_shared<map<string, shared_ptr<NotificationFlags>>>();
+    for (auto &deviceFlag : *notificationFlagsOfDevices) {
+        if (deviceFlag.second != nullptr) {
+            (*priorityNotificationFlagsOfDevices)[deviceFlag.first] =
+                make_shared<NotificationFlags>(deviceFlag.second->GetReminderFlags());
+        }
+    }
+    auto currentIter = priorityNotificationFlagsOfDevices->find(NotificationConstant::CURRENT_DEVICE_TYPE);
+    if (currentIter == priorityNotificationFlagsOfDevices->end() && request->GetFlags() != nullptr) {
+        (*priorityNotificationFlagsOfDevices)[NotificationConstant::CURRENT_DEVICE_TYPE] =
+            make_shared<NotificationFlags>(request->GetFlags()->GetReminderFlags());
+    }
+    request->SetPriorityDeviceFlags(priorityNotificationFlagsOfDevices);
+#endif
 }
 
 void SmartReminderCenter::ReminderDecisionProcess(const sptr<NotificationRequest> &request) const
@@ -290,6 +329,7 @@ void SmartReminderCenter::ReminderDecisionProcess(const sptr<NotificationRequest
         ANS_LOGD("Privilege message handle ReminderDecisionProcess.");
         (*notificationFlagsOfDevices)[NotificationConstant::CURRENT_DEVICE_TYPE] = request->GetFlags();
         request->SetDeviceFlags(notificationFlagsOfDevices);
+        InitPriorityDeviceFlags(request, notificationFlagsOfDevices);
         return;
     }
 #endif
@@ -304,6 +344,7 @@ void SmartReminderCenter::ReminderDecisionProcess(const sptr<NotificationRequest
     if (!IsCollaborationAllowed(request)) {
         ANS_LOGW("collabration not allowed");
         request->SetDeviceFlags(notificationFlagsOfDevices);
+        InitPriorityDeviceFlags(request, notificationFlagsOfDevices);
         return;
     }
 
@@ -314,6 +355,7 @@ void SmartReminderCenter::ReminderDecisionProcess(const sptr<NotificationRequest
     SetSyncDevice(request, syncDevices);
     if (syncDevices.size() <= 1) {
         request->SetDeviceFlags(notificationFlagsOfDevices);
+        InitPriorityDeviceFlags(request, notificationFlagsOfDevices);
         return;
     }
 
@@ -325,6 +367,7 @@ void SmartReminderCenter::ReminderDecisionProcess(const sptr<NotificationRequest
     }
 
     request->SetDeviceFlags(notificationFlagsOfDevices);
+    InitPriorityDeviceFlags(request, notificationFlagsOfDevices);
 }
 
 void SmartReminderCenter::CheckScreenOffForCollaboration(const set<string>& syncDevices,
@@ -458,8 +501,7 @@ void SmartReminderCenter::InitValidDevices(
     for (auto it = smartDevices.begin(); it != smartDevices.end(); ++it) {
         smartDevicesStr = smartDevicesStr + *it + StringUtils::SPLIT_CHAR;
     }
-    ANS_LOGI("sync device: %{public}s", syncDevicesStr.c_str());
-    ANS_LOGI("smart device: %{public}s", smartDevicesStr.c_str());
+    ANS_LOGI("syncDev:%{public}s smartDev:%{public}s", syncDevicesStr.c_str(), smartDevicesStr.c_str());
     return;
 }
 
@@ -890,9 +932,11 @@ __attribute__((no_sanitize("cfi"))) void SmartReminderCenter::GetReminderAffecte
     }
     string typeCodeCombination = contentTypeCombination;
     typeCodeCombination.append("#");
-    if (request->GetContent() != nullptr && request->GetContent()->GetNotificationContent() != nullptr) {
-        NotificationLocalLiveViewContent *localLiveView =
-            static_cast<NotificationLocalLiveViewContent *>(&(*(request->GetContent()->GetNotificationContent())));
+    if (request->GetContent() != nullptr &&
+        request->GetContent()->GetContentType() == NotificationContent::Type::LOCAL_LIVE_VIEW &&
+        request->GetContent()->GetNotificationContent() != nullptr) {
+        NotificationLocalLiveViewContent *localLiveView = static_cast<NotificationLocalLiveViewContent *>(
+            request->GetContent()->GetNotificationContent().get());
         typeCodeCombination.append(to_string(localLiveView->GetType()));
     }
     auto iter = reminderFilterDevice.find(typeCodeCombination);
@@ -924,7 +968,7 @@ void SmartReminderCenter::GetDeviceStatusByType(
         screenLocked = ScreenLock::ScreenLockManager::GetInstance()->IsScreenLocked();
         bitStatus.set(DistributedDeviceStatus::LOCK_FLAG, !screenLocked);
     }
-    ANS_LOGI("deviceType: %{public}s, bitStatus: %{public}s", deviceType.c_str(), bitStatus.to_string().c_str());
+    ANS_LOGI("devSt %{public}s:%{public}s", deviceType.c_str(), bitStatus.to_string().c_str());
 }
 
 bool SmartReminderCenter::CheckHealthWhiteList(const sptr<NotificationRequest> &request,

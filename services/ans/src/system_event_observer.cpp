@@ -14,16 +14,21 @@
  */
 
 #include "system_event_observer.h"
+#include "singleton.h"
 
 #include "advanced_datashare_helper.h"
 #include "advanced_notification_service.h"
 #include "ans_const_define.h"
 #include "bundle_constants.h"
+#include "clone_start_event_subscriber.h"
 #include "common_event_manager.h"
 #include "common_event_support.h"
+#include "notification_analytics_util.h"
+#include "notification_config_parse.h"
 #include "notification_preferences.h"
 #include "notification_ai_extension_wrapper.h"
 #include "notification_clone_manager.h"
+#include "time_service_client.h"
 #ifdef ALL_SCENARIO_COLLABORATION
 #include "distributed_device_manager.h"
 #include "distributed_bundle_service.h"
@@ -32,12 +37,24 @@
 
 namespace OHOS {
 namespace Notification {
-static const std::string CLONE_EVENT_START = "usual.event.clone.startTransfer";
+namespace {
+int64_t g_saStartTime = 0;
+int64_t g_saStartBootTime = 0;
+}
 SystemEventObserver::SystemEventObserver(const ISystemEvent &callbacks) : callbacks_(callbacks)
 {
+    SubscribeSystemCommonEvents();
+    SubscribeCloneStartEvent();
+}
+
+void SystemEventObserver::SubscribeSystemCommonEvents()
+{
     EventFwk::MatchingSkills matchingSkills;
-    matchingSkills.AddEvent(CLONE_EVENT_START);
     matchingSkills.AddEvent(EventFwk::CommonEventSupport::COMMON_EVENT_PACKAGE_REMOVED);
+#ifdef ANS_FEATURE_NOTIFICATION_STATISTICS
+    matchingSkills.AddEvent(EventFwk::CommonEventSupport::COMMON_EVENT_TIME_CHANGED);
+    matchingSkills.AddEvent(EventFwk::CommonEventSupport::COMMON_EVENT_TIMEZONE_CHANGED);
+#endif
 #ifdef ANS_FEATURE_ORIGINAL_DISTRIBUTED
     matchingSkills.AddEvent(EventFwk::CommonEventSupport::COMMON_EVENT_SCREEN_ON);
     matchingSkills.AddEvent(EventFwk::CommonEventSupport::COMMON_EVENT_SCREEN_OFF);
@@ -58,18 +75,58 @@ SystemEventObserver::SystemEventObserver(const ISystemEvent &callbacks) : callba
     matchingSkills.AddEvent(EventFwk::CommonEventSupport::COMMON_EVENT_KIOSK_MODE_OFF);
     matchingSkills.AddEvent(EventFwk::CommonEventSupport::COMMON_EVENT_BUNDLE_SCAN_FINISHED);
     matchingSkills.AddEvent(EventFwk::CommonEventSupport::COMMON_EVENT_USER_STARTED);
+    matchingSkills.AddEvent(EventFwk::CommonEventSupport::COMMON_EVENT_DISTRIBUTED_ACCOUNT_LOGOUT);
     EventFwk::CommonEventSubscribeInfo commonEventSubscribeInfo(matchingSkills);
     commonEventSubscribeInfo.SetThreadMode(EventFwk::CommonEventSubscribeInfo::COMMON);
 
     subscriber_ = std::make_shared<SystemEventSubscriber>(
         commonEventSubscribeInfo, std::bind(&SystemEventObserver::OnReceiveEvent, this, std::placeholders::_1));
 
-    EventFwk::CommonEventManager::SubscribeCommonEvent(subscriber_);
+    bool subscribeResult = EventFwk::CommonEventManager::SubscribeCommonEvent(subscriber_);
+    if (!subscribeResult) {
+        ANS_LOGE("Subscribe common event failed, package/user lifecycle events will be missed");
+    }
+}
+
+void SystemEventObserver::SubscribeCloneStartEvent()
+{
+    std::string dataCloneBundleName;
+    if (!NotificationConfigParse::GetInstance()->GetDataCloneBundleName(dataCloneBundleName)) {
+        ANS_LOGW("Failed to get dataClone bundle name from CCM, use empty string as default.");
+    }
+    if (dataCloneBundleName.empty()) {
+        ANS_LOGW("dataClone bundle name is empty, skip clone event subscription");
+    }
+    EventFwk::MatchingSkills cloneMatchingSkills;
+    cloneMatchingSkills.AddEvent(CloneStartEventSubscriber::CLONE_EVENT_START);
+    EventFwk::CommonEventSubscribeInfo cloneSubscribeInfo(cloneMatchingSkills);
+    cloneSubscribeInfo.SetPublisherBundleName(dataCloneBundleName);
+    cloneStartSubscriber_ = std::make_shared<CloneStartEventSubscriber>(cloneSubscribeInfo);
+    bool cloneSubscribeResult = EventFwk::CommonEventManager::SubscribeCommonEvent(cloneStartSubscriber_);
+    if (!cloneSubscribeResult) {
+        ANS_LOGW("Subscribe clone common event failed");
+    }
 }
 
 SystemEventObserver::~SystemEventObserver()
 {
-    EventFwk::CommonEventManager::UnSubscribeCommonEvent(subscriber_);
+    if (subscriber_ != nullptr) {
+        EventFwk::CommonEventManager::UnSubscribeCommonEvent(subscriber_);
+    }
+    if (cloneStartSubscriber_ != nullptr) {
+        EventFwk::CommonEventManager::UnSubscribeCommonEvent(cloneStartSubscriber_);
+    }
+}
+
+void SystemEventObserver::InitSaStartTime()
+{
+    g_saStartTime = NotificationAnalyticsUtil::GetCurrentTime();
+    sptr<MiscServices::TimeServiceClient> timer = MiscServices::TimeServiceClient::GetInstance();
+    if (timer == nullptr) {
+        ANS_LOGE("TimeServiceClient is null, failed to init SA start boot time.");
+        return;
+    }
+    g_saStartBootTime = timer->GetBootTimeMs();
 }
 
 sptr<NotificationBundleOption> SystemEventObserver::GetBundleOption(AAFwk::Want want)
@@ -108,6 +165,25 @@ void SystemEventObserver::OnReceiveEvent(const EventFwk::CommonEventData &data)
     auto want = data.GetWant();
     std::string action = want.GetAction();
     ANS_LOGD("OnReceiveEvent action is %{public}s.", action.c_str());
+#ifdef ANS_FEATURE_NOTIFICATION_STATISTICS
+    if (action == EventFwk::CommonEventSupport::COMMON_EVENT_TIME_CHANGED ||
+        action == EventFwk::CommonEventSupport::COMMON_EVENT_TIMEZONE_CHANGED) {
+        int64_t current = NotificationAnalyticsUtil::GetCurrentTime();
+        sptr<MiscServices::TimeServiceClient> timer = MiscServices::TimeServiceClient::GetInstance();
+        if (timer == nullptr) {
+            ANS_LOGE("TimeServiceClient is null, failed to get boot time.");
+            return;
+        }
+        int64_t bootTimeMs = timer->GetBootTimeMs();
+        int64_t realTime = g_saStartTime + (bootTimeMs - g_saStartBootTime);
+        int64_t diffTime = current - realTime;
+        g_saStartTime = current;
+        g_saStartBootTime = bootTimeMs;
+        NotificationPreferences::GetInstance()->UpdateCustomTimeData(diffTime);
+        NotificationAnalyticsUtil::UpdateCleanExperDataTimer();
+        return;
+    }
+#endif
     if (action == EventFwk::CommonEventSupport::COMMON_EVENT_PACKAGE_REMOVED) {
         sptr<NotificationBundleOption> bundleOption = GetBundleOption(want);
         if (bundleOption != nullptr && callbacks_.onBundleRemovedByUserId != nullptr) {
@@ -128,6 +204,13 @@ void SystemEventObserver::OnReceiveEvent(const EventFwk::CommonEventData &data)
         }
 #ifdef NOTIFICATION_EXTENSION_SUBSCRIPTION_SUPPORTED
         AdvancedNotificationService::GetInstance()->HandleBundleUninstall(bundleOption);
+#endif
+#ifdef ANS_FEATURE_NOTIFICATION_STATISTICS
+        if (bundleOption != nullptr) {
+            int32_t userId = want.GetIntParam("userId", SUBSCRIBE_USER_INIT);
+            NotificationPreferences::GetInstance()->DeleteStatisticsByBundle(
+                userId, bundleOption->GetBundleName(), bundleOption->GetUid());
+        }
 #endif
 #ifdef ANS_FEATURE_ORIGINAL_DISTRIBUTED
     } else if (action == EventFwk::CommonEventSupport::COMMON_EVENT_SCREEN_ON) {
@@ -150,7 +233,7 @@ void SystemEventObserver::OnReceiveEvent(const EventFwk::CommonEventData &data)
             return;
         }
         NotificationPreferences::GetInstance()->InitSettingFromDisturbDB(userId);
-        AdvancedNotificationService::GetInstance()->RecoverLiveViewFromDb(userId);
+        AdvancedNotificationService::GetInstance()->RecoverLiveViewFromDbOnUserSwitch(userId);
         NotificationCloneManager::GetInstance().OnUserSwitch(userId);
         DelayedSingleton<AdvancedDatashareHelper>::GetInstance()->OnUserSwitch(userId);
         AdvancedNotificationService::GetInstance()->TriggerLiveViewSwitchCheck(userId);
@@ -171,6 +254,9 @@ void SystemEventObserver::OnReceiveEvent(const EventFwk::CommonEventData &data)
         if (callbacks_.onResourceRemove != nullptr) {
             callbacks_.onResourceRemove(userId);
         }
+#ifdef ANS_FEATURE_NOTIFICATION_STATISTICS
+        NotificationPreferences::GetInstance()->DropStatisticsTable(userId);
+#endif
     } else if (action == EventFwk::CommonEventSupport::COMMON_EVENT_USER_STOPPED) {
         int32_t userId = data.GetCode();
         if (userId <= SUBSCRIBE_USER_INIT) {
@@ -179,6 +265,15 @@ void SystemEventObserver::OnReceiveEvent(const EventFwk::CommonEventData &data)
         }
         if (callbacks_.OnUserStopped != nullptr) {
             callbacks_.OnUserStopped(userId);
+        }
+    } else if (action == EventFwk::CommonEventSupport::COMMON_EVENT_DISTRIBUTED_ACCOUNT_LOGOUT) {
+        int32_t userId = want.GetIntParam("userId", SUBSCRIBE_USER_INIT);
+        if (userId <= SUBSCRIBE_USER_INIT) {
+            ANS_LOGE("Illegal userId, userId[%{public}d].", userId);
+            return;
+        }
+        if (callbacks_.onDistributedAccountLogout != nullptr) {
+            callbacks_.onDistributedAccountLogout(userId);
         }
     } else if (action == EventFwk::CommonEventSupport::COMMON_EVENT_PACKAGE_DATA_CLEARED) {
         if (callbacks_.onBundleDataCleared != nullptr) {
@@ -189,12 +284,13 @@ void SystemEventObserver::OnReceiveEvent(const EventFwk::CommonEventData &data)
         }
     } else if (action == EventFwk::CommonEventSupport::COMMON_EVENT_RESTORE_START) {
         NotificationCloneManager::GetInstance().OnRestoreStart(want);
-    } else if (action == CLONE_EVENT_START) {
-        NotificationCloneManager::GetInstance().OnRestoreEnd();
     } else if (action == EventFwk::CommonEventSupport::COMMON_EVENT_KIOSK_MODE_ON) {
         NotificationPreferences::GetInstance()->SetKioskModeStatus(true);
+        int32_t kioskType = want.GetIntParam("type", 0);
+        NotificationPreferences::GetInstance()->SetExamStatus(kioskType == 1);
     } else if (action == EventFwk::CommonEventSupport::COMMON_EVENT_KIOSK_MODE_OFF) {
         NotificationPreferences::GetInstance()->SetKioskModeStatus(false);
+        NotificationPreferences::GetInstance()->SetExamStatus(false);
     } else if (action == EventFwk::CommonEventSupport::COMMON_EVENT_BUNDLE_SCAN_FINISHED ||
         action == EventFwk::CommonEventSupport::COMMON_EVENT_USER_STARTED) {
         NotificationLiveViewUtils::GetInstance().NotifyLiveViewEvent(action);
@@ -214,14 +310,20 @@ void SystemEventObserver::OnReceiveEventInner(const EventFwk::CommonEventData &d
     if (action.compare(EventFwk::CommonEventSupport::COMMON_EVENT_PACKAGE_ADDED) == 0) {
         OnBundleAddEventInner(data);
 #ifdef NOTIFICATION_EXTENSION_SUBSCRIPTION_SUPPORTED
-        AdvancedNotificationService::GetInstance()->HandleBundleInstall(bundleOption);
+        auto service = AdvancedNotificationService::GetInstance();
+        if (service != nullptr) {
+            service->HandleBundleInstall(bundleOption);
+        }
 #endif
         return;
     }
     if (action.compare(EventFwk::CommonEventSupport::COMMON_EVENT_PACKAGE_CHANGED) == 0) {
         OnBundleUpdateEventInner(data);
 #ifdef NOTIFICATION_EXTENSION_SUBSCRIPTION_SUPPORTED
-        AdvancedNotificationService::GetInstance()->HandleBundleUpdate(bundleOption);
+        auto service = AdvancedNotificationService::GetInstance();
+        if (service != nullptr) {
+            service->HandleBundleUpdate(bundleOption);
+        }
 #endif
     }
     if (action.compare(EventFwk::CommonEventSupport::COMMON_EVENT_BOOT_COMPLETED) == 0) {

@@ -14,12 +14,14 @@
  */
 #include "napi_remove.h"
 
+#include "ans_service_errors.h"
 #include "ans_inner_errors.h"
 #include <optional>
 #include "remove.h"
 
 namespace OHOS {
 namespace NotificationNapi {
+using OHOS::Notification::AnsNotification;
 void NapiRemoveExecuteCallback(napi_env env, void *data)
 {
     if (!data) {
@@ -29,15 +31,18 @@ void NapiRemoveExecuteCallback(napi_env env, void *data)
     auto removeInfo = static_cast<AsyncCallbackInfoRemove *>(data);
     if (removeInfo) {
         if (!removeInfo->params.hashcodes.empty()) {
-            removeInfo->info.errorCode = NotificationHelper::RemoveNotifications(removeInfo->params.hashcodes,
-                removeInfo->params.removeReason);
+            removeInfo->info.errorCode =
+                AnsNotification::GetInstance()->RemoveNotifications(
+                    removeInfo->params.hashcodes, removeInfo->params.removeReason);
         } else if (removeInfo->params.hashcode.has_value()) {
-            removeInfo->info.errorCode = NotificationHelper::RemoveNotification(removeInfo->params.hashcode.value(),
-                removeInfo->params.removeReason);
+            removeInfo->info.errorCode =
+                AnsNotification::GetInstance()->RemoveNotification(
+                    removeInfo->params.hashcode.value(), removeInfo->params.removeReason);
         } else if (removeInfo->params.bundleAndKeyInfo.has_value()) {
             auto &infos = removeInfo->params.bundleAndKeyInfo.value();
-            removeInfo->info.errorCode = NotificationHelper::RemoveNotification(infos.option,
-                infos.key.id, infos.key.label, removeInfo->params.removeReason);
+            removeInfo->info.errorCode =
+                AnsNotification::GetInstance()->RemoveNotification(
+                    infos.option, infos.key.id, infos.key.label, removeInfo->params.removeReason);
         }
     }
 }
@@ -65,12 +70,12 @@ napi_value NapiRemove(napi_env env, napi_callback_info info)
     ANS_LOGD("called");
     RemoveParams params {};
     if (!ParseParameters(env, info, params)) {
-        Common::NapiThrow(env, ERROR_PARAM_INVALID);
+        Common::NapiThrow(env, ERR_ANS_INNER_INVALID_PARAM);
         return Common::NapiGetUndefined(env);
     }
     auto removeInfo = new (std::nothrow) AsyncCallbackInfoRemove {.env = env, .asyncWork = nullptr, .params = params};
     if (!removeInfo) {
-        Common::NapiThrow(env, ERROR_INTERNAL_ERROR);
+        Common::NapiThrow(env, ERR_ANS_INNER_TASK_ERR);
         return Common::JSParaError(env, params.callback);
     }
     napi_value promise = nullptr;
@@ -80,9 +85,34 @@ napi_value NapiRemove(napi_env env, napi_callback_info info)
     napi_create_string_latin1(env, "remove", NAPI_AUTO_LENGTH, &resourceName);
 
     // Asynchronous function call
-    napi_create_async_work(env, nullptr, resourceName, NapiRemoveExecuteCallback, NapiRemoveCompleteCallback,
-        (void *)removeInfo, &removeInfo->asyncWork);
-    napi_queue_async_work_with_qos(env, removeInfo->asyncWork, napi_qos_user_initiated);
+    napi_status status = napi_create_async_work(env, nullptr, resourceName, NapiRemoveExecuteCallback,
+        NapiRemoveCompleteCallback, (void *)removeInfo, &removeInfo->asyncWork);
+    if (status != napi_ok) {
+        ANS_LOGE("Create remove async work failed.");
+        removeInfo->info.errorCode = ERR_ANS_INNER_TASK_ERR;
+        Common::CreateReturnValue(env, removeInfo->info, Common::NapiGetNull(env));
+        bool isCallback = removeInfo->info.isCallback;
+        if (removeInfo->info.callback != nullptr) {
+            napi_delete_reference(env, removeInfo->info.callback);
+        }
+        delete removeInfo;
+        removeInfo = nullptr;
+        return isCallback ? Common::NapiGetNull(env) : promise;
+    }
+    status = napi_queue_async_work_with_qos(env, removeInfo->asyncWork, napi_qos_user_initiated);
+    if (status != napi_ok) {
+        ANS_LOGE("Queue remove async work failed.");
+        removeInfo->info.errorCode = ERR_ANS_INNER_TASK_ERR;
+        Common::CreateReturnValue(env, removeInfo->info, Common::NapiGetNull(env));
+        bool isCallback = removeInfo->info.isCallback;
+        if (removeInfo->info.callback != nullptr) {
+            napi_delete_reference(env, removeInfo->info.callback);
+        }
+        napi_delete_async_work(env, removeInfo->asyncWork);
+        delete removeInfo;
+        removeInfo = nullptr;
+        return isCallback ? Common::NapiGetNull(env) : promise;
+    }
     if (removeInfo->info.isCallback) {
         return Common::NapiGetNull(env);
     } else {
@@ -95,14 +125,14 @@ napi_value NapiRemoveAll(napi_env env, napi_callback_info info)
     ANS_LOGD("called");
     RemoveParams params {};
     if (ParseParametersByRemoveAll(env, info, params) == nullptr) {
-        Common::NapiThrow(env, ERROR_PARAM_INVALID);
+        Common::NapiThrow(env, ERR_ANS_INNER_INVALID_PARAM);
         return Common::NapiGetUndefined(env);
     }
 
     AsyncCallbackInfoRemove *asynccallbackinfo =
         new (std::nothrow) AsyncCallbackInfoRemove {.env = env, .asyncWork = nullptr, .params = params};
     if (!asynccallbackinfo) {
-        Common::NapiThrow(env, ERROR_INTERNAL_ERROR);
+        Common::NapiThrow(env, ERR_ANS_INNER_TASK_ERR);
         return Common::JSParaError(env, params.callback);
     }
     napi_value promise = nullptr;
@@ -111,7 +141,7 @@ napi_value NapiRemoveAll(napi_env env, napi_callback_info info)
     napi_value resourceName = nullptr;
     napi_create_string_latin1(env, "removeAll", NAPI_AUTO_LENGTH, &resourceName);
     // Asynchronous function call
-    napi_create_async_work(env,
+    napi_status status = napi_create_async_work(env,
         nullptr,
         resourceName,
         [](napi_env env, void *data) {
@@ -120,12 +150,15 @@ napi_value NapiRemoveAll(napi_env env, napi_callback_info info)
             if (asynccallbackinfo) {
                 if (asynccallbackinfo->params.bundleAndKeyInfo.has_value()) {
                     auto &infos = asynccallbackinfo->params.bundleAndKeyInfo.value();
-                    asynccallbackinfo->info.errorCode = NotificationHelper::RemoveAllNotifications(infos.option);
+                    asynccallbackinfo->info.errorCode =
+                        AnsNotification::GetInstance()->RemoveAllNotifications(infos.option);
                 } else if (asynccallbackinfo->params.hasUserId) {
-                    asynccallbackinfo->info.errorCode = NotificationHelper::RemoveNotifications(
-                        asynccallbackinfo->params.userId);
+                    asynccallbackinfo->info.errorCode =
+                        AnsNotification::GetInstance()->RemoveNotifications(
+                            asynccallbackinfo->params.userId);
                 } else {
-                    asynccallbackinfo->info.errorCode = NotificationHelper::RemoveNotifications();
+                    asynccallbackinfo->info.errorCode =
+                        AnsNotification::GetInstance()->RemoveNotifications();
                 }
             }
         },
@@ -146,11 +179,35 @@ napi_value NapiRemoveAll(napi_env env, napi_callback_info info)
         },
         (void *)asynccallbackinfo,
         &asynccallbackinfo->asyncWork);
+    if (status != napi_ok) {
+        ANS_LOGE("Create removeAll async work failed.");
+        asynccallbackinfo->info.errorCode = ERR_ANS_INNER_TASK_ERR;
+        Common::CreateReturnValue(env, asynccallbackinfo->info, Common::NapiGetNull(env));
+        bool isCallback = asynccallbackinfo->info.isCallback;
+        if (asynccallbackinfo->info.callback != nullptr) {
+            napi_delete_reference(env, asynccallbackinfo->info.callback);
+        }
+        delete asynccallbackinfo;
+        asynccallbackinfo = nullptr;
+        return isCallback ? Common::NapiGetNull(env) : promise;
+    }
 
-    bool isCallback = asynccallbackinfo->info.isCallback;
-    napi_queue_async_work_with_qos(env, asynccallbackinfo->asyncWork, napi_qos_user_initiated);
+    status = napi_queue_async_work_with_qos(env, asynccallbackinfo->asyncWork, napi_qos_user_initiated);
+    if (status != napi_ok) {
+        ANS_LOGE("Queue removeAll async work failed.");
+        asynccallbackinfo->info.errorCode = ERR_ANS_INNER_TASK_ERR;
+        Common::CreateReturnValue(env, asynccallbackinfo->info, Common::NapiGetNull(env));
+        bool isCallback = asynccallbackinfo->info.isCallback;
+        if (asynccallbackinfo->info.callback != nullptr) {
+            napi_delete_reference(env, asynccallbackinfo->info.callback);
+        }
+        napi_delete_async_work(env, asynccallbackinfo->asyncWork);
+        delete asynccallbackinfo;
+        asynccallbackinfo = nullptr;
+        return isCallback ? Common::NapiGetNull(env) : promise;
+    }
 
-    if (isCallback) {
+    if (asynccallbackinfo->info.isCallback) {
         ANS_LOGD("null isCallback");
         return Common::NapiGetNull(env);
     } else {

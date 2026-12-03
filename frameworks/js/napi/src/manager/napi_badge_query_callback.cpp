@@ -24,13 +24,16 @@
 #include "nlohmann/json.hpp"
 #include "napi_common_util.h"
 #include "ans_log_wrapper.h"
+#include "ans_service_errors.h"
 #include "ans_inner_errors.h"
+#include "ans_notification.h"
 #include "ipc_skeleton.h"
 #include "tokenid_kit.h"
 #include "accesstoken_kit.h"
 
 namespace OHOS {
 namespace NotificationNapi {
+using OHOS::Notification::AnsNotification;
 namespace {
 constexpr size_t ARGC_ONE = 1;
 constexpr size_t ARGC_TWO = 2;
@@ -71,13 +74,13 @@ bool CheckCallerIsSystemApp(napi_env env)
     auto tokenCaller = IPCSkeleton::GetCallingTokenID();
     if (!Security::AccessToken::TokenIdKit::IsSystemAppByFullTokenID(selfToken)) {
         ANS_LOGE("current app is not system app, not allow.");
-        Common::NapiThrow(env, ERROR_NOT_SYSTEM_APP);
+        Common::NapiThrow(env, ERR_ANS_INNER_NON_SYSTEM_APP);
         return false;
     }
 
     if (Security::AccessToken::AccessTokenKit::VerifyAccessToken(tokenCaller, OHOS_PERMISSION_NOTIFICATION_CONTROLLER)
         != Security::AccessToken::TypePermissionState::PERMISSION_GRANTED) {
-        Common::NapiThrow(env, ERROR_PERMISSION_DENIED);
+        Common::NapiThrow(env, ERR_ANS_INNER_PERMISSION_DENIED);
         return false;
     }
     return true;
@@ -257,15 +260,24 @@ napi_value GetBadgeQueryCallBackInfo(const napi_env &env, const napi_value &valu
     badgeQueryCallbackInfo = std::make_shared<JSBadgeQueryCallBack>();
     if (badgeQueryCallbackInfo == nullptr) {
         ANS_LOGE("null callback");
-        Common::NapiThrow(env, ERROR_INTERNAL_ERROR);
+        Common::NapiThrow(env, ERR_ANS_INNER_TASK_ERR);
         return nullptr;
     }
-    napi_create_reference(env, value, 1, &(badgeQueryCallbackInfo->ref));
+    if (napi_create_reference(env, value, 1, &(badgeQueryCallbackInfo->ref)) != napi_ok) {
+        ANS_LOGE("Failed to create reference");
+        return nullptr;
+    }
     napi_value resourceName = nullptr;
-    napi_create_string_latin1(env, "tsfn", NAPI_AUTO_LENGTH, &resourceName);
+    if (napi_create_string_latin1(env, "tsfn", NAPI_AUTO_LENGTH, &resourceName) != napi_ok) {
+        ANS_LOGE("Failed to create string");
+        return nullptr;
+    }
     napi_threadsafe_function tsfn = nullptr;
-    napi_create_threadsafe_function(env, nullptr, nullptr, resourceName, 0, 1, nullptr, nullptr,
-        nullptr, ThreadSafeBadgeQuery, &tsfn);
+    if (napi_create_threadsafe_function(env, nullptr, nullptr, resourceName, 0, 1, nullptr, nullptr,
+        nullptr, ThreadSafeBadgeQuery, &tsfn) != napi_ok) {
+        ANS_LOGE("Failed to create threadsafe function");
+        return nullptr;
+    }
     {
         std::lock_guard<ffrt::mutex> lock(badgeQueryCallbackInfo->tsfnMutex_);
         badgeQueryCallbackInfo->SetThreadSafeFunction(tsfn);
@@ -280,10 +292,15 @@ bool AddBadgeQueryCallBackInfo(const napi_env &env, const int32_t &userId,
     ANS_LOGD("AddBadgeQueryCallBackInfo called");
     if (badgeQueryCallbackInfo->ref == nullptr) {
         ANS_LOGE("null ref");
-        Common::NapiThrow(env, ERROR_INTERNAL_ERROR);
+        Common::NapiThrow(env, ERR_ANS_INNER_TASK_ERR);
         return false;
     }
     std::lock_guard<ffrt::mutex> lock(badgeQueryCallbackInfoMutex_);
+    auto it = badgeQueryCallbackInfos_.find(userId);
+    if (it != badgeQueryCallbackInfos_.end() && it->second != nullptr &&
+        it->second != badgeQueryCallbackInfo) {
+        it->second->RemoveEnvCleanupHook();
+    }
     badgeQueryCallbackInfos_.insert_or_assign(userId, badgeQueryCallbackInfo);
 
     return true;
@@ -298,7 +315,7 @@ napi_value ParseParameters(const napi_env &env, const napi_callback_info &info,
     NAPI_CALL(env, napi_get_cb_info(env, info, &argc, argv, nullptr, NULL));
     if (argc != ARGC_ONE) {
         ANS_LOGE("Wrong number of arguments");
-        Common::NapiThrow(env, ERROR_PARAM_INVALID, MANDATORY_PARAMETER_ARE_LEFT_UNSPECIFIED);
+        Common::NapiThrow(env, ERR_ANS_INNER_INVALID_PARAM, MANDATORY_PARAMETER_ARE_LEFT_UNSPECIFIED);
         return nullptr;
     }
 
@@ -308,7 +325,7 @@ napi_value ParseParameters(const napi_env &env, const napi_callback_info &info,
     if (valuetype != napi_function) {
         ANS_LOGE("Wrong argument type for arg0. BadgeNumberCallback object expected.");
         std::string msg = "Incorrect parameter types.The type of param must be BadgeNumberCallback.";
-        Common::NapiThrow(env, ERROR_PARAM_INVALID, msg);
+        Common::NapiThrow(env, ERR_ANS_INNER_INVALID_PARAM, msg);
         return nullptr;
     }
 
@@ -358,15 +375,15 @@ void AsyncCompleteCallbackNapiBadgeNumberQuery(napi_env env, napi_status status,
 napi_value NapiOnBadgeNumberQuery(napi_env env, napi_callback_info info)
 {
     std::shared_ptr<JSBadgeQueryCallBack> objectInfo;
-    int32_t uid = IPCSkeleton::GetCallingUid();
+    int32_t uid = IPCSkeleton::GetCallingAppUid();
     if (uid < 0) {
         ANS_LOGE("uid(%{public}d) is invalid", uid);
-        Common::NapiThrow(env, ERROR_INTERNAL_ERROR);
+        Common::NapiThrow(env, ERR_ANS_INNER_TASK_ERR);
         return Common::NapiGetUndefined(env);
     }
     int32_t userId = INVALID_USER_ID;
     if (Common::GetOsAccountLocalIdFromUid(uid, userId) != ERR_OK) {
-        Common::NapiThrow(env, ERROR_INTERNAL_ERROR);
+        Common::NapiThrow(env, ERR_ANS_INNER_TASK_ERR);
         return Common::NapiGetUndefined(env);
     }
     if (!CheckCallerIsSystemApp(env)) {
@@ -377,7 +394,7 @@ napi_value NapiOnBadgeNumberQuery(napi_env env, napi_callback_info info)
         return Common::NapiGetUndefined(env);
     }
     if (objectInfo == nullptr) {
-        Common::NapiThrow(env, ERROR_INTERNAL_ERROR);
+        Common::NapiThrow(env, ERR_ANS_INNER_TASK_ERR);
         return Common::NapiGetUndefined(env);
     }
 
@@ -385,7 +402,7 @@ napi_value NapiOnBadgeNumberQuery(napi_env env, napi_callback_info info)
         .env = env, .asyncWork = nullptr, .objectInfo = objectInfo};
     if (!asynccallbackinfo) {
         ANS_LOGE("null asynccallbackinfo");
-        Common::NapiThrow(env, ERROR_INTERNAL_ERROR);
+        Common::NapiThrow(env, ERR_ANS_INNER_TASK_ERR);
         return Common::NapiGetUndefined(env);
     }
 
@@ -393,20 +410,38 @@ napi_value NapiOnBadgeNumberQuery(napi_env env, napi_callback_info info)
     Common::PaddingCallbackPromiseInfo(env, nullptr, asynccallbackinfo->info, promise);
     napi_value resourceName = nullptr;
     napi_create_string_latin1(env, "OnBadgeNumberQuery", NAPI_AUTO_LENGTH, &resourceName);
-    napi_create_async_work(env, nullptr, resourceName,
+    napi_status status = napi_create_async_work(env, nullptr, resourceName,
         [](napi_env env, void *data) {
             auto asynccallbackinfo = reinterpret_cast<AsyncCallbackBadgeNumberQuery *>(data);
             if (asynccallbackinfo) {
-                asynccallbackinfo->info.errorCode = NotificationHelper::RegisterBadgeQueryCallback(
-                    asynccallbackinfo->objectInfo);
+                asynccallbackinfo->info.errorCode =
+                    AnsNotification::GetInstance()->RegisterBadgeQueryCallback(
+                        asynccallbackinfo->objectInfo);
             }
         },
         AsyncCompleteCallbackNapiBadgeNumberQuery,
         (void *)asynccallbackinfo,
         &asynccallbackinfo->asyncWork);
+    if (status != napi_ok) {
+        ANS_LOGE("Create OnBadgeNumberQuery async work failed.");
+        asynccallbackinfo->info.errorCode = ERR_ANS_INNER_TASK_ERR;
+        Common::CreateReturnValue(env, asynccallbackinfo->info, Common::NapiGetNull(env));
+        delete asynccallbackinfo;
+        asynccallbackinfo = nullptr;
+        return promise;
+    }
 
     napi_add_env_cleanup_hook(env, ClearEnvCallback, objectInfo.get());
-    napi_queue_async_work_with_qos(env, asynccallbackinfo->asyncWork, napi_qos_user_initiated);
+    status = napi_queue_async_work_with_qos(env, asynccallbackinfo->asyncWork, napi_qos_user_initiated);
+    if (status != napi_ok) {
+        ANS_LOGE("Queue OnBadgeNumberQuery async work failed.");
+        asynccallbackinfo->info.errorCode = ERR_ANS_INNER_TASK_ERR;
+        Common::CreateReturnValue(env, asynccallbackinfo->info, Common::NapiGetNull(env));
+        napi_delete_async_work(env, asynccallbackinfo->asyncWork);
+        delete asynccallbackinfo;
+        asynccallbackinfo = nullptr;
+        return promise;
+    }
     return promise;
 }
 
@@ -422,7 +457,7 @@ void AsyncCompleteCallbackNapiOffBadgeNumberQuery(napi_env env, napi_status stat
         ANS_LOGE("null asynccallbackinfo");
         return;
     }
-    
+
     if (asynccallbackinfo->objectInfo) {
         std::lock_guard<ffrt::mutex> lock(asynccallbackinfo->objectInfo->tsfnMutex_);
         napi_threadsafe_function tsfn = asynccallbackinfo->objectInfo->GetThreadSafeFunction();
@@ -434,6 +469,7 @@ void AsyncCompleteCallbackNapiOffBadgeNumberQuery(napi_env env, napi_status stat
             napi_delete_reference(env, asynccallbackinfo->objectInfo->ref);
             asynccallbackinfo->objectInfo->ref = nullptr;
         }
+        asynccallbackinfo->objectInfo->RemoveEnvCleanupHook();
         asynccallbackinfo->objectInfo->SetEnv(nullptr);
     }
 
@@ -446,15 +482,15 @@ void AsyncCompleteCallbackNapiOffBadgeNumberQuery(napi_env env, napi_status stat
 
 napi_value NapiOffBadgeNumberQuery(napi_env env, napi_callback_info info)
 {
-    int32_t uid = IPCSkeleton::GetCallingUid();
+    int32_t uid = IPCSkeleton::GetCallingAppUid();
     if (uid < 0) {
         ANS_LOGE("uid(%{public}d) is invalid", uid);
-        Common::NapiThrow(env, ERROR_INTERNAL_ERROR);
+        Common::NapiThrow(env, ERR_ANS_INNER_TASK_ERR);
         return Common::NapiGetUndefined(env);
     }
     int32_t userId = INVALID_USER_ID;
     if (Common::GetOsAccountLocalIdFromUid(uid, userId) != ERR_OK) {
-        Common::NapiThrow(env, ERROR_INTERNAL_ERROR);
+        Common::NapiThrow(env, ERR_ANS_INNER_TASK_ERR);
         return Common::NapiGetUndefined(env);
     }
     if (!CheckCallerIsSystemApp(env)) {
@@ -476,7 +512,7 @@ napi_value NapiOffBadgeNumberQuery(napi_env env, napi_callback_info info)
     auto asynccallbackinfo = new (std::nothrow) AsyncCallbackOffBadgeNumberQuery {
         .env = env, .asyncWork = nullptr, .userId = userId, .objectInfo = callback};
     if (!asynccallbackinfo) {
-        Common::NapiThrow(env, ERROR_INTERNAL_ERROR);
+        Common::NapiThrow(env, ERR_ANS_INNER_TASK_ERR);
         return Common::NapiGetUndefined(env);
     }
     napi_value promise = nullptr;
@@ -484,17 +520,36 @@ napi_value NapiOffBadgeNumberQuery(napi_env env, napi_callback_info info)
     napi_value resourceName = nullptr;
     napi_create_string_latin1(env, "OffBadgeNumberQuery", NAPI_AUTO_LENGTH, &resourceName);
 
-    napi_create_async_work(env, nullptr, resourceName,
+    napi_status status = napi_create_async_work(env, nullptr, resourceName,
         [](napi_env env, void *data) {
             auto asynccallbackinfo = reinterpret_cast<AsyncCallbackOffBadgeNumberQuery *>(data);
             if (asynccallbackinfo) {
                 asynccallbackinfo->info.errorCode =
-                    NotificationHelper::UnRegisterBadgeQueryCallback(asynccallbackinfo->objectInfo);
+                    AnsNotification::GetInstance()->UnRegisterBadgeQueryCallback(
+                        asynccallbackinfo->objectInfo);
             }
         },
         AsyncCompleteCallbackNapiOffBadgeNumberQuery,
         (void *)asynccallbackinfo, &asynccallbackinfo->asyncWork);
-    napi_queue_async_work_with_qos(env, asynccallbackinfo->asyncWork, napi_qos_user_initiated);
+    if (status != napi_ok) {
+        ANS_LOGE("Create OffBadgeNumberQuery async work failed.");
+        asynccallbackinfo->info.errorCode = ERR_ANS_INNER_TASK_ERR;
+        Common::CreateReturnValue(env, asynccallbackinfo->info, Common::NapiGetNull(env));
+        delete asynccallbackinfo;
+        asynccallbackinfo = nullptr;
+        return promise;
+    }
+
+    status = napi_queue_async_work_with_qos(env, asynccallbackinfo->asyncWork, napi_qos_user_initiated);
+    if (status != napi_ok) {
+        ANS_LOGE("Queue OffBadgeNumberQuery async work failed.");
+        asynccallbackinfo->info.errorCode = ERR_ANS_INNER_TASK_ERR;
+        Common::CreateReturnValue(env, asynccallbackinfo->info, Common::NapiGetNull(env));
+        napi_delete_async_work(env, asynccallbackinfo->asyncWork);
+        delete asynccallbackinfo;
+        asynccallbackinfo = nullptr;
+        return promise;
+    }
     return promise;
 }
 
@@ -530,9 +585,14 @@ void JSBadgeQueryCallBack::ClearEnv()
         napi_delete_reference(env_, ref);
         ref = nullptr;
     }
+    RemoveEnvCleanupHook();
+    env_ = nullptr;
+}
+
+void JSBadgeQueryCallBack::RemoveEnvCleanupHook()
+{
     if (env_ != nullptr) {
         napi_remove_env_cleanup_hook(env_, ClearEnvCallback, this);
-        env_ = nullptr;
     }
 }
 
@@ -573,8 +633,15 @@ ErrCode JSBadgeQueryCallBack::OnBadgeNumberQuery(const sptr<NotificationBundleOp
             return ERR_OK;
         }
         napi_acquire_threadsafe_function(tsfn_);
-        napi_call_threadsafe_function(tsfn_, (void*)dataWorker, napi_tsfn_nonblocking);
+        napi_status callStatus = napi_call_threadsafe_function(tsfn_, (void*)dataWorker, napi_tsfn_nonblocking);
         napi_release_threadsafe_function(tsfn_, napi_tsfn_release);
+        if (callStatus != napi_ok) {
+            ANS_LOGE("napi_call_threadsafe_function failed, status = %{public}d", callStatus);
+            delete dataWorker;
+            dataWorker = nullptr;
+            badgeNumber = INVALID_BADGE_NUMBER_INTERNAL;
+            return ERR_OK;
+        }
     }
     if (future.wait_for(std::chrono::milliseconds(BADGEQUERY_TIMEOUT_MS)) != std::future_status::ready) {
         ANS_LOGE("Badge query timeout after 500 ms.");

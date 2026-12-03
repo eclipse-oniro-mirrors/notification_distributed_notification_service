@@ -20,7 +20,6 @@
 #define private public
 #include "accesstoken_kit.h"
 #include "advanced_notification_service.h"
-#include "ans_result_data_synchronizer.h"
 #include "ans_subscriber_listener.h"
 #include "notification_subscriber.h"
 
@@ -161,52 +160,15 @@ HWTEST_F(AnsModuleTest, AnsModuleTest_002, Function | SmallTest | Level1)
     EXPECT_EQ((int)g_advancedNotificationService->Publish(label, req1), (int)ERR_OK);
     EXPECT_EQ((int)g_advancedNotificationService->Publish("testLabel1", req2), (int)ERR_OK);
     EXPECT_EQ((int)g_advancedNotificationService->GetActiveNotifications(notificationsReqs, ""), (int)ERR_OK);
-    auto result = ERR_OK;
-    sptr<AnsResultDataSynchronizerImpl> synchronizer = new (std::nothrow) AnsResultDataSynchronizerImpl();
-    auto ret = g_advancedNotificationService->GetActiveNotifications("",
-        iface_cast<IAnsResultDataSynchronizer>(synchronizer->AsObject()));
-    if (ret == ERR_OK) {
-        synchronizer->Wait();
-        ASSERT_EQ(synchronizer->GetResultCode(), result);
-    } else {
-        ASSERT_EQ(ret, result);
-    }
 
     uint64_t num;
     g_advancedNotificationService->GetActiveNotificationNums(num);
     EXPECT_EQ(num, 3);
-    result = ERR_OK;
-    synchronizer = new (std::nothrow) AnsResultDataSynchronizerImpl();
-    ret = g_advancedNotificationService->Cancel(2, "testLabel1", "",
-        iface_cast<IAnsResultDataSynchronizer>(synchronizer->AsObject()));
-    if (ret == ERR_OK) {
-        synchronizer->Wait();
-        ASSERT_EQ(synchronizer->GetResultCode(), result);
-    } else {
-        ASSERT_EQ(ret, result);
-    }
+    EXPECT_EQ((int)g_advancedNotificationService->Cancel(2, "testLabel1", ""), (int)ERR_OK);
 
     EXPECT_EQ((int)g_advancedNotificationService->GetAllActiveNotifications(notifications), (int)ERR_OK);
-    result = ERR_OK;
-    synchronizer = new (std::nothrow) AnsResultDataSynchronizerImpl();
-    ret = g_advancedNotificationService->GetAllActiveNotifications(
-        iface_cast<IAnsResultDataSynchronizer>(synchronizer->AsObject()));
-    if (ret == ERR_OK) {
-        synchronizer->Wait();
-        ASSERT_EQ(synchronizer->GetResultCode(), result);
-    } else {
-        ASSERT_EQ(ret, result);
-    }
 
-    result = ERR_OK;
-    ret = g_advancedNotificationService->CancelAll("",
-        iface_cast<IAnsResultDataSynchronizer>(synchronizer->AsObject()));
-    if (ret == ERR_OK) {
-        synchronizer->Wait();
-        ASSERT_EQ(synchronizer->GetResultCode(), result);
-    } else {
-        ASSERT_EQ(ret, result);
-    }
+    EXPECT_EQ((int)g_advancedNotificationService->CancelAll(""), (int)ERR_OK);
 }
 
 /**
@@ -247,7 +209,7 @@ HWTEST_F(AnsModuleTest, AnsModuleTest_003, Function | SmallTest | Level1)
     g_advancedNotificationService->SetNotificationsEnabledForBundle("", false);
 
     g_advancedNotificationService->Publish(label, req);
-    std::this_thread::sleep_for(std::chrono::milliseconds(200));
+    g_advancedNotificationService->SelfClean(false);
     EXPECT_EQ(true, passed);
     g_advancedNotificationService->Unsubscribe(listener, subscriberInfo);
 }
@@ -306,7 +268,7 @@ HWTEST_F(AnsModuleTest, AnsModuleTest_005, Function | SmallTest | Level1)
     // publish request
     g_advancedNotificationService->Publish(label, req);
     g_advancedNotificationService->Publish(label, req1);
-    std::this_thread::sleep_for(std::chrono::milliseconds(200));
+    g_advancedNotificationService->SelfClean(false);
     EXPECT_TRUE(passed);
     g_advancedNotificationService->Unsubscribe(listener, subscriberInfo);
 }
@@ -350,7 +312,7 @@ HWTEST_F(AnsModuleTest, AnsModuleTest_006, Function | SmallTest | Level1)
 
     // publish request
     g_advancedNotificationService->Publish(label, req);
-    std::this_thread::sleep_for(std::chrono::milliseconds(200));
+    g_advancedNotificationService->SelfClean(false);
     EXPECT_TRUE(passed);
     g_advancedNotificationService->Unsubscribe(listener, subscriberInfo);
 }
@@ -411,7 +373,7 @@ HWTEST_F(AnsModuleTest, AnsModuleTest_007, Function | SmallTest | Level1)
     // publish request
     g_advancedNotificationService->Publish(label, req);
     g_advancedNotificationService->Publish(label, req1);
-    std::this_thread::sleep_for(std::chrono::milliseconds(200));
+    g_advancedNotificationService->SelfClean(false);
     EXPECT_TRUE(passed);
     g_advancedNotificationService->Unsubscribe(listener, subscriberInfo);
 }
@@ -455,7 +417,7 @@ HWTEST_F(AnsModuleTest, AnsModuleTest_0013, Function | SmallTest | Level1)
 
     // publish request
     g_advancedNotificationService->Publish(label, req);
-    std::this_thread::sleep_for(std::chrono::milliseconds (200));
+    g_advancedNotificationService->SelfClean(false);
     EXPECT_TRUE(passed);
     g_advancedNotificationService->Unsubscribe(listener, subscriberInfo);
 }
@@ -499,7 +461,7 @@ HWTEST_F(AnsModuleTest, AnsModuleTest_0014, Function | SmallTest | Level1)
 
     // publish request
     g_advancedNotificationService->Publish(label, req);
-    std::this_thread::sleep_for(std::chrono::milliseconds(200));
+    g_advancedNotificationService->SelfClean(false);
     EXPECT_TRUE(passed);
     g_advancedNotificationService->Unsubscribe(listener, subscriberInfo);
 }
@@ -543,7 +505,7 @@ HWTEST_F(AnsModuleTest, AnsModuleTest_0015, Function | SmallTest | Level1)
 
     // publish request
     g_advancedNotificationService->Publish(label, req);
-    std::this_thread::sleep_for(std::chrono::milliseconds(200));
+    g_advancedNotificationService->SelfClean(false);
     EXPECT_TRUE(passed);
     g_advancedNotificationService->Unsubscribe(listener, subscriberInfo);
 }
@@ -587,7 +549,7 @@ HWTEST_F(AnsModuleTest, AnsModuleTest_0017, Function | SmallTest | Level1)
 
     // publish request
     g_advancedNotificationService->Publish(label, req);
-    std::this_thread::sleep_for(std::chrono::milliseconds(200));
+    g_advancedNotificationService->SelfClean(false);
     EXPECT_TRUE(passed);
     g_advancedNotificationService->Unsubscribe(listener, subscriberInfo);
 }
@@ -631,7 +593,7 @@ HWTEST_F(AnsModuleTest, AnsModuleTest_0019, Function | SmallTest | Level1)
 
     // publish request
     g_advancedNotificationService->Publish(label, req);
-    std::this_thread::sleep_for(std::chrono::milliseconds(200));
+    g_advancedNotificationService->SelfClean(false);
     EXPECT_TRUE(passed);
     g_advancedNotificationService->Unsubscribe(listener, subscriberInfo);
 }
@@ -691,7 +653,7 @@ HWTEST_F(AnsModuleTest, AnsModuleTest_0021, Function | SmallTest | Level1)
     // publish request
     g_advancedNotificationService->Publish(label, req);
     g_advancedNotificationService->Publish(label, req1);
-    std::this_thread::sleep_for(std::chrono::milliseconds(200));
+    g_advancedNotificationService->SelfClean(false);
     EXPECT_TRUE(passed);
     g_advancedNotificationService->Unsubscribe(listener, subscriberInfo);
 }
@@ -735,7 +697,7 @@ HWTEST_F(AnsModuleTest, AnsModuleTest_0023, Function | SmallTest | Level1)
 
     // publish request
     g_advancedNotificationService->Publish(label, req);
-    std::this_thread::sleep_for(std::chrono::milliseconds(200));
+    g_advancedNotificationService->SelfClean(false);
     EXPECT_TRUE(passed);
     g_advancedNotificationService->Unsubscribe(listener, subscriberInfo);
 }
@@ -794,7 +756,7 @@ HWTEST_F(AnsModuleTest, AnsModuleTest_0031, Function | SmallTest | Level1)
     // publish request
     g_advancedNotificationService->Publish(label, req);
     g_advancedNotificationService->Publish(label, req1);
-    std::this_thread::sleep_for(std::chrono::milliseconds(200));
+    g_advancedNotificationService->SelfClean(false);
     EXPECT_TRUE(passed);
     g_advancedNotificationService->Unsubscribe(listener, subscriberInfo);
 }
@@ -844,7 +806,7 @@ HWTEST_F(AnsModuleTest, AnsModuleTest_0033, Function | SmallTest | Level1)
 
     // publish request
     g_advancedNotificationService->Publish(label, req);
-    std::this_thread::sleep_for(std::chrono::milliseconds(200));
+    g_advancedNotificationService->SelfClean(false);
     EXPECT_TRUE(passed);
     g_advancedNotificationService->Unsubscribe(listener, subscriberInfo);
 }
@@ -894,7 +856,7 @@ HWTEST_F(AnsModuleTest, AnsModuleTest_0034, Function | SmallTest | Level1)
 
     // publish request
     g_advancedNotificationService->Publish(label, req);
-    std::this_thread::sleep_for(std::chrono::milliseconds(200));
+    g_advancedNotificationService->SelfClean(false);
     EXPECT_TRUE(passed);
     g_advancedNotificationService->Unsubscribe(listener, subscriberInfo);
 }
@@ -939,13 +901,8 @@ HWTEST_F(AnsModuleTest, AnsModuleTest_0035, Function | SmallTest | Level1)
 
     // publish request
     g_advancedNotificationService->Publish(label, req);
-    sptr<AnsResultDataSynchronizerImpl> synchronizer = new (std::nothrow) AnsResultDataSynchronizerImpl();
-    auto ret = g_advancedNotificationService->Cancel(0, label, "",
-        iface_cast<IAnsResultDataSynchronizer>(synchronizer->AsObject()));
-    if (ret == ERR_OK) {
-        synchronizer->Wait();
-    }
-    std::this_thread::sleep_for(std::chrono::milliseconds(200));
+    g_advancedNotificationService->Cancel(0, label, "");
+    g_advancedNotificationService->SelfClean(false);
     EXPECT_TRUE(passed);
     g_advancedNotificationService->Unsubscribe(listener, subscriberInfo);
 }
@@ -990,13 +947,8 @@ HWTEST_F(AnsModuleTest, AnsModuleTest_0036, Function | SmallTest | Level1)
 
     // publish request
     g_advancedNotificationService->Publish(label, req);
-    sptr<AnsResultDataSynchronizerImpl> synchronizer = new (std::nothrow) AnsResultDataSynchronizerImpl();
-    auto ret = g_advancedNotificationService->CancelAll("",
-        iface_cast<IAnsResultDataSynchronizer>(synchronizer->AsObject()));
-    if (ret == ERR_OK) {
-        synchronizer->Wait();
-    }
-    std::this_thread::sleep_for(std::chrono::milliseconds(200));
+    g_advancedNotificationService->CancelAll("");
+    g_advancedNotificationService->SelfClean(false);
     EXPECT_TRUE(passed);
     g_advancedNotificationService->Unsubscribe(listener, subscriberInfo);
 }
@@ -1056,7 +1008,7 @@ HWTEST_F(AnsModuleTest, AnsModuleTest_0039, Function | SmallTest | Level1)
     // publish request
     g_advancedNotificationService->Publish(label, req);
     g_advancedNotificationService->Publish(label, req1);
-    std::this_thread::sleep_for(std::chrono::milliseconds(200));
+    g_advancedNotificationService->SelfClean(false);
     EXPECT_TRUE(passed);
     g_advancedNotificationService->Unsubscribe(listener, subscriberInfo);
 }
@@ -1100,7 +1052,7 @@ HWTEST_F(AnsModuleTest, AnsModuleTest_0040, Function | SmallTest | Level1)
 
     // publish request
     g_advancedNotificationService->Publish(label, req);
-    std::this_thread::sleep_for(std::chrono::milliseconds(200));
+    g_advancedNotificationService->SelfClean(false);
     EXPECT_TRUE(passed);
     g_advancedNotificationService->Unsubscribe(listener, subscriberInfo);
 }
@@ -1144,7 +1096,7 @@ HWTEST_F(AnsModuleTest, AnsModuleTest_0041, Function | SmallTest | Level1)
 
     // publish request
     g_advancedNotificationService->Publish(label, req);
-    std::this_thread::sleep_for(std::chrono::milliseconds(200));
+    g_advancedNotificationService->SelfClean(false);
     EXPECT_TRUE(passed);
     g_advancedNotificationService->Unsubscribe(listener, subscriberInfo);
 }
@@ -1188,7 +1140,7 @@ HWTEST_F(AnsModuleTest, AnsModuleTest_0042, Function | SmallTest | Level1)
 
     // publish request
     g_advancedNotificationService->Publish(label, req);
-    std::this_thread::sleep_for(std::chrono::milliseconds(200));
+    g_advancedNotificationService->SelfClean(false);
     EXPECT_TRUE(passed);
     g_advancedNotificationService->Unsubscribe(listener, subscriberInfo);
 }
@@ -1232,7 +1184,7 @@ HWTEST_F(AnsModuleTest, AnsModuleTest_0043, Function | SmallTest | Level1)
 
     // publish request
     g_advancedNotificationService->Publish(label, req);
-    std::this_thread::sleep_for(std::chrono::milliseconds(200));
+    g_advancedNotificationService->SelfClean(false);
     EXPECT_TRUE(passed);
     g_advancedNotificationService->Unsubscribe(listener, subscriberInfo);
 }
@@ -1411,7 +1363,7 @@ HWTEST_F(AnsModuleTest, AnsModuleTest_0058, Function | SmallTest | Level1)
     g_advancedNotificationService->SetShowBadgeEnabledForBundle(bundleOption, true);
 
     g_advancedNotificationService->Publish(label, req);
-    std::this_thread::sleep_for(std::chrono::milliseconds(200));
+    g_advancedNotificationService->SelfClean(false);
     EXPECT_EQ(true, passed);
     g_advancedNotificationService->Unsubscribe(listener, subscriberInfo);
 }
@@ -1471,7 +1423,7 @@ HWTEST_F(AnsModuleTest, AnsModuleTest_0062, Function | SmallTest | Level1)
     // publish request
     g_advancedNotificationService->Publish(label, req);
     g_advancedNotificationService->Publish(label, req1);
-    std::this_thread::sleep_for(std::chrono::milliseconds(200));
+    g_advancedNotificationService->SelfClean(false);
     EXPECT_TRUE(passed);
     g_advancedNotificationService->Unsubscribe(listener, subscriberInfo);
 }
@@ -1528,7 +1480,7 @@ HWTEST_F(AnsModuleTest, AnsModuleTest_0063, Function | SmallTest | Level1)
     // publish request
     g_advancedNotificationService->Publish(label, req);
     g_advancedNotificationService->Publish(label, req1);
-    std::this_thread::sleep_for(std::chrono::milliseconds(200));
+    g_advancedNotificationService->SelfClean(false);
     EXPECT_TRUE(passed);
     g_advancedNotificationService->Unsubscribe(listener, nullptr);
 }
@@ -1602,7 +1554,7 @@ HWTEST_F(AnsModuleTest, AnsModuleTest_0066, Function | SmallTest | Level1)
 
     // remove request
     g_advancedNotificationService->Delete("__0_1_bundleName_testLabel_0", NotificationConstant::CANCEL_REASON_DELETE);
-    std::this_thread::sleep_for(std::chrono::milliseconds(200));
+    g_advancedNotificationService->SelfClean(false);
     EXPECT_TRUE(passed);
     g_advancedNotificationService->Unsubscribe(listener, nullptr);
 }
@@ -1651,7 +1603,7 @@ HWTEST_F(AnsModuleTest, AnsModuleTest_0100, Function | SmallTest | Level1)
 
     // publish request
     g_advancedNotificationService->Publish(label, req);
-    std::this_thread::sleep_for(std::chrono::milliseconds(200));
+    g_advancedNotificationService->SelfClean(false);
     EXPECT_TRUE(passed);
     g_advancedNotificationService->Unsubscribe(listener, subscriberInfo);
 }
@@ -1693,7 +1645,7 @@ HWTEST_F(AnsModuleTest, AnsModuleTest_0101, Function | SmallTest | Level1)
 
     // publish request
     g_advancedNotificationService->Publish(label, req);
-    std::this_thread::sleep_for(std::chrono::milliseconds(200));
+    g_advancedNotificationService->SelfClean(false);
     EXPECT_TRUE(passed);
     g_advancedNotificationService->Unsubscribe(listener, subscriberInfo);
 }
@@ -1735,7 +1687,7 @@ HWTEST_F(AnsModuleTest, AnsModuleTest_0102, Function | SmallTest | Level1)
 
     // publish request
     g_advancedNotificationService->Publish(label, req);
-    std::this_thread::sleep_for(std::chrono::milliseconds(200));
+    g_advancedNotificationService->SelfClean(false);
     EXPECT_TRUE(passed);
     g_advancedNotificationService->Unsubscribe(listener, subscriberInfo);
 }
@@ -1806,7 +1758,7 @@ HWTEST_F(AnsModuleTest, AnsModuleTest_0106, Function | SmallTest | Level1)
 
     // publish request
     g_advancedNotificationService->Publish(label, req);
-    std::this_thread::sleep_for(std::chrono::milliseconds(200));
+    g_advancedNotificationService->SelfClean(false);
     EXPECT_TRUE(passed);
     g_advancedNotificationService->Unsubscribe(listener, subscriberInfo);
 }
@@ -1930,7 +1882,7 @@ HWTEST_F(AnsModuleTest, AnsModuleTest_0110, Function | SmallTest | Level1)
 
     // unsubscriber
     g_advancedNotificationService->Unsubscribe(listener, subscriberInfo);
-    std::this_thread::sleep_for(std::chrono::milliseconds(200));
+    g_advancedNotificationService->SelfClean(false);
     EXPECT_EQ(passed, true);
 }
 
@@ -2012,9 +1964,9 @@ HWTEST_F(AnsModuleTest, AnsModuleTest_0112, Function | SmallTest | Level1)
 
     // publish request
     g_advancedNotificationService->Publish(label, req);
-    std::this_thread::sleep_for(std::chrono::milliseconds(200));
+    g_advancedNotificationService->SelfClean(false);
     g_advancedNotificationService->Publish(label, req1);
-    std::this_thread::sleep_for(std::chrono::milliseconds(200));
+    g_advancedNotificationService->SelfClean(false);
     EXPECT_TRUE(passed);
     g_advancedNotificationService->Unsubscribe(listener, nullptr);
 }
@@ -2077,9 +2029,9 @@ HWTEST_F(AnsModuleTest, AnsModuleTest_0113, Function | SmallTest | Level1)
 
     // publish request
     g_advancedNotificationService->Publish(label, req);
-    std::this_thread::sleep_for(std::chrono::milliseconds(200));
+    g_advancedNotificationService->SelfClean(false);
     g_advancedNotificationService->Publish(label, req1);
-    std::this_thread::sleep_for(std::chrono::milliseconds(200));
+    g_advancedNotificationService->SelfClean(false);
     g_advancedNotificationService->Unsubscribe(listener, nullptr);
     EXPECT_TRUE(passed);
 }
@@ -2142,9 +2094,9 @@ HWTEST_F(AnsModuleTest, AnsModuleTest_0114, Function | SmallTest | Level1)
     req1->SetSlotType(NotificationConstant::SlotType::CONTENT_INFORMATION);
     // publish request
     g_advancedNotificationService->Publish(label, req);
-    std::this_thread::sleep_for(std::chrono::milliseconds(200));
+    g_advancedNotificationService->SelfClean(false);
     g_advancedNotificationService->Publish(label, req1);
-    std::this_thread::sleep_for(std::chrono::milliseconds(200));
+    g_advancedNotificationService->SelfClean(false);
     g_advancedNotificationService->Unsubscribe(listener, nullptr);
     EXPECT_TRUE(passed);
 }
@@ -2208,9 +2160,9 @@ HWTEST_F(AnsModuleTest, AnsModuleTest_0116, Function | SmallTest | Level1)
 
     // publish request
     g_advancedNotificationService->Publish(label, req);
-    std::this_thread::sleep_for(std::chrono::milliseconds(200));
+    g_advancedNotificationService->SelfClean(false);
     g_advancedNotificationService->Publish(label, req1);
-    std::this_thread::sleep_for(std::chrono::milliseconds(200));
+    g_advancedNotificationService->SelfClean(false);
     EXPECT_TRUE(passed);
     g_advancedNotificationService->Unsubscribe(listener, nullptr);
 }
@@ -2274,9 +2226,9 @@ HWTEST_F(AnsModuleTest, AnsModuleTest_0117, Function | SmallTest | Level1)
 
     // publish request
     g_advancedNotificationService->Publish(label, req);
-    std::this_thread::sleep_for(std::chrono::milliseconds(200));
+    g_advancedNotificationService->SelfClean(false);
     g_advancedNotificationService->Publish(label, req1);
-    std::this_thread::sleep_for(std::chrono::milliseconds(200));
+    g_advancedNotificationService->SelfClean(false);
     EXPECT_TRUE(passed);
     g_advancedNotificationService->Unsubscribe(listener, nullptr);
 }
@@ -2321,7 +2273,7 @@ HWTEST_F(AnsModuleTest, AnsModuleTest_0120, Function | SmallTest | Level1)
     g_advancedNotificationService->SetNotificationsEnabledForBundle("bundleName", false);
 
     g_advancedNotificationService->Publish(label, req);
-    std::this_thread::sleep_for(std::chrono::milliseconds(200));
+    g_advancedNotificationService->SelfClean(false);
     EXPECT_EQ(true, passed);
     g_advancedNotificationService->Unsubscribe(listener, subscriberInfo);
 }
@@ -2460,24 +2412,24 @@ HWTEST_F(AnsModuleTest, AnsModuleTest_0123, Function | SmallTest | Level1)
     req4->SetContent(content2);
 
     g_advancedNotificationService->Publish("testLabel", req);
-    std::this_thread::sleep_for(std::chrono::milliseconds(200));
+    g_advancedNotificationService->SelfClean(false);
     EXPECT_EQ(ret, 1);
     g_advancedNotificationService->Publish("testLabel", req1);
-    std::this_thread::sleep_for(std::chrono::milliseconds(200));
+    g_advancedNotificationService->SelfClean(false);
     EXPECT_EQ(ret, 2);
     g_advancedNotificationService->Publish("testLabel", req2);
-    std::this_thread::sleep_for(std::chrono::milliseconds(200));
+    g_advancedNotificationService->SelfClean(false);
     EXPECT_EQ(ret, 3);
     g_advancedNotificationService->Publish("testLabel", req3);
-    std::this_thread::sleep_for(std::chrono::milliseconds(200));
+    g_advancedNotificationService->SelfClean(false);
     EXPECT_EQ(ret, 4);
     g_advancedNotificationService->Publish("testLabel", req4);
-    std::this_thread::sleep_for(std::chrono::milliseconds(200));
+    g_advancedNotificationService->SelfClean(false);
     EXPECT_EQ(ret, 5);
     g_advancedNotificationService->DeleteAllByUser(0);
-    std::this_thread::sleep_for(std::chrono::milliseconds(200));
+    g_advancedNotificationService->SelfClean(false);
     g_advancedNotificationService->Unsubscribe(listener, nullptr);
-    std::this_thread::sleep_for(std::chrono::milliseconds(200));
+    g_advancedNotificationService->SelfClean(false);
     EXPECT_TRUE(passed);
 }
 
@@ -2519,7 +2471,7 @@ HWTEST_F(AnsModuleTest, AnsModuleTest_0124, Function | SmallTest | Level1)
 
     // publish request
     g_advancedNotificationService->Publish(label, req);
-    std::this_thread::sleep_for(std::chrono::milliseconds(200));
+    g_advancedNotificationService->SelfClean(false);
     g_advancedNotificationService->Unsubscribe(listener, nullptr);
     EXPECT_TRUE(passed);
 }
@@ -2560,7 +2512,7 @@ HWTEST_F(AnsModuleTest, AnsModuleTest_0125, Function | SmallTest | Level1)
     req->SetContent(content2);
     // publish request
     g_advancedNotificationService->Publish(label, req);
-    std::this_thread::sleep_for(std::chrono::milliseconds(200));
+    g_advancedNotificationService->SelfClean(false);
     g_advancedNotificationService->Unsubscribe(listener, nullptr);
     EXPECT_TRUE(passed);
 }
@@ -2603,7 +2555,7 @@ HWTEST_F(AnsModuleTest, AnsModuleTest_0126, Function | SmallTest | Level1)
 
     // publish request
     g_advancedNotificationService->Publish(label, req);
-    std::this_thread::sleep_for(std::chrono::milliseconds(200));
+    g_advancedNotificationService->SelfClean(false);
     g_advancedNotificationService->Unsubscribe(listener, nullptr);
     EXPECT_TRUE(passed);
 }
@@ -2661,9 +2613,9 @@ HWTEST_F(AnsModuleTest, AnsModuleTest_0127, Function | SmallTest | Level1)
 
     // publish
     EXPECT_EQ(g_advancedNotificationService->Publish(label, req), ERR_OK);
-    std::this_thread::sleep_for(std::chrono::milliseconds(200));
+    g_advancedNotificationService->SelfClean(false);
     EXPECT_EQ(g_advancedNotificationService->Publish(label, req1), ERR_OK);
-    std::this_thread::sleep_for(std::chrono::milliseconds(200));
+    g_advancedNotificationService->SelfClean(false);
     g_advancedNotificationService->Unsubscribe(listener, nullptr);
     EXPECT_EQ(ret, EXPECT_REQUST_NUM);
 }
@@ -2721,9 +2673,9 @@ HWTEST_F(AnsModuleTest, AnsModuleTest_0128, Function | SmallTest | Level1)
 
     // publish
     EXPECT_EQ(g_advancedNotificationService->Publish(label, req), ERR_OK);
-    std::this_thread::sleep_for(std::chrono::milliseconds(200));
+    g_advancedNotificationService->SelfClean(false);
     EXPECT_EQ(g_advancedNotificationService->Publish(label, req1), ERR_OK);
-    std::this_thread::sleep_for(std::chrono::milliseconds(200));
+    g_advancedNotificationService->SelfClean(false);
     g_advancedNotificationService->Unsubscribe(listener, nullptr);
     EXPECT_EQ(ret, EXPECT_REQUST_NUM);
 }
@@ -2780,12 +2732,7 @@ HWTEST_F(AnsModuleTest, AnsModuleTest_0131, Function | SmallTest | Level1)
     subscriber->canceledCb_ = [](const std::shared_ptr<Notification> &request,
                                   const std::shared_ptr<NotificationSortingMap> &sortingMap,
                                   int deleteReason) { passed = true; };
-    sptr<AnsResultDataSynchronizerImpl> synchronizer = new (std::nothrow) AnsResultDataSynchronizerImpl();
-    auto ret = g_advancedNotificationService->Cancel(1, "1", "",
-        iface_cast<IAnsResultDataSynchronizer>(synchronizer->AsObject()));
-    if (ret == ERR_OK) {
-        synchronizer->Wait();
-    }
+    g_advancedNotificationService->Cancel(1, "1", "");
     g_advancedNotificationService->Unsubscribe(listener, nullptr);
     EXPECT_EQ(false, passed);
 }
@@ -2830,7 +2777,7 @@ HWTEST_F(AnsModuleTest, AnsModuleTest_0132, Function | SmallTest | Level1)
     EXPECT_EQ(g_advancedNotificationService->SetDoNotDisturbDate(100, date), ERR_OK);
 
     EXPECT_EQ(g_advancedNotificationService->Publish(label, req), ERR_OK);
-    std::this_thread::sleep_for(std::chrono::milliseconds(200));
+    g_advancedNotificationService->SelfClean(false);
     EXPECT_EQ(g_advancedNotificationService->Unsubscribe(listener, nullptr), ERR_OK);
     EXPECT_TRUE(passed);
 }
@@ -2881,7 +2828,7 @@ HWTEST_F(AnsModuleTest, AnsModuleTest_0133, Function | SmallTest | Level1)
     EXPECT_EQ(g_advancedNotificationService->SetDoNotDisturbDate(100, date), ERR_OK);
 
     EXPECT_EQ(g_advancedNotificationService->Publish(label, req), ERR_OK);
-    std::this_thread::sleep_for(std::chrono::milliseconds(200));
+    g_advancedNotificationService->SelfClean(false);
     EXPECT_EQ(g_advancedNotificationService->Unsubscribe(listener, nullptr), ERR_OK);
     EXPECT_TRUE(passed);
 }
@@ -2932,7 +2879,7 @@ HWTEST_F(AnsModuleTest, AnsModuleTest_0134, Function | SmallTest | Level1)
     EXPECT_EQ(g_advancedNotificationService->SetDoNotDisturbDate(100, date), ERR_OK);
 
     EXPECT_EQ(g_advancedNotificationService->Publish(label, req), ERR_OK);
-    std::this_thread::sleep_for(std::chrono::milliseconds(200));
+    g_advancedNotificationService->SelfClean(false);
     EXPECT_EQ(g_advancedNotificationService->Unsubscribe(listener, nullptr), ERR_OK);
     EXPECT_TRUE(passed);
 }
@@ -2983,7 +2930,7 @@ HWTEST_F(AnsModuleTest, AnsModuleTest_0135, Function | SmallTest | Level1)
     EXPECT_EQ(g_advancedNotificationService->SetDoNotDisturbDate(100, date), ERR_OK);
 
     EXPECT_EQ(g_advancedNotificationService->Publish(label, req), ERR_OK);
-    std::this_thread::sleep_for(std::chrono::milliseconds(200));
+    g_advancedNotificationService->SelfClean(false);
     EXPECT_EQ(g_advancedNotificationService->Unsubscribe(listener, nullptr), ERR_OK);
     EXPECT_TRUE(passed);
 }

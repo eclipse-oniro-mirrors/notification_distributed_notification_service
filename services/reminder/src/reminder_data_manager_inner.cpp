@@ -25,10 +25,15 @@
 #include "reminder_calendar_share_table.h"
 
 #include "ipc_skeleton.h"
+#include "nlohmann/json.hpp"
 #include "notification_helper.h"
 #include "data_share_permission.h"
 #include "ability_manager_client.h"
 #include "in_process_call_wrapper.h"
+#include "form_mgr_interface.h"
+#include "if_system_ability_manager.h"
+#include "iservice_registry.h"
+#include "system_ability_definition.h"
 #ifdef HAS_HISYSEVENT_PART
 #include <sys/statfs.h>
 #include "hisysevent.h"
@@ -54,12 +59,9 @@ constexpr int32_t TOTAL_MAX_NUMBER_SHOW_AT_ONCE = 500;
 // The maximun number of system that can be start extension count
 constexpr int32_t TOTAL_MAX_NUMBER_START_EXTENSION = 100;
 constexpr int32_t CONNECT_EXTENSION_INTERVAL = 100;
-static constexpr uint64_t VIBRATION_PERIOD = (uint64_t)1000 * 1000;  // 1000us
-static constexpr const char* USER_SETINGS_DATA_SECURE_URI =
-    "datashare:///com.ohos.settingsdata/entry/settingsdata/USER_SETTINGSDATA_SECURE_";
-static constexpr const char* FOCUS_MODE_ENABLE_URI = "?Proxy=true&key=focus_mode_enable";
-static constexpr const char* FOCUS_MODE_ENABLE = "focus_mode_enable";
 static constexpr int32_t CONNECT_EXTENSION_MAX_RETRY_TIMES = 3;
+static constexpr uint64_t VIBRATION_PERIOD = (uint64_t)1000 * 1000;  // 1000us
+static constexpr uint64_t REMINDER_FDSAN_TAG = 0xC84;
 }
 
 static uint64_t GetRemainPartitionSize(const std::string& partitionName)
@@ -100,6 +102,9 @@ bool ReminderDataManager::IsActionButtonDataShareValid(const sptr<ReminderReques
     auto actionButtonMap = reminder->GetActionButtons();
     for (auto it = actionButtonMap.begin(); it != actionButtonMap.end(); ++it) {
         ReminderRequest::ActionButtonInfo& buttonInfo = it->second;
+        if (buttonInfo.dataShareUpdate == nullptr) {
+            continue;
+        }
         if (buttonInfo.dataShareUpdate->uri.empty()) {
             continue;
         }
@@ -237,7 +242,7 @@ void ReminderDataManager::OnDataShareInsertOrDelete()
     std::vector<sptr<ReminderRequest>> extensionReminders;
     CheckReminderTime(immediatelyReminders, extensionReminders);
     ShowLimit limits;
-    HandleImmediatelyShow(immediatelyReminders, limits, false, false);
+    HandleImmediatelyShow(immediatelyReminders, limits);
     StartRecentReminder();
 }
 
@@ -262,7 +267,10 @@ void ReminderDataManager::UpdateShareReminders(const std::map<std::string, sptr<
         ReminderRequestCalendar* calendar = static_cast<ReminderRequestCalendar*>((*it).GetRefPtr());
         calendar->Copy(iter->second);
         if ((*it)->IsShowing()) {
-            ShowReminder((*it), false, false, false, true);
+            ShowLimit limits;
+            limits.isSlienceNotification = true;
+            limits.isUpdateDeliveryTime = false;
+            ShowReminder((*it), limits);
         }
     }
 }
@@ -538,26 +546,89 @@ void ReminderDataManager::ReportUserDataSizeEvent()
 #endif
 }
 
-bool ReminderDataManager::CheckSoundConfig(const sptr<ReminderRequest> reminder, const uint32_t slotFlag)
+bool ReminderDataManager::ParseWhiteListAndMatch(const std::string& listInfo, const int32_t uid,
+    const std::string& bundleName)
 {
-#ifdef PLAYER_FRAMEWORK_ENABLE
-    uint32_t closeSoundFlag = static_cast<uint32_t>(
-        NotificationNapi::NotificationControlFlagStatus::NOTIFICATION_STATUS_CLOSE_SOUND);
-    if (!(slotFlag & closeSoundFlag)) {
-        ANSR_LOGE("Application sound flag is close.");
+    if (!nlohmann::json::accept(listInfo)) {
+        ANSR_LOGW("White list not a json string.");
         return false;
     }
-    std::string uriStr = USER_SETINGS_DATA_SECURE_URI + std::to_string(reminder->GetUserId())
-        + FOCUS_MODE_ENABLE_URI;
+    nlohmann::json root = nlohmann::json::parse(listInfo, nullptr, false);
+    if (root.is_discarded()) {
+        ANSR_LOGW("Parse White list json data failed.");
+        return false;
+    }
+    if (!root.is_array()) {
+        ANSR_LOGW("White list json is not an array.");
+        return false;
+    }
+    for (const auto& item : root) {
+        if (!item.is_object() || !item.contains("bundle") || !item["bundle"].is_string() ||
+            !item.contains("uid") || !item["uid"].is_number()) {
+            continue;
+        }
+        if (item["bundle"].get<std::string>() == bundleName && item["uid"].get<int32_t>() == uid) {
+            return true;
+        }
+    }
+    return false;
+}
+
+bool ReminderDataManager::IsInDoNotDisturbMode(const int32_t userId, const int32_t uid, const std::string& bundleName)
+{
+#ifdef PLAYER_FRAMEWORK_ENABLE
+    constexpr const char* USER_SETINGS_DATA_SECURE_URI =
+        "datashare:///com.ohos.settingsdata/entry/settingsdata/USER_SETTINGSDATA_SECURE_";
+    constexpr const char* FOCUS_MODE_ENABLE_URI = "?Proxy=true&key=focus_mode_enable";
+    constexpr const char* FOCUS_MODE_ENABLE = "focus_mode_enable";
+    std::string uriStr = USER_SETINGS_DATA_SECURE_URI + std::to_string(userId) + FOCUS_MODE_ENABLE_URI;
     Uri enableUri(uriStr);
     std::string enable;
     bool ret = ReminderDataShareHelper::GetInstance().Query(enableUri, FOCUS_MODE_ENABLE, enable);
     if (!ret) {
         ANSR_LOGE("Query focus mode enable failed.");
+        return true;
+    }
+    if (enable.compare("1") != 0) {
         return false;
     }
-    if (enable.compare("1") == 0) {
-        ANSR_LOGI("Currently not is do not disurb mode.");
+    // Whitelist for Permitted Disturbances
+    constexpr const char* NOTIFICATION_WHITE_LIST_URI = "?Proxy=true&key=intelligent_scene_notification_white_list";
+    uriStr = USER_SETINGS_DATA_SECURE_URI + std::to_string(userId) + NOTIFICATION_WHITE_LIST_URI;
+    constexpr const char* NOTIFICATION_WHITE_LIST = "intelligent_scene_notification_white_list";
+    Uri listUri(uriStr);
+    std::string listInfo;
+    ReminderDataShareHelper::GetInstance().Query(listUri, NOTIFICATION_WHITE_LIST, listInfo);
+    if (ParseWhiteListAndMatch(listInfo, uid, bundleName)) {
+        ANSR_LOGI("Currently is do not disurb mode, but %{public}s in white list.", bundleName.c_str());
+        return false;
+    }
+#endif
+    ANSR_LOGI("Currently is do not disurb mode.");
+    return true;
+}
+
+bool ReminderDataManager::CheckSoundConfig(const bool isInDoNotDisturbMode, const int32_t isSilentEnabled,
+    const uint32_t slotFlag, const bool isBundleForbidden)
+{
+#ifdef PLAYER_FRAMEWORK_ENABLE
+    // 被健康使用设备禁用
+    if (isBundleForbidden) {
+        ANSR_LOGW("The application has forbidden.");
+        return false;
+    }
+    if (isInDoNotDisturbMode) {
+        return false;
+    }
+    if (isSilentEnabled == static_cast<int32_t>(NotificationConstant::SWITCH_STATE::USER_MODIFIED_ON) ||
+        isSilentEnabled == static_cast<int32_t>(NotificationConstant::SWITCH_STATE::SYSTEM_DEFAULT_ON)) {
+        ANSR_LOGW("The application has enabled silent notifications.");
+        return false;
+    }
+    uint32_t closeSoundFlag = static_cast<uint32_t>(
+        NotificationNapi::NotificationControlFlagStatus::NOTIFICATION_STATUS_CLOSE_SOUND);
+    if (!(slotFlag & closeSoundFlag)) {
+        ANSR_LOGE("Application sound flag is close.");
         return false;
     }
 #endif
@@ -582,9 +653,54 @@ void ReminderDataManager::StartVibration()
 #endif
 }
 
-bool ReminderDataManager::CheckVibrationConfig(const uint32_t slotFlag)
+bool ReminderDataManager::GetSettingsData(const int32_t userId)
 {
 #ifdef PLAYER_FRAMEWORK_ENABLE
+    constexpr const char* USER_SETINGS_DATA_URI =
+        "datashare:///com.ohos.settingsdata/entry/settingsdata/USER_SETTINGSDATA_";
+    constexpr const char* VIBRATE_ENABLE_URI = "?Proxy=true&key=hw_vibrate_when_ringing";
+    constexpr const char* VIBRATE_ENABLE = "hw_vibrate_when_ringing";
+    std::string uriStr = USER_SETINGS_DATA_URI + std::to_string(userId) + VIBRATE_ENABLE_URI;
+    Uri enableUri(uriStr);
+    std::string enable = "1";  // settingsdata default value
+    bool ret = ReminderDataShareHelper::GetInstance().Query(enableUri, VIBRATE_ENABLE, enable);
+    if (!ret) {
+        ANSR_LOGE("Query vibrate enable failed.");
+        return false;
+    }
+    if (enable.compare("0") == 0) {
+        ANSR_LOGI("Vibrate enable value is 0.");
+        return false;
+    }
+#endif
+    return true;
+}
+
+bool ReminderDataManager::CheckVibrationConfig(const int32_t userId, const bool isInDoNotDisturbMode,
+    const int32_t isSilentEnabled, const uint32_t slotFlag, const bool isBundleForbidden)
+{
+#ifdef PLAYER_FRAMEWORK_ENABLE
+    // 被健康使用设备禁用
+    if (isBundleForbidden) {
+        ANSR_LOGW("The application has forbidden.");
+        return false;
+    }
+    // 免打扰开关
+    if (isInDoNotDisturbMode) {
+        return false;
+    }
+    // 静默通知开关
+    if (isSilentEnabled == static_cast<int32_t>(NotificationConstant::SWITCH_STATE::USER_MODIFIED_ON) ||
+        isSilentEnabled == static_cast<int32_t>(NotificationConstant::SWITCH_STATE::SYSTEM_DEFAULT_ON)) {
+        ANSR_LOGW("The application has enabled silent notifications.");
+        return false;
+    }
+    // 响铃时振动开关
+    bool vibrateSettingEnable = GetSettingsData(userId);
+    if (!vibrateSettingEnable) {
+        return false;
+    }
+    // 振动配置信息
     if (systemSoundClient_ == nullptr) {
         return false;
     }
@@ -605,10 +721,11 @@ bool ReminderDataManager::CheckVibrationConfig(const uint32_t slotFlag)
         ANSR_LOGE("Open vibration file failed.");
         return false;
     }
+    fdsan_exchange_owner_tag(vibrationFd_, 0, REMINDER_FDSAN_TAG);
     struct stat statbuf = {0};
     if (fstat(vibrationFd_, &statbuf) != 0) {
         ANSR_LOGE("Get vibration file size failed.");
-        close(vibrationFd_);
+        fdsan_close_with_tag(vibrationFd_, REMINDER_FDSAN_TAG);
         vibrationFd_ = -1;
         return false;
     }
@@ -719,6 +836,58 @@ void ReminderDataManager::NotifyReminderState(const int32_t uid)
     std::vector<ReminderState> states = store_->QueryState(uid);
     notifyManager_->NotifyReminderState(uid, states);
     store_->DeleteState(uid);
+}
+
+void ReminderDataManager::RefreshFormsByReminder(const sptr<ReminderRequest> &reminder,
+    ReminderRequest::ActionButtonType buttonType)
+{
+    if (reminder == nullptr) {
+        ANSR_LOGE("RefreshFormsByReminder: null reminder");
+        return;
+    }
+    const std::string bundleName = reminder->GetBundleName();
+    int32_t userId = reminder->GetUserId();
+    int32_t reminderId = reminder->GetReminderId();
+    ANSR_LOGD("RefreshFormsByReminder: bundle=%{public}s, userId=%{public}d, "
+        "reminderId=%{public}d, buttonType=%{public}d",
+        bundleName.c_str(), userId, reminderId, static_cast<int32_t>(buttonType));
+    if (bundleName.empty()) {
+        ANSR_LOGE("RefreshFormsByReminder: empty bundleName, skip.");
+        return;
+    }
+
+    auto refreshTask = [bundleName, userId, reminderId, buttonType]() {
+        OHOS::AAFwk::Want refreshWant;
+        refreshWant.SetParam("reminderId", reminderId);
+        refreshWant.SetParam("reminderButtonType", static_cast<int32_t>(buttonType));
+        sptr<ISystemAbilityManager> systemAbilityManager =
+            SystemAbilityManagerClient::GetInstance().GetSystemAbilityManager();
+        if (systemAbilityManager == nullptr) {
+            ANSR_LOGE("RefreshFormsByReminder: null, systemAbilityManager.");
+            return;
+        }
+        sptr<IRemoteObject> remoteObject = systemAbilityManager->GetSystemAbility(FORM_MGR_SERVICE_ID);
+        if (remoteObject == nullptr) {
+            ANSR_LOGE("RefreshFormsByReminder: null form mgr remote object.");
+            return;
+        }
+        auto formMgrProxy = iface_cast<AppExecFwk::IFormMgr>(remoteObject);
+        if (formMgrProxy == nullptr) {
+            ANSR_LOGE("RefreshFormsByReminder: null form mgr proxy.");
+            return;
+        }
+        auto startTime = std::chrono::steady_clock::now();
+        auto errCode = formMgrProxy->UpdateFormsWithReminderAgent(bundleName, userId, refreshWant);
+        auto costMs = std::chrono::duration_cast<std::chrono::milliseconds>(
+            std::chrono::steady_clock::now() - startTime).count();
+        ANSR_LOGI("UpdateFormsWithReminderAgent: bundle=%{public}s, cost=%{public}d ms, ret=%{public}d",
+            bundleName.c_str(), static_cast<int32_t>(costMs), errCode);
+        if (errCode != ERR_OK) {
+            ANSR_LOGE("UpdateFormsWithReminderAgent: UpdateFormsWithReminderAgent failed, ret=%{public}d, "
+                "bundle=%{public}s", errCode, bundleName.c_str());
+        }
+    };
+    queue_->submit(refreshTask);
 }
 }
 }

@@ -65,12 +65,24 @@ public:
      */
     int32_t OnUpgrade(NativeRdb::RdbStore &rdbStore, int32_t oldVersion, int32_t newVersion) override;
 
+    /**
+     * @brief Delete live view data managed by this handler.
+     * @return NativeRdb::E_OK on success; an error code when cleanup failed, in which
+     * case the manager skips this handler's migration to avoid a crash-restart loop.
+     */
+    int32_t OnUpgradeFailure(NativeRdb::RdbStore &rdbStore) override;
+
+    std::string GetMigrationMarkKey() const override;
+
     /** @brief Return the fixed handler name used for registration. */
     std::string GetHandlerName() const override;
 
 private:
     /** @brief Query sqlite_master and return all table names. */
     std::set<std::string> GetTableNames(NativeRdb::RdbStore &rdbStore);
+
+    /** @brief Whether the table is a KV business table (has KEY/VALUE columns). */
+    bool IsKvBusinessTable(const std::string &tableName) const;
 
     /** @brief Process a single table and migrate all matching rows. */
     bool ProcessTable(NativeRdb::RdbStore &rdbStore, const std::string &tableName);
@@ -109,6 +121,9 @@ private:
 
     /** Key prefix that identifies live view records. */
     static const std::string LIVE_VIEW_KEY;
+
+    /** Prefix of KV business tables; non-matching tables (e.g. statistics) are skipped in cleanup. */
+    static const std::string KV_BUSINESS_TABLE_PREFIX;
 
     /** Hook manager used to perform value migration. */
     std::shared_ptr<NtfRdbHookMgr> hookMgr_;

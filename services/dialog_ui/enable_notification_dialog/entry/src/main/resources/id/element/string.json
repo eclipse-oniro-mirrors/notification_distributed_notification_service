@@ -23,7 +23,7 @@
         },
         {
             "name":"reason",
-            "value":"Ini mungkin mencakup notifikasi layar kunci, banner, lencana, suara, dan getar. Anda dapat mengubah ini di Pengaturan.",
+            "value":"Ini mungkin mencakup notifikasi layar kunci, banner, lambang, suara, dan getar. Anda dapat mengubah ini di Pengaturan.",
             "attr":{
                 "priority":"LT"
             }
@@ -59,6 +59,13 @@
         {
             "name":"ban_affect",
             "value":"\nJika Anda memilih Tolak, Anda tidak akan menerima notifikasi pesan obrolan dari aplikasi ini.",
+            "attr":{
+                "priority":"LT"
+            }
+        },
+        {
+            "name":"cjy_click_detail",
+            "value":"Lihat perincian >>",
             "attr":{
                 "priority":"translate"
             }

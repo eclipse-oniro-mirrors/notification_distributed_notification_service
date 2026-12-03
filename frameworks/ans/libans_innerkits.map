@@ -13,8 +13,35 @@
 
 1.0 {
   global:
-    *;
+    # NotificationHelper 公共 API
+    *NotificationHelper*;
+    # IDL 生成的 proxy/stub
+    *AnsManagerProxy*;
+    *AnsManagerStub*;
+    *AnsDialogCallbackProxy*;
+    *AnsDialogCallbackStub*;
+    *AnsSubscriberProxy*;
+    *AnsSubscriberStub*;
+    *AnsOperationCallbackProxy*;
+    *AnsOperationCallbackStub*;
+    *AnsSubscriberLocalLiveViewProxy*;
+    *AnsSubscriberLocalLiveViewStub*;
+    *BadgeQueryCallbackProxy*;
+    *BadgeQueryCallbackStub*;
+    # Parcelable 数据模型
+    *NotificationRequest*;
+    *NotificationContent*;
+    *NotificationSlot*;
+    *NotificationBundleOption*;
+    *NotificationDoNotDisturbDate*;
+    *NotificationSubscriber*;
+    *Notification*;
+    *Ans*;
+    # C 接口
+    OHOS_*;
+    # vtable（CFI 需要；仅导出本部件命名空间内的 vtable，
+    # 不导出 libc++/nlohmann/外部框架的 COMDAT 弱符号 vtable）
+    _ZTVN4OHOS12Notification*;
   local:
-    *mutex*;
-    *Mutex*;
+    *;
 };

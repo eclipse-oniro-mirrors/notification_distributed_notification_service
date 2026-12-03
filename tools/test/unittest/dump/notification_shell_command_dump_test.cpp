@@ -19,9 +19,9 @@
 #include "notification_shell_command.h"
 #undef private
 #include "ans_inner_errors.h"
+#include "ans_service_errors.h"
 #include "ians_manager.h"
 #include "mock_ans_manager_stub.h"
-#include "singleton.h"
 
 using namespace testing::ext;
 using namespace OHOS;
@@ -208,7 +208,7 @@ void AnmManagerDumpTest::MakeMockObjects()
     proxyPtr_ = iface_cast<IAnsManager>(stubPtr_);
 
     // set the mock proxy
-    auto ansNotificationPtr = DelayedSingleton<AnsNotification>::GetInstance();
+    auto ansNotificationPtr = AnsNotification::GetInstance();
 }
 
 /**
@@ -496,7 +496,7 @@ HWTEST_F(AnmManagerDumpTest, Anm_Notification_Shell_Dump_1300, Function | Medium
 
     NotificationShellCommand cmd(argc, argv);
 
-    EXPECT_EQ(cmd.RunSetEnableCmd(), ERR_ANS_SERVICE_NOT_CONNECTED);
+    EXPECT_EQ(cmd.RunSetEnableCmd(), ERR_ANS_INNER_SERVICE_NOT_CONNECTED);
 }
 #endif
 /**
@@ -626,6 +626,7 @@ HWTEST_F(AnmManagerDumpTest, Anm_Notification_Shell_Dump_1900, Function | Medium
     EXPECT_EQ(cmd.ExecCommand(), g_enableBundleNameNull);
 }
 
+#ifdef ANM_SUPPORT_DUMP
 /**
  * @tc.number: Anm_Command_Dump_2000
  * @tc.name: RunAsSettingCommand
@@ -647,6 +648,7 @@ HWTEST_F(AnmManagerDumpTest, Anm_Notification_Shell_Dump_2000, Function | Medium
     EXPECT_EQ(cmd.RunSetEnableCmd(), cmd.RunAsSettingCommand());
     EXPECT_EQ(cmd.ExecCommand(), g_enableObjectNull);
 }
+#endif
 
 /**
  * @tc.number: Anm_Command_Dump_2100

@@ -15,7 +15,7 @@
 #include "ani_get_notification_parameters.h"
 
 #include "ans_log_wrapper.h"
-#include "notification_helper.h"
+#include "ans_notification.h"
 #include "sts_request.h"
 #include "sts_throw_erro.h"
 #include "sts_common.h"
@@ -23,6 +23,8 @@
 namespace OHOS {
 namespace NotificationManagerSts {
 using namespace arkts::concurrency_helpers;
+using namespace OHOS::Notification;
+using OHOS::Notification::AnsNotification;
 
 void DeleteCallBackInfoWithoutPromise(ani_env* env, AsyncCallbackInfoNotificationParameters* asyncCallbackInfo)
 {
@@ -32,7 +34,10 @@ void DeleteCallBackInfoWithoutPromise(ani_env* env, AsyncCallbackInfoNotificatio
     }
     if (asyncCallbackInfo->info.callback != nullptr) {
         ANS_LOGD("Delete callback reference");
-        env->GlobalReference_Delete(asyncCallbackInfo->info.callback);
+        ani_status status = env->GlobalReference_Delete(asyncCallbackInfo->info.callback);
+        if (status != ANI_OK) {
+            ANS_LOGW("GlobalReference_Delete failed, status: %{public}d", status);
+        }
     }
     if (asyncCallbackInfo->asyncWork != nullptr) {
         ANS_LOGD("DeleteAsyncWork");
@@ -51,15 +56,20 @@ void DeleteCallBackInfo(ani_env* env, AsyncCallbackInfoNotificationParameters* a
     }
     if (asyncCallbackInfo->info.resolve != nullptr) {
         ANS_LOGD("Delete resolve reference");
-        env->GlobalReference_Delete(reinterpret_cast<ani_ref>(asyncCallbackInfo->info.resolve));
+        ani_status status = env->GlobalReference_Delete(reinterpret_cast<ani_ref>(asyncCallbackInfo->info.resolve));
+        if (status != ANI_OK) {
+            ANS_LOGW("GlobalReference_Delete failed, status: %{public}d", status);
+        }
     }
     DeleteCallBackInfoWithoutPromise(env, asyncCallbackInfo);
 }
 
 bool CheckCompleteEnvironment(ani_env **envCurr, AsyncCallbackInfoNotificationParameters* asyncCallbackInfo)
 {
-    if (asyncCallbackInfo->vm->GetEnv(ANI_VERSION_1, envCurr) != ANI_OK || envCurr == nullptr || *envCurr == nullptr) {
+    if (asyncCallbackInfo->vm->GetEnv(ANI_VERSION_1, envCurr) != ANI_OK || *envCurr == nullptr) {
         ANS_LOGE("GetEnv failed");
+        delete asyncCallbackInfo;
+        asyncCallbackInfo = nullptr;
         return false;
     }
     if (asyncCallbackInfo->info.returnCode != ERR_OK) {
@@ -88,7 +98,7 @@ void HandleGetNotificationParametersComplete(ani_env* env, WorkStatus status, vo
     if (!NotificationSts::WrapNotificationParameters(envCurr, asyncCallbackInfo->parameters,
         asyncCallbackInfo->info.result)) {
         ANS_LOGE("Create NotificationParameters failed");
-        asyncCallbackInfo->info.returnCode = Notification::ERROR_INTERNAL_ERROR;
+        asyncCallbackInfo->info.returnCode = ERR_ANS_INNER_TASK_ERR;
     }
     NotificationSts::CreateReturnData(envCurr, asyncCallbackInfo->info);
     DeleteCallBackInfoWithoutPromise(envCurr, asyncCallbackInfo);
@@ -104,6 +114,7 @@ ani_object AniGetNotificationParameters(ani_env *env, ani_int id, ani_string lab
         NotificationSts::ThrowInternerErrorWithLogE(env, "label parse failed");
         return nullptr;
     }
+    labelStr = NotificationSts::GetResizeStr(labelStr, NotificationSts::STR_MAX_SIZE);
 
     auto asyncCallbackInfo = new (std::nothrow) AsyncCallbackInfoNotificationParameters {
         .asyncWork = nullptr,
@@ -115,22 +126,29 @@ ani_object AniGetNotificationParameters(ani_env *env, ani_int id, ani_string lab
         return nullptr;
     }
 
-    ani_object promise;
+    ani_object promise = nullptr;
     NotificationSts::PaddingCallbackPromiseInfo(env, asyncCallbackInfo->info.callback,
         asyncCallbackInfo->info, promise);
-    env->GetVM(&asyncCallbackInfo->vm);
+    ani_status status = env->GetVM(&asyncCallbackInfo->vm);
+    if (status != ANI_OK) {
+        ANS_LOGE("GetVM failed, status: %{public}d", status);
+        NotificationSts::ThrowInternerErrorWithLogE(env, "GetVM failed");
+        DeleteCallBackInfo(env, asyncCallbackInfo);
+        return nullptr;
+    }
     asyncCallbackInfo->info.isCallback = false;
 
-    WorkStatus status = CreateAsyncWork(env,
+    WorkStatus workStatus = CreateAsyncWork(env,
         [](ani_env* env, void* data) {
             auto asyncData = static_cast<AsyncCallbackInfoNotificationParameters*>(data);
             if (asyncData) {
-                asyncData->info.returnCode = Notification::NotificationHelper::GetNotificationParameters(
-                    asyncData->notificationId, asyncData->label, asyncData->parameters);
+                asyncData->info.returnCode =
+                    AnsNotification::GetInstance()->GetNotificationParameters(
+                        asyncData->notificationId, asyncData->label, asyncData->parameters);
             }
         },
         HandleGetNotificationParametersComplete, (void*)asyncCallbackInfo, &(asyncCallbackInfo->asyncWork));
-    if (status != WorkStatus::OK || WorkStatus::OK != QueueAsyncWork(env, asyncCallbackInfo->asyncWork)) {
+    if (workStatus != WorkStatus::OK || WorkStatus::OK != QueueAsyncWork(env, asyncCallbackInfo->asyncWork)) {
         NotificationSts::ThrowInternerErrorWithLogE(env, "Create Async Work or QueueAsyncWork failed");
         DeleteCallBackInfo(env, asyncCallbackInfo);
         return nullptr;

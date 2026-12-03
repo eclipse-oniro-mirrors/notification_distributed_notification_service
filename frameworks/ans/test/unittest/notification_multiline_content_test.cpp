@@ -233,5 +233,125 @@ HWTEST_F(NotificationMultiLineContentTest, FromJson_00004, Function | SmallTest 
     auto res = rrc->FromJson(jsonObject);
     EXPECT_NE(res, nullptr);
 }
+
+/**
+ * @tc.name: FromJson_00005
+ * @tc.desc: Test FromJson parameters.
+ * @tc.type: FUNC
+ * @tc.require: issueI5WBBHI
+ */
+HWTEST_F(NotificationMultiLineContentTest, FromJson_00005, Function | SmallTest | Level1)
+{
+    nlohmann::json jsonObject = nlohmann::json{
+        {"expandedTitle", "test"},
+        {"briefText", "test"},
+        {"lineWantAgents", "tests"},
+    };
+    auto rrc = std::make_shared<NotificationMultiLineContent>();
+    auto res = rrc->FromJson(jsonObject);
+    EXPECT_NE(res, nullptr);
+}
+
+/**
+ * @tc.name: FromJson_00006
+ * @tc.desc: Test FromJson parameters.
+ * @tc.type: FUNC
+ * @tc.require: issueI5WBBHI
+ */
+HWTEST_F(NotificationMultiLineContentTest, FromJson_00006, Function | SmallTest | Level1)
+{
+    nlohmann::json jsonObject = nlohmann::json{
+        {"expandedTitle", "test"},
+        {"briefText", "test"},
+        {"lineWantAgents", {"tests", "tests"}},
+    };
+    auto rrc = std::make_shared<NotificationMultiLineContent>();
+    auto res = rrc->FromJson(jsonObject);
+    EXPECT_NE(res, nullptr);
+}
+
+/**
+ * @tc.name: FromJson_00007
+ * @tc.desc: Test FromJson with allLines containing non-string elements (should skip them).
+ * @tc.type: FUNC
+ * @tc.require: issueI5WBBHI
+ */
+HWTEST_F(NotificationMultiLineContentTest, FromJson_00007, Function | SmallTest | Level1)
+{
+    nlohmann::json jsonObject = nlohmann::json{
+        {"expandedTitle", "test"},
+        {"briefText", "test"},
+        {"allLines", {1, "valid", true, 3.14, "end"}}};
+    auto rrc = std::make_shared<NotificationMultiLineContent>();
+    auto res = rrc->FromJson(jsonObject);
+    EXPECT_NE(res, nullptr);
+    EXPECT_EQ(res->GetAllLines().size(), 2);
+}
+
+/**
+ * @tc.name: FromJson_00008
+ * @tc.desc: Test FromJson with lineWantAgents containing non-string elements (should skip them).
+ * @tc.type: FUNC
+ * @tc.require: issueI5WBBHI
+ */
+HWTEST_F(NotificationMultiLineContentTest, FromJson_00008, Function | SmallTest | Level1)
+{
+    nlohmann::json jsonObject = nlohmann::json{
+        {"expandedTitle", "test"},
+        {"briefText", "test"},
+        {"lineWantAgents", {1, "valid", true}}};
+    auto rrc = std::make_shared<NotificationMultiLineContent>();
+    auto res = rrc->FromJson(jsonObject);
+    EXPECT_NE(res, nullptr);
+}
+
+/**
+ * @tc.name: FromJson_00009
+ * @tc.desc: Test FromJson with allLines as non-array (should be ignored).
+ * @tc.type: FUNC
+ * @tc.require: issueI5WBBHI
+ */
+HWTEST_F(NotificationMultiLineContentTest, FromJson_00009, Function | SmallTest | Level1)
+{
+    nlohmann::json jsonObject = nlohmann::json{
+        {"expandedTitle", "test"},
+        {"briefText", "test"},
+        {"allLines", "not_array"}};
+    auto rrc = std::make_shared<NotificationMultiLineContent>();
+    auto res = rrc->FromJson(jsonObject);
+    EXPECT_NE(res, nullptr);
+    EXPECT_EQ(res->GetAllLines().size(), 0);
+}
+
+/**
+ * @tc.name: Marshalling_00002
+ * @tc.desc: Test Marshalling when lineWantAgents_ size exceeds uint8_t max (255).
+ * @tc.type: FUNC
+ * @tc.require: issue
+ */
+HWTEST_F(NotificationMultiLineContentTest, Marshalling_00002, Function | SmallTest | Level1)
+{
+    Parcel parcel;
+    auto rrc = std::make_shared<NotificationMultiLineContent>();
+    rrc->lineWantAgents_.resize(256);
+    EXPECT_EQ(rrc->Marshalling(parcel), false);
+}
+
+/**
+ * @tc.name: ReadFromParcel_NullWantAgent_001
+ * @tc.desc: Test ReadFromParcel returns false when a wantAgent parcelable reads as null.
+ * @tc.type: FUNC
+ * @tc.require: issue
+ */
+HWTEST_F(NotificationMultiLineContentTest, ReadFromParcel_NullWantAgent_001, Function | SmallTest | Level1)
+{
+    Parcel parcel;
+    auto rrc = std::make_shared<NotificationMultiLineContent>();
+    std::vector<std::shared_ptr<AbilityRuntime::WantAgent::WantAgent>> agents = {nullptr};
+    rrc->SetLineWantAgents(agents);
+    rrc->Marshalling(parcel);
+    parcel.RewindRead(0);
+    EXPECT_EQ(rrc->ReadFromParcel(parcel), false);
+}
 }
 }

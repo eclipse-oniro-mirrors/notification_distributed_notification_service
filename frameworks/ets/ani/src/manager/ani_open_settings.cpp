@@ -17,23 +17,23 @@
 
 #include "ans_log_wrapper.h"
 #include "ets_error_utils.h"
-#include "notification_helper.h"
+#include "ans_notification.h"
+#include "ans_service_errors.h"
 #include "ani_common_util.h"
 #include "sts_throw_erro.h"
 #include "ani_ans_dialog_callback.h"
 #include "sts_common.h"
 #include "sts_slot.h"
+#include "ws_common.h"
 
 namespace OHOS {
 namespace NotificationManagerSts {
 using namespace OHOS::Notification;
 using namespace OHOS::NotificationSts;
 static std::atomic<bool> isExist = false;
-const int32_t ERR__INVALID_WANT = 1011;
+
 bool GetOpenSettingsInfo(ani_env *env, ani_object content, std::shared_ptr<OpenSettingsInfo> &info)
 {
-    ANS_LOGD("enter");
-
     ani_status status = ANI_OK;
     ani_boolean stageMode = ANI_FALSE;
     status = OHOS::AbilityRuntime::IsStageContext(env, content, stageMode);
@@ -41,8 +41,7 @@ bool GetOpenSettingsInfo(ani_env *env, ani_object content, std::shared_ptr<OpenS
     if (ANI_OK != status || stageMode != ANI_TRUE) {
         ANS_LOGE("Only support stage mode");
         std::string msg = "Incorrect parameter types.Only support stage mode.";
-        ANS_LOGE("sts GetOpenSettingsInfo ERROR_PARAM_INVALID");
-        OHOS::NotificationSts::ThrowError(env, ERROR_PARAM_INVALID, msg);
+        OHOS::NotificationSts::ThrowErrorWithCode(env, ERR_ANS_INNER_INVALID_PARAM, msg);
         return false;
     }
     info->context = OHOS::AbilityRuntime::GetStageModeContext(env, content);
@@ -55,7 +54,7 @@ bool CreateUiExtCallback(ani_env *env, std::shared_ptr<SettingsModalExtensionCal
 {
     if (!uiExtCallback->Init(env, info, StsAsyncCompleteCallbackOpenSettings)) {
         ANS_LOGE("Init error");
-        info->errorCode = OHOS::Notification::ERROR_INTERNAL_ERROR;
+        info->errorCode = ERR_ANS_INNER_TASK_ERR;
         StsAsyncCompleteCallbackOpenSettings(env, info);
         return false;
     }
@@ -133,13 +132,14 @@ ani_object StsNotificationSettingResult(ani_env *env, std::shared_ptr<OpenSettin
 {
     ani_object outAniObj = nullptr;
     uint32_t slotFlags = 0;
-    info->errorCode = NotificationHelper::GetNotificationSettings(slotFlags);
+    info->errorCode =
+        AnsNotification::GetInstance()->GetNotificationSettings(slotFlags);
     if (info->errorCode != ERR_OK) {
         return nullptr;
     }
     if (NotificationSts::WrapGetNotificationSetting(env, slotFlags, outAniObj)) {
         ANS_LOGE("WrapGetNotificationSetting failed");
-        info->errorCode = OHOS::Notification::ERROR_INTERNAL_ERROR;
+        info->errorCode = ERR_ANS_INNER_TASK_ERR;
         return nullptr;
     }
     return outAniObj;
@@ -147,20 +147,14 @@ ani_object StsNotificationSettingResult(ani_env *env, std::shared_ptr<OpenSettin
 
 void StsAsyncCompleteCallbackOpenSettings(ani_env *env, std::shared_ptr<OpenSettingsInfo> info)
 {
-    ANS_LOGD("StsAsyncCompleteCallbackOpenSettings called");
     if (env == nullptr) {
         ANS_LOGE("env is null");
         return;
     }
     ani_status status;
-    int32_t errorCode = ERR_OK;
-    if (info->errorCode == OHOS::Notification::ERROR_SETTING_WINDOW_EXIST) {
-        errorCode = OHOS::Notification::ERROR_SETTING_WINDOW_EXIST;
-    } else if (info->errorCode == ERR__INVALID_WANT) {
-        errorCode = ERR__INVALID_WANT;
-    } else {
-        errorCode = info->errorCode ==
-            ERR_OK ? ERR_OK : NotificationSts::GetExternalCode(info->errorCode);
+    int32_t errorCode = info->errorCode;
+    if (info->errorCode == ERR_ANS_INNER_OK || info->errorCode == ERR_OK) {
+        errorCode = ERR_OK;
     }
     ani_object ret = nullptr;
     if (errorCode == ERR_OK) {
@@ -169,7 +163,7 @@ void StsAsyncCompleteCallbackOpenSettings(ani_env *env, std::shared_ptr<OpenSett
             ret = StsNotificationSettingResult(env, info);
         }
         if (ret == nullptr) {
-            errorCode = ERROR_INTERNAL_ERROR;
+            errorCode = ERR_ANS_INNER_TASK_ERR;
         }
     }
     if (errorCode == ERR_OK) {
@@ -177,10 +171,9 @@ void StsAsyncCompleteCallbackOpenSettings(ani_env *env, std::shared_ptr<OpenSett
             NotificationSts::ThrowInternerErrorWithLogE(env, "PromiseResolver_Resolve faild.");
         }
     } else {
-        std::string errMsg = OHOS::NotificationSts::FindAnsErrMsg(errorCode);
-        ANS_LOGE("reject. errorCode %{public}d errMsg %{public}s", errorCode, errMsg.c_str());
+        ANS_LOGE("reject. errorCode %{public}u", errorCode);
         ani_error rejection =
-            static_cast<ani_error>(OHOS::NotificationSts::CreateError(env, errorCode, errMsg));
+            static_cast<ani_error>(OHOS::NotificationSts::CreateError(env, errorCode));
         if (ANI_OK != (status = env->PromiseResolver_Reject(info->resolver, rejection))) {
             NotificationSts::ThrowInternerErrorWithLogE(env, "PromiseResolver_Resolve faild.");
         }
@@ -189,91 +182,85 @@ void StsAsyncCompleteCallbackOpenSettings(ani_env *env, std::shared_ptr<OpenSett
 
 ani_object AniOpenNotificationSettings(ani_env *env, ani_object content)
 {
-    ANS_LOGD("sts AniOpenNotificationSettings call");
     std::shared_ptr<OpenSettingsInfo> info = std::make_shared<OpenSettingsInfo>();
     if (!GetOpenSettingsInfo(env, content, info)) {
+        HistogramBoolReport("NotificationKit.APICall.openNotificationSettings", false);
         ANS_LOGE("sts AniOpenNotificationSettings GetOpenSettingsInfo fail");
-        return nullptr;
+        return NotificationSts::GetNullObject(env);
     }
     if (info->context == nullptr) {
-        ANS_LOGE("sts AniOpenNotificationSettings context is null");
-        NotificationSts::ThrowInternerErrorWithLogE(env, "");
-        return nullptr;
+        HistogramBoolReport("NotificationKit.APICall.openNotificationSettings", false);
+        NotificationSts::ThrowInternerErrorWithLogE(env, "AniOpenNotificationSettings context is null");
+        return NotificationSts::GetNullObject(env);
     }
     std::string bundleName {""};
     if (isExist.exchange(true)) {
-        ANS_LOGE("sts AniOpenNotificationSettings ERROR_SETTING_WINDOW_EXIST");
-        OHOS::NotificationSts::ThrowError(env, OHOS::Notification::ERROR_SETTING_WINDOW_EXIST,
-            NotificationSts::FindAnsErrMsg(OHOS::Notification::ERROR_SETTING_WINDOW_EXIST));
-        return nullptr;
+        HistogramBoolReport("NotificationKit.APICall.openNotificationSettings", false);
+        OHOS::NotificationSts::ThrowErrorWithCode(env, OHOS::Notification::ERR_ANS_INNER_SETTING_WINDOW_EXIST);
+        return NotificationSts::GetNullObject(env);
     }
     ani_object aniPromise {};
     ani_resolver aniResolver {};
     if (ANI_OK != env->Promise_New(&aniResolver, &aniPromise)) {
+        HistogramBoolReport("NotificationKit.APICall.openNotificationSettings", false);
         ANS_LOGE("Promise_New faild");
-        return nullptr;
+        return NotificationSts::GetNullObject(env);
     }
     info->resolver = aniResolver;
     bool success = CreateSettingsUIExtension(info->context, bundleName, env, info);
     if (success) {
-        info->errorCode = OHOS::Notification::ERR_ANS_DIALOG_POP_SUCCEEDED;
+        info->errorCode = ERR_ANS_INNER_DIALOG_POP_SUCCEEDED;
     } else {
-        info->errorCode = OHOS::Notification::ERROR_INTERNAL_ERROR;
+        info->errorCode = ERR_ANS_INNER_TASK_ERR;
     }
-    if (info->errorCode != ERR_ANS_DIALOG_POP_SUCCEEDED) {
+    if (info->errorCode != ERR_ANS_INNER_DIALOG_POP_SUCCEEDED) {
+        HistogramBoolReport("NotificationKit.APICall.openNotificationSettings", false);
         ANS_LOGE("error, code is %{public}d.", info->errorCode);
         StsAsyncCompleteCallbackOpenSettings(env, info);
         isExist.store(false);
-        return nullptr;
+        return NotificationSts::GetNullObject(env);
     }
-    ANS_LOGD("sts AniOpenNotificationSettings end");
-
+    HistogramBoolReport("NotificationKit.APICall.openNotificationSettings", true);
     return aniPromise;
 }
 
 ani_object AniOpenNotificationSettingsWithResult(ani_env *env, ani_object content)
 {
-    ANS_LOGD("sts AniOpenNotificationSettingsWithResult call");
     std::shared_ptr<OpenSettingsInfo> info = std::make_shared<OpenSettingsInfo>();
     if (!GetOpenSettingsInfo(env, content, info)) {
         ANS_LOGE("sts AniOpenNotificationSettingsWithResult GetOpenSettingsInfo fail");
-        return nullptr;
+        return NotificationSts::GetNullObject(env);
     }
     if (info->context == nullptr) {
-        ANS_LOGE("sts AniOpenNotificationSettingsWithResult context is null");
-        NotificationSts::ThrowInternerErrorWithLogE(env, "");
-        return nullptr;
+        NotificationSts::ThrowInternerErrorWithLogE(env, "AniOpenNotificationSettingsWithResult context is null");
+        return NotificationSts::GetNullObject(env);
     }
     info->isWithResult = true;
     std::string bundleName {""};
     if (isExist.exchange(true)) {
-        ANS_LOGE("sts AniOpenNotificationSettingsWithResult ERROR_SETTING_WINDOW_EXIST");
-        OHOS::NotificationSts::ThrowError(env, OHOS::Notification::ERROR_SETTING_WINDOW_EXIST,
-            NotificationSts::FindAnsErrMsg(OHOS::Notification::ERROR_SETTING_WINDOW_EXIST));
-        return nullptr;
+        OHOS::NotificationSts::ThrowErrorWithCode(env, OHOS::Notification::ERR_ANS_INNER_SETTING_WINDOW_EXIST);
+        return NotificationSts::GetNullObject(env);
     }
     ani_object aniPromise {};
     ani_resolver aniResolver {};
     if (ANI_OK != env->Promise_New(&aniResolver, &aniPromise)) {
         ANS_LOGE("Promise_New faild");
         isExist.store(false);
-        return nullptr;
+        return NotificationSts::GetNullObject(env);
     }
     info->resolver = aniResolver;
     bool success = CreateSettingsUIExtension(info->context, bundleName, env, info);
     if (success) {
-        info->errorCode = OHOS::Notification::ERR_ANS_DIALOG_POP_SUCCEEDED;
+        info->errorCode = ERR_ANS_INNER_DIALOG_POP_SUCCEEDED;
     } else {
-        info->errorCode = OHOS::Notification::ERROR_INTERNAL_ERROR;
+        info->errorCode = ERR_ANS_INNER_TASK_ERR;
     }
-    if (info->errorCode != ERR_ANS_DIALOG_POP_SUCCEEDED) {
+    if (info->errorCode != ERR_ANS_INNER_DIALOG_POP_SUCCEEDED) {
         ANS_LOGE("error, code is %{public}d.", info->errorCode);
         StsAsyncCompleteCallbackOpenSettings(env, info);
         isExist.store(false);
-        return nullptr;
+        return NotificationSts::GetNullObject(env);
     }
-    ANS_LOGD("sts AniOpenNotificationSettingsWithResult end");
-
     return aniPromise;
 }
 
@@ -380,6 +367,11 @@ void SettingsModalExtensionCallback::OnReleaseNew(int32_t releaseCode)
 void SettingsModalExtensionCallback::OnError(int32_t code, const std::string& name, const std::string& message)
 {
     ANS_LOGE("OnError, code = %{public}d,name = %{public}s, message = %{public}s", code, name.c_str(), message.c_str());
+    if (code == static_cast<int32_t>(OHOS::Rosen::WSError::WS_ERROR_START_UI_EXTENSION_ABILITY_FAILED)) {
+        ReleaseOrErrorHandle(OHOS::Notification::ERR_ANS_INNER_DEVICE_NOT_SUPPORT);
+        ProcessStatusChanged(OHOS::Notification::ERR_ANS_INNER_DEVICE_NOT_SUPPORT, false);
+        return;
+    }
     ReleaseOrErrorHandle(code);
     ProcessStatusChanged(code, false);
 }
@@ -411,7 +403,6 @@ void SettingsModalExtensionCallback::OnDestroy()
     ANS_LOGI("SettingsModalExtensionCallback OnDestroy");
     isExist.store(false);
 }
-
 
 void SettingsModalExtensionCallback::SetSessionId(int32_t sessionId)
 {

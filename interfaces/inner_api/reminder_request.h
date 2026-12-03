@@ -17,6 +17,7 @@
 #define BASE_NOTIFICATION_DISTRIBUTED_NOTIFICATION_SERVICE_INTERFACES_INNER_API_REMINDER_REQUEST_H
 
 #include <map>
+#include <mutex>
 #include <string>
 
 #include "notification_constant.h"
@@ -210,9 +211,34 @@ public:
         MAX_CHANNEL = NOTIFICATION,
     };
 
+    /**
+     * @brief Calendar / alarm time interpretation and system adaptation.
+     * DEFAULT: legacy behaviour (localtime/mktime, DST adjustment). OnTimeZoneChange keeps the historical
+     *          epoch adjustment (localtime + mktime on the current trigger instant).
+     * FIXED_TIME_ZONE: stored calendar fields are composed in UTC (gmtime_r/timegm); the physical instant is
+     *          fixed when the device time zone changes (OnTimeZoneChange is a no-op). The same instant shows as
+     *          different local wall times in different zones (e.g. 2026-08-08 20:00 in +8 appears as
+     *          2026-08-08 16:00 in +4). GetTriggerTimeWithDST returns the raw next time (no local DST nudge).
+     * SYSTEM_TIME_ZONE: stored date-time is interpreted in the current system local zone (localtime_r/mktime).
+     *          The same calendar fields stay after a zone change (e.g. 2026-08-08 20:00 in +8 remains
+     *          2026-08-08 20:00 after moving to +4). OnTimeZoneChange recomputes the trigger via
+     *          PreGetNextTriggerTimeIgnoreSnooze from those fields; DST adjustment follows DEFAULT-style logic.
+     */
+    enum class TimeZoneType : uint8_t {
+        DEFAULT = 0,
+        FIXED_TIME_ZONE,
+        SYSTEM_TIME_ZONE,
+        MAX_TIME_ZONE_TYPE = SYSTEM_TIME_ZONE,
+    };
+
     struct ButtonWantAgent {
         std::string pkgName = "";
         std::string abilityName = "";
+    };
+
+    struct NotificationRequestProxy {
+        std::string appMessageId = "";
+        bool isAlertOnce = false;
     };
 
     struct ButtonDataShareUpdate {
@@ -288,6 +314,7 @@ public:
      * @param parcel the object into the parcel
      */
     virtual bool Marshalling(Parcel &parcel) const override;
+    virtual bool WriteParcel(Parcel &parcel) const;
 
     /**
      * @brief Unmarshal object from a Parcel.
@@ -296,7 +323,6 @@ public:
      */
     static ReminderRequest *Unmarshalling(Parcel &parcel);
     virtual bool ReadFromParcel(Parcel &parcel);
-    virtual bool WriteParcel(Parcel &parcel) const;
     /**
      * @brief If the reminder is showing on the notification panel, it should not be removed automatically.
      *
@@ -338,6 +364,20 @@ public:
      * @return creator uid
      */
     int32_t GetCreatorUid() const;
+
+    /**
+     * @brief Obtains notification request proxy fields persisted with the reminder.
+     *
+     * @return NotificationRequestProxy value.
+     */
+    NotificationRequestProxy GetNotificationRequestProxy() const;
+
+    /**
+     * @brief Sets notification request proxy fields.
+     *
+     * @param proxy Indicates app message id and alert-once flag aligned with NotificationRequest.
+     */
+    void SetNotificationRequestProxy(const NotificationRequestProxy& proxy);
 
     /**
      * @brief Obtains the configured content.
@@ -471,6 +511,12 @@ public:
      */
     void SetRingChannel(const RingChannel channel);
     RingChannel GetRingChannel() const;
+
+    /**
+     * @brief Set/Get time zone handling type for reminder scheduling.
+     */
+    void SetTimeZoneType(TimeZoneType type);
+    TimeZoneType GetTimeZoneType() const;
 
     /**
      * @brief Set/Get ring loop.
@@ -850,7 +896,6 @@ public:
      * @return true if next trigger time exist and set success.
      */
     virtual bool UpdateNextReminder();
-    virtual bool SetNextTriggerTime();
 
     /**
      * @brief Check reminder request is repeat
@@ -973,8 +1018,11 @@ public:
      *
      * @param notificationRequest notification request object
      * @param isSnooze isSnooze
+     * @param index the app clone id
+     * @param isUpdateDeliveryTime is update the notification sending time to the current time
      */
-    void UpdateNotificationRequest(NotificationRequest& notificationRequest, bool isSnooze, const int32_t index);
+    void UpdateNotificationRequest(NotificationRequest& notificationRequest, bool isSnooze, const int32_t index,
+        const bool isUpdateDeliveryTime = true);
 
     /**
      * @brief Get repeated days of the week.
@@ -1007,6 +1055,20 @@ public:
      * Recover from the rdb.
      */
     void DeserializeWantAgent(const std::string& wantAgentInfo, const uint8_t type);
+
+    /**
+     * @brief Serialize notification request proxy to JSON for RDB persistence.
+     *
+     * @return JSON string containing appMessageId and isAlertOnce.
+     */
+    std::string SerializeNotificationRequestProxy() const;
+
+    /**
+     * @brief Deserialize notification request proxy from JSON recovered from RDB.
+     *
+     * @param jsonStr JSON string from database; empty or invalid input resets to defaults.
+     */
+    void DeserializeNotificationRequestProxy(const std::string& jsonStr);
 
     /**
      * @brief Serialize action button info to string.
@@ -1149,7 +1211,8 @@ private:
     bool UpdateNextReminder(const bool &force);
     void AddActionButtons(NotificationRequest& notificationRequest, const bool includeSnooze);
     void UpdateNotificationContent(NotificationRequest& notificationRequest, const bool &setSnooze);
-    void UpdateNotificationCommon(NotificationRequest& notificationRequest, bool isSnooze);
+    void UpdateNotificationCommon(NotificationRequest& notificationRequest, bool isSnooze,
+        const bool isUpdateDeliveryTime = true);
     void UpdateNotificationAddRemovalWantAgent(NotificationRequest& notificationRequest);
     void UpdateNotificationWantAgent(NotificationRequest& notificationRequest, const int32_t index);
     void UpdateNotificationMaxScreenWantAgent(NotificationRequest& notificationRequest);
@@ -1175,10 +1238,19 @@ private:
      */
     void UpdateNotificationStateForSnooze(NotificationRequest& notificationRequest);
 
-    bool MarshallingWantParameters(Parcel& parcel, const AAFwk::WantParams& params) const;
-    bool MarshallingActionButton(Parcel& parcel) const;
-    bool ReadWantParametersFromParcel(Parcel& parcel, AAFwk::WantParams& wantParams);
+    // write to parcel
+    bool WriteEnumToParcel(Parcel& parcel) const;
+    bool WriteStringToParcel(Parcel& parcel) const;
+    bool WriteWantAgentToParcel(Parcel& parcel) const;
+    bool WriteActionButtonToParcel(Parcel& parcel) const;
+    bool WriteNotificationRequestProxyToParcel(Parcel& parcel) const;
+
+    // read from parcel
+    bool ReadEnumFromParcel(Parcel& parcel);
+    bool ReadStringFromParcel(Parcel& parcel);
+    bool ReadWantAgentFromParcel(Parcel& parcel);
     bool ReadActionButtonFromParcel(Parcel& parcel);
+    bool ReadNotificationRequestProxyFromParcel(Parcel& parcel);
 
     void RecoverActionButtonJsonMode(const std::string& jsonString);
     void RecoverWantAgentByJson(const std::string& wantAgentInfo, const uint8_t& type);
@@ -1188,34 +1260,34 @@ private:
     static const std::string SEP_BUTTON_MULTI;
     static const std::string SEP_WANT_AGENT;
 
-    std::string content_ {};
-    std::string expiredContent_ {};
-    std::string snoozeContent_ {};
-    std::string displayContent_ {};
-    std::string title_ {};
-    std::string bundleName_ {};
     bool isExpired_ {false};
     bool isShare_ {false};
-    uint8_t snoozeTimes_ {0};
-    uint8_t snoozeTimesDynamic_ {0};
-    uint8_t state_ {0};
-    RingChannel ringChannel_ {RingChannel::ALARM};
-    int32_t notificationId_ {0};
-    std::string groupId_ {};
-    int32_t reminderId_ {-1};
-    int32_t userId_ {-1};
-    int32_t uid_ {-1};
     bool isSystemApp_ {false};
     bool tapDismissed_ {true};
     bool isRingLoop_ {true};
     bool forceDistributed_ {false};
     bool notDistributed_ {false};
-    int64_t autoDeletedTime_ {0};
-    std::string customButtonUri_ {};
-    std::string customRingUri_ {};
-    std::string creatorBundleName_ {};
-    int32_t creatorUid_ {-1};
 
+    uint8_t snoozeTimes_ {0};
+    uint8_t snoozeTimesDynamic_ {0};
+    uint8_t state_ {0};
+    RingChannel ringChannel_ {RingChannel::ALARM};
+    TimeZoneType timeZoneType_ {TimeZoneType::DEFAULT};
+    ReminderType reminderType_ {ReminderType::INVALID};
+
+    int32_t notificationId_ {0};
+    int32_t reminderId_ {-1};
+    int32_t userId_ {-1};
+    int32_t uid_ {-1};
+    int32_t creatorUid_ {-1};
+    int32_t titleResourceId_ {0};
+    int32_t contentResourceId_ {0};
+    int32_t expiredContentResourceId_ {0};
+    int32_t snoozeContentResourceId_ {0};
+    NotificationConstant::SlotType slotType_ {NotificationConstant::SlotType::SOCIAL_COMMUNICATION};
+    NotificationConstant::SlotType snoozeSlotType_ {NotificationConstant::SlotType::OTHER};
+
+    int64_t autoDeletedTime_ {0};
     // Indicates the reminder has been shown in the past time.
     // When the reminder has been created but not showed, it is equals to 0.
     uint64_t reminderTimeInMilli_ {0};
@@ -1223,22 +1295,33 @@ private:
     uint64_t triggerTimeInMilli_ {0};
     uint64_t oriTriggerTimeInMilli_ {0};
     uint64_t timeIntervalInMilli_ {0};
-    ReminderType reminderType_ {ReminderType::INVALID};
-    NotificationConstant::SlotType slotType_ {NotificationConstant::SlotType::SOCIAL_COMMUNICATION};
-    NotificationConstant::SlotType snoozeSlotType_ {NotificationConstant::SlotType::OTHER};
-    std::shared_ptr<WantAgentInfo> wantAgentInfo_ = nullptr;
-    std::shared_ptr<MaxScreenAgentInfo> maxScreenWantAgentInfo_ = nullptr;
-    std::map<ActionButtonType, ActionButtonInfo> actionButtonMap_ {};
-
-    std::vector<std::shared_ptr<NotificationActionButton>> actionButtons_ {};
-    std::string wantAgentStr_{};
-    std::string maxWantAgentStr_{};
+    uint64_t deliveryTime_ {0};  // Notification sent time
+    
+    std::string customButtonUri_;
+    std::string customRingUri_;
+    std::string creatorBundleName_;
+    std::string content_;
+    std::string expiredContent_;
+    std::string snoozeContent_;
+    std::string displayContent_;
+    std::string title_;
+    std::string bundleName_;
+    std::string groupId_;
+    std::string wantAgentStr_;
+    std::string maxWantAgentStr_;
     std::string identifier_;
 
-    int32_t titleResourceId_ {0};
-    int32_t contentResourceId_ {0};
-    int32_t expiredContentResourceId_ {0};
-    int32_t snoozeContentResourceId_ {0};
+    NotificationRequestProxy notificationRequestProxy_;
+
+    std::shared_ptr<WantAgentInfo> wantAgentInfo_ {nullptr};
+    std::shared_ptr<MaxScreenAgentInfo> maxScreenWantAgentInfo_ {nullptr};
+    std::vector<std::shared_ptr<NotificationActionButton>> actionButtons_;
+    std::map<ActionButtonType, ActionButtonInfo> actionButtonMap_;
+
+    // Serializes reminder id assignment (InitReminderId) within this instance.
+    // Cross-instance access to the static GLOBAL_ID is serialized by the
+    // caller (ReminderDataManager::MUTEX).
+    std::mutex globalIdMutex_;
 };
 }  // namespace Notification
 }  // namespace OHOS

@@ -19,15 +19,22 @@
 #define private public
 #define protected public
 #include "ans_inner_errors.h"
+#include "ans_service_errors.h"
 #include "notification_conversational_content.h"
 #include "notification_live_view_content.h"
+#include "notification_long_text_content.h"
 #include "notification_multiline_content.h"
+#include "notification_normal_content.h"
+#include "notification_picture_content.h"
 #include "notification_request.h"
+#include "notification_trigger.h"
 #include "pixel_map.h"
 #undef private
 #undef protected
 #include "want_agent_helper.h"
+#include "bool_wrapper.h"
 #include "string_wrapper.h"
+#include "int_wrapper.h"
 
 using namespace testing::ext;
 namespace OHOS {
@@ -524,7 +531,37 @@ HWTEST_F(NotificationRequestTest, ConvertJsonToString_0100, Level1)
     int32_t myNotificationId = 10;
     NotificationRequest notificationRequest(myNotificationId);
 
-    nlohmann::json jsonObject;
+    nlohmann::json jsonObject = nlohmann::json{
+        {"appMessageId", 10},
+    };
+    Notification::NotificationRequest* target = new Notification::NotificationRequest(myNotificationId);
+
+    notificationRequest.ConvertJsonToString(target, jsonObject);
+    notificationRequest.ConvertJsonToEnum(target, jsonObject);
+    notificationRequest.ConvertJsonToBool(target, jsonObject);
+    notificationRequest.ConvertJsonToPixelMap(target, jsonObject);
+    bool result1 = notificationRequest.ConvertJsonToNotificationContent(target, jsonObject);
+    bool result2 = notificationRequest.ConvertJsonToNotificationActionButton(target, jsonObject);
+    bool result3 = notificationRequest.ConvertJsonToNotificationFlags(target, jsonObject);
+    EXPECT_EQ(result1, true);
+    EXPECT_EQ(result2, true);
+    EXPECT_EQ(result3, true);
+}
+
+/**
+ * @tc.name: ConvertJsonToString_0200
+ * @tc.desc: ConvertJsonToString when appMessageId is string
+ * @tc.type: FUNC
+ * @tc.require: issueI65R21
+ */
+HWTEST_F(NotificationRequestTest, ConvertJsonToString_0200, Level1)
+{
+    int32_t myNotificationId = 10;
+    NotificationRequest notificationRequest(myNotificationId);
+
+    nlohmann::json jsonObject = nlohmann::json{
+        {"appMessageId", "test"},
+    };
     Notification::NotificationRequest* target = new Notification::NotificationRequest(myNotificationId);
 
     notificationRequest.ConvertJsonToString(target, jsonObject);
@@ -605,6 +642,131 @@ HWTEST_F(NotificationRequestTest, CheckLiveViewRequest_0002, Level1)
 }
 
 /**
+ * @tc.name: IsSharedThirdpartyLiveView_0001
+ * @tc.desc: Non-live-view request returns false for IsSharedThirdpartyLiveView.
+ * @tc.type: FUNC
+ * @tc.require: issue
+ */
+HWTEST_F(NotificationRequestTest, IsSharedThirdpartyLiveView_0001, Level1)
+{
+    NotificationRequest notificationRequest(1);
+    EXPECT_EQ(notificationRequest.IsSharedThirdpartyLiveView(), false);
+}
+
+/**
+ * @tc.name: IsSharedThirdpartyLiveView_0002
+ * @tc.desc: Common live view with null extendInfo returns false.
+ * @tc.type: FUNC
+ * @tc.require: issue
+ */
+HWTEST_F(NotificationRequestTest, IsSharedThirdpartyLiveView_0002, Level1)
+{
+    NotificationRequest notificationRequest(1);
+    notificationRequest.SetSlotType(NotificationConstant::SlotType::LIVE_VIEW);
+    auto liveContent = std::make_shared<NotificationLiveViewContent>();
+    auto content = std::make_shared<NotificationContent>(liveContent);
+    notificationRequest.SetContent(content);
+    EXPECT_EQ(notificationRequest.GetExtendInfo(), nullptr);
+    EXPECT_EQ(notificationRequest.IsSharedThirdpartyLiveView(), false);
+}
+
+/**
+ * @tc.name: IsSharedThirdpartyLiveView_0003
+ * @tc.desc: Common live view with extendInfo but no isShared param returns false.
+ * @tc.type: FUNC
+ * @tc.require: issue
+ */
+HWTEST_F(NotificationRequestTest, IsSharedThirdpartyLiveView_0003, Level1)
+{
+    NotificationRequest notificationRequest(1);
+    notificationRequest.SetSlotType(NotificationConstant::SlotType::LIVE_VIEW);
+    auto liveContent = std::make_shared<NotificationLiveViewContent>();
+    auto content = std::make_shared<NotificationContent>(liveContent);
+    notificationRequest.SetContent(content);
+    auto extendInfo = std::make_shared<AAFwk::WantParams>();
+    notificationRequest.SetExtendInfo(extendInfo);
+    EXPECT_FALSE(notificationRequest.GetExtendInfo()->HasParam("isShared"));
+    EXPECT_EQ(notificationRequest.IsSharedThirdpartyLiveView(), false);
+}
+
+/**
+ * @tc.name: IsSharedThirdpartyLiveView_0004
+ * @tc.desc: Common live view with isShared param of wrong type returns false.
+ * @tc.type: FUNC
+ * @tc.require: issue
+ */
+HWTEST_F(NotificationRequestTest, IsSharedThirdpartyLiveView_0004, Level1)
+{
+    NotificationRequest notificationRequest(1);
+    notificationRequest.SetSlotType(NotificationConstant::SlotType::LIVE_VIEW);
+    auto liveContent = std::make_shared<NotificationLiveViewContent>();
+    auto content = std::make_shared<NotificationContent>(liveContent);
+    notificationRequest.SetContent(content);
+    auto extendInfo = std::make_shared<AAFwk::WantParams>();
+    extendInfo->SetParam("isShared", AAFwk::String::Box("true"));
+    notificationRequest.SetExtendInfo(extendInfo);
+    EXPECT_TRUE(notificationRequest.GetExtendInfo()->HasParam("isShared"));
+    EXPECT_EQ(notificationRequest.IsSharedThirdpartyLiveView(), false);
+}
+
+/**
+ * @tc.name: IsSharedThirdpartyLiveView_0005
+ * @tc.desc: Common live view with isShared number 1 returns true.
+ * @tc.type: FUNC
+ * @tc.require: issue
+ */
+HWTEST_F(NotificationRequestTest, IsSharedThirdpartyLiveView_0005, Level1)
+{
+    NotificationRequest notificationRequest(1);
+    notificationRequest.SetSlotType(NotificationConstant::SlotType::LIVE_VIEW);
+    auto liveContent = std::make_shared<NotificationLiveViewContent>();
+    auto content = std::make_shared<NotificationContent>(liveContent);
+    notificationRequest.SetContent(content);
+    auto extendInfo = std::make_shared<AAFwk::WantParams>();
+    extendInfo->SetParam("isShared", AAFwk::Integer::Box(1));
+    notificationRequest.SetExtendInfo(extendInfo);
+    EXPECT_EQ(notificationRequest.IsSharedThirdpartyLiveView(), true);
+}
+
+/**
+ * @tc.name: IsSharedThirdpartyLiveView_0006
+ * @tc.desc: Common live view with isShared number 0 returns false.
+ * @tc.type: FUNC
+ * @tc.require: issue
+ */
+HWTEST_F(NotificationRequestTest, IsSharedThirdpartyLiveView_0006, Level1)
+{
+    NotificationRequest notificationRequest(1);
+    notificationRequest.SetSlotType(NotificationConstant::SlotType::LIVE_VIEW);
+    auto liveContent = std::make_shared<NotificationLiveViewContent>();
+    auto content = std::make_shared<NotificationContent>(liveContent);
+    notificationRequest.SetContent(content);
+    auto extendInfo = std::make_shared<AAFwk::WantParams>();
+    extendInfo->SetParam("isShared", AAFwk::Integer::Box(0));
+    notificationRequest.SetExtendInfo(extendInfo);
+    EXPECT_EQ(notificationRequest.IsSharedThirdpartyLiveView(), false);
+}
+
+/**
+ * @tc.name: IsSharedThirdpartyLiveView_0007
+ * @tc.desc: Common live view with isShared number other than 1 returns false.
+ * @tc.type: FUNC
+ * @tc.require: issue
+ */
+HWTEST_F(NotificationRequestTest, IsSharedThirdpartyLiveView_0007, Level1)
+{
+    NotificationRequest notificationRequest(1);
+    notificationRequest.SetSlotType(NotificationConstant::SlotType::LIVE_VIEW);
+    auto liveContent = std::make_shared<NotificationLiveViewContent>();
+    auto content = std::make_shared<NotificationContent>(liveContent);
+    notificationRequest.SetContent(content);
+    auto extendInfo = std::make_shared<AAFwk::WantParams>();
+    extendInfo->SetParam("isShared", AAFwk::Integer::Box(2));
+    notificationRequest.SetExtendInfo(extendInfo);
+    EXPECT_EQ(notificationRequest.IsSharedThirdpartyLiveView(), false);
+}
+
+/**
  * @tc.name: CheckLiveViewRequestParam_0001
  * @tc.desc: Default notification request no need to check live view paramter
  * @tc.type: FUNC
@@ -651,7 +813,7 @@ HWTEST_F(NotificationRequestTest, CheckLiveViewRequestParam_0003, Level1)
     auto content = std::make_shared<NotificationContent>(liveContent);
     notificationRequest.SetContent(content);
     ErrCode result = notificationRequest.CheckNotificationRequest(nullptr);
-    EXPECT_EQ(result, ERR_ANS_NOTIFICATION_NOT_EXISTS);
+    EXPECT_EQ(result, ERR_ANS_INNER_NOTIFICATION_NOT_EXISTS);
 }
 
 /**
@@ -674,7 +836,7 @@ HWTEST_F(NotificationRequestTest, CheckLiveViewRequestParam_0004, Level1)
     oldNotificationRequest->SetNotificationId(myNotificationId);
     oldNotificationRequest->SetSlotType(NotificationConstant::SlotType::OTHER);
     ErrCode result = notificationRequest.CheckNotificationRequest(oldNotificationRequest);
-    EXPECT_EQ(result, ERR_ANS_INVALID_PARAM);
+    EXPECT_EQ(result, ERR_ANS_INNER_INVALID_PARAM);
 }
 
 /**
@@ -701,7 +863,7 @@ HWTEST_F(NotificationRequestTest, CheckLiveViewRequestParam_0005, Level1)
     auto oldContent = std::make_shared<NotificationContent>(oldLiveContent);
     oldNotificationRequest->SetContent(oldContent);
     ErrCode result = notificationRequest.CheckNotificationRequest(oldNotificationRequest);
-    EXPECT_EQ(result, ERR_ANS_END_NOTIFICATION);
+    EXPECT_EQ(result, ERR_ANS_INNER_END_NOTIFICATION);
 }
 
 /**
@@ -728,7 +890,7 @@ HWTEST_F(NotificationRequestTest, CheckLiveViewRequestParam_0006, Level1)
     auto oldContent = std::make_shared<NotificationContent>(oldLiveContent);
     oldNotificationRequest->SetContent(oldContent);
     ErrCode result = notificationRequest.CheckNotificationRequest(oldNotificationRequest);
-    EXPECT_EQ(result, ERR_ANS_REPEAT_CREATE);
+    EXPECT_EQ(result, ERR_ANS_INNER_REPEAT_CREATE);
 }
 
 /**
@@ -757,7 +919,7 @@ HWTEST_F(NotificationRequestTest, CheckLiveViewRequestParam_0007, Level1)
     auto oldContent = std::make_shared<NotificationContent>(oldLiveContent);
     oldNotificationRequest->SetContent(oldContent);
     ErrCode result = notificationRequest.CheckNotificationRequest(oldNotificationRequest);
-    EXPECT_EQ(result, ERR_ANS_EXPIRED_NOTIFICATION);
+    EXPECT_EQ(result, ERR_ANS_INNER_EXPIRED_NOTIFICATION);
 }
 
 /**
@@ -786,7 +948,7 @@ HWTEST_F(NotificationRequestTest, CheckLiveViewRequestParam_0008, Level1)
     auto oldContent = std::make_shared<NotificationContent>(oldLiveContent);
     oldNotificationRequest->SetContent(oldContent);
     ErrCode result = notificationRequest.CheckNotificationRequest(oldNotificationRequest);
-    EXPECT_EQ(result, ERR_ANS_EXPIRED_NOTIFICATION);
+    EXPECT_EQ(result, ERR_ANS_INNER_EXPIRED_NOTIFICATION);
 }
 
 /**
@@ -847,11 +1009,165 @@ HWTEST_F(NotificationRequestTest, CheckLiveViewRequestParam_0010, Level1)
 }
 
 /**
- * @tc.name: FillMissingParameters_0001
- * @tc.desc: Check no need to fill parameter when not live view request
+ * @tc.name: CheckVersion_NullOldContent_001
+ * @tc.desc: Test CheckVersion when oldRequest has LIVE_VIEW type but GetContent() returns nullptr
+ *           (type field set, content pointer null - IPC inconsistent state).
  * @tc.type: FUNC
- * @tc.require: issue
  */
+HWTEST_F(NotificationRequestTest, CheckVersion_NullOldContent_001, Level1)
+{
+    int32_t myNotificationId = 10;
+    NotificationRequest notificationRequest(myNotificationId);
+    notificationRequest.SetSlotType(NotificationConstant::SlotType::LIVE_VIEW);
+    auto liveContent = std::make_shared<NotificationLiveViewContent>();
+    auto content = std::make_shared<NotificationContent>(liveContent);
+    notificationRequest.SetContent(content);
+
+    sptr<NotificationRequest> oldRequest(new (std::nothrow) NotificationRequest());
+    oldRequest->SetSlotType(NotificationConstant::SlotType::LIVE_VIEW);
+    auto oldLiveContent = std::make_shared<NotificationLiveViewContent>();
+    auto oldContent = std::make_shared<NotificationContent>(oldLiveContent);
+    oldRequest->SetContent(oldContent);
+    oldRequest->notificationContent_ = nullptr;
+
+    ErrCode result = notificationRequest.CheckVersion(oldRequest);
+    EXPECT_EQ(result, ERR_ANS_INNER_INVALID_PARAM);
+}
+
+/**
+ * @tc.name: CheckVersion_NullOldContent_002
+ * @tc.desc: Test CheckVersion when oldRequest GetContent() is non-null but
+ *           GetNotificationContent() returns nullptr (inner content_ null).
+ * @tc.type: FUNC
+ */
+HWTEST_F(NotificationRequestTest, CheckVersion_NullOldContent_002, Level1)
+{
+    int32_t myNotificationId = 10;
+    NotificationRequest notificationRequest(myNotificationId);
+    notificationRequest.SetSlotType(NotificationConstant::SlotType::LIVE_VIEW);
+    auto liveContent = std::make_shared<NotificationLiveViewContent>();
+    auto content = std::make_shared<NotificationContent>(liveContent);
+    notificationRequest.SetContent(content);
+
+    sptr<NotificationRequest> oldRequest(new (std::nothrow) NotificationRequest());
+    oldRequest->SetSlotType(NotificationConstant::SlotType::LIVE_VIEW);
+    auto oldLiveContent = std::make_shared<NotificationLiveViewContent>();
+    auto oldContent = std::make_shared<NotificationContent>(oldLiveContent);
+    oldRequest->SetContent(oldContent);
+    oldRequest->GetContent()->content_ = nullptr;
+
+    ErrCode result = notificationRequest.CheckVersion(oldRequest);
+    EXPECT_EQ(result, ERR_ANS_INNER_INVALID_PARAM);
+}
+
+/**
+ * @tc.name: CheckVersion_InvalidNewInnerContent_001
+ * @tc.desc: Test CheckVersion when new request notificationContent_ is non-null but
+ *           GetNotificationContent() returns nullptr (inner content_ null).
+ * @tc.type: FUNC
+ */
+HWTEST_F(NotificationRequestTest, CheckVersion_InvalidNewInnerContent_001, Level1)
+{
+    int32_t myNotificationId = 10;
+    NotificationRequest notificationRequest(myNotificationId);
+    notificationRequest.SetSlotType(NotificationConstant::SlotType::LIVE_VIEW);
+    auto liveContent = std::make_shared<NotificationLiveViewContent>();
+    auto content = std::make_shared<NotificationContent>(liveContent);
+    notificationRequest.SetContent(content);
+    notificationRequest.GetContent()->content_ = nullptr;
+
+    sptr<NotificationRequest> oldRequest(new (std::nothrow) NotificationRequest());
+    oldRequest->SetSlotType(NotificationConstant::SlotType::LIVE_VIEW);
+    auto oldLiveContent = std::make_shared<NotificationLiveViewContent>();
+    auto oldContent = std::make_shared<NotificationContent>(oldLiveContent);
+    oldRequest->SetContent(oldContent);
+
+    ErrCode result = notificationRequest.CheckVersion(oldRequest);
+    EXPECT_EQ(result, ERR_ANS_INNER_INVALID_PARAM);
+}
+
+/**
+ * @tc.name: CheckVersion_NullNewContent_001
+ * @tc.desc: Test CheckVersion when new request has LIVE_VIEW type but
+ *           notificationContent_ is nullptr (IPC inconsistent state).
+ * @tc.type: FUNC
+ */
+HWTEST_F(NotificationRequestTest, CheckVersion_NullNewContent_001, Level1)
+{
+    int32_t myNotificationId = 10;
+    NotificationRequest notificationRequest(myNotificationId);
+    notificationRequest.SetSlotType(NotificationConstant::SlotType::LIVE_VIEW);
+    auto liveContent = std::make_shared<NotificationLiveViewContent>();
+    auto content = std::make_shared<NotificationContent>(liveContent);
+    notificationRequest.SetContent(content);
+    notificationRequest.notificationContent_ = nullptr;
+
+    sptr<NotificationRequest> oldRequest(new (std::nothrow) NotificationRequest());
+    oldRequest->SetSlotType(NotificationConstant::SlotType::LIVE_VIEW);
+    auto oldLiveContent = std::make_shared<NotificationLiveViewContent>();
+    auto oldContent = std::make_shared<NotificationContent>(oldLiveContent);
+    oldRequest->SetContent(oldContent);
+
+    ErrCode result = notificationRequest.CheckVersion(oldRequest);
+    EXPECT_EQ(result, ERR_ANS_INNER_INVALID_PARAM);
+}
+
+/**
+ * @tc.name: CheckNotificationRequest_NullOldContent_001
+ * @tc.desc: Test CheckNotificationRequest when oldRequest has LIVE_VIEW type but
+ *           GetContent() returns nullptr (IPC inconsistent state).
+ * @tc.type: FUNC
+ */
+HWTEST_F(NotificationRequestTest, CheckNotificationRequest_NullOldContent_001, Level1)
+{
+    int32_t myNotificationId = 10;
+    NotificationRequest notificationRequest(myNotificationId);
+    notificationRequest.SetSlotType(NotificationConstant::SlotType::LIVE_VIEW);
+    auto liveContent = std::make_shared<NotificationLiveViewContent>();
+    liveContent->SetLiveViewStatus(NotificationLiveViewContent::LiveViewStatus::LIVE_VIEW_INCREMENTAL_UPDATE);
+    auto content = std::make_shared<NotificationContent>(liveContent);
+    notificationRequest.SetContent(content);
+
+    sptr<NotificationRequest> oldRequest(new (std::nothrow) NotificationRequest());
+    oldRequest->SetNotificationId(myNotificationId);
+    oldRequest->SetSlotType(NotificationConstant::SlotType::LIVE_VIEW);
+    auto oldLiveContent = std::make_shared<NotificationLiveViewContent>();
+    auto oldContent = std::make_shared<NotificationContent>(oldLiveContent);
+    oldRequest->SetContent(oldContent);
+    oldRequest->notificationContent_ = nullptr;
+
+    ErrCode result = notificationRequest.CheckNotificationRequest(oldRequest);
+    EXPECT_EQ(result, ERR_ANS_INNER_INVALID_PARAM);
+}
+
+/**
+ * @tc.name: CheckNotificationRequest_NullOldContent_002
+ * @tc.desc: Test CheckNotificationRequest when oldRequest GetContent() is non-null but
+ *           GetNotificationContent() returns nullptr (inner content_ null).
+ * @tc.type: FUNC
+ */
+HWTEST_F(NotificationRequestTest, CheckNotificationRequest_NullOldContent_002, Level1)
+{
+    int32_t myNotificationId = 10;
+    NotificationRequest notificationRequest(myNotificationId);
+    notificationRequest.SetSlotType(NotificationConstant::SlotType::LIVE_VIEW);
+    auto liveContent = std::make_shared<NotificationLiveViewContent>();
+    liveContent->SetLiveViewStatus(NotificationLiveViewContent::LiveViewStatus::LIVE_VIEW_INCREMENTAL_UPDATE);
+    auto content = std::make_shared<NotificationContent>(liveContent);
+    notificationRequest.SetContent(content);
+
+    sptr<NotificationRequest> oldRequest(new (std::nothrow) NotificationRequest());
+    oldRequest->SetNotificationId(myNotificationId);
+    oldRequest->SetSlotType(NotificationConstant::SlotType::LIVE_VIEW);
+    auto oldLiveContent = std::make_shared<NotificationLiveViewContent>();
+    auto oldContent = std::make_shared<NotificationContent>(oldLiveContent);
+    oldRequest->SetContent(oldContent);
+    oldRequest->GetContent()->content_ = nullptr;
+
+    ErrCode result = notificationRequest.CheckNotificationRequest(oldRequest);
+    EXPECT_EQ(result, ERR_ANS_INNER_INVALID_PARAM);
+}
+
 HWTEST_F(NotificationRequestTest, FillMissingParameters_0001, Level1)
 {
     int32_t myNotificationId = 10;
@@ -1040,6 +1356,249 @@ HWTEST_F(NotificationRequestTest, FillMissingParameters_0007, Level1)
 }
 
 /**
+ * @tc.name: FillMissingParameters_EventControlForgedFullUpdate_0001
+ * @tc.desc: A full update must drop the client provided eventControl when the stored record has none,
+ *           otherwise a forged value would amplify the rights of the update.
+ * @tc.type: FUNC
+ */
+HWTEST_F(NotificationRequestTest, FillMissingParameters_EventControlForgedFullUpdate_0001, Level1)
+{
+    NotificationRequest notificationRequest(10);
+    notificationRequest.SetSlotType(NotificationConstant::SlotType::LIVE_VIEW);
+    auto liveContent = std::make_shared<NotificationLiveViewContent>();
+    liveContent->SetLiveViewStatus(NotificationLiveViewContent::LiveViewStatus::LIVE_VIEW_FULL_UPDATE);
+    auto newExtraInfo = std::make_shared<AAFwk::WantParams>();
+    newExtraInfo->SetParam("eventControl", AAFwk::String::Box("forged"));
+    liveContent->SetExtraInfo(newExtraInfo);
+    notificationRequest.SetContent(std::make_shared<NotificationContent>(liveContent));
+
+    sptr<NotificationRequest> oldRequest = new (std::nothrow) NotificationRequest();
+    oldRequest->SetNotificationId(10);
+    oldRequest->SetSlotType(NotificationConstant::SlotType::LIVE_VIEW);
+    auto oldLiveContent = std::make_shared<NotificationLiveViewContent>();
+    oldLiveContent->SetExtraInfo(std::make_shared<AAFwk::WantParams>());
+    oldRequest->SetContent(std::make_shared<NotificationContent>(oldLiveContent));
+
+    notificationRequest.FillMissingParameters(oldRequest);
+    auto extraInfo = liveContent->GetExtraInfo();
+    ASSERT_NE(extraInfo, nullptr);
+    EXPECT_FALSE(extraInfo->HasParam("eventControl"));
+}
+
+/**
+ * @tc.name: FillMissingParameters_EventControlTrustedFullUpdate_0001
+ * @tc.desc: A full update must replace the client provided eventControl with the trusted value stored
+ *           with the existing record.
+ * @tc.type: FUNC
+ */
+HWTEST_F(NotificationRequestTest, FillMissingParameters_EventControlTrustedFullUpdate_0001, Level1)
+{
+    NotificationRequest notificationRequest(10);
+    notificationRequest.SetSlotType(NotificationConstant::SlotType::LIVE_VIEW);
+    auto liveContent = std::make_shared<NotificationLiveViewContent>();
+    liveContent->SetLiveViewStatus(NotificationLiveViewContent::LiveViewStatus::LIVE_VIEW_FULL_UPDATE);
+    auto newExtraInfo = std::make_shared<AAFwk::WantParams>();
+    newExtraInfo->SetParam("eventControl", AAFwk::String::Box("forged"));
+    liveContent->SetExtraInfo(newExtraInfo);
+    notificationRequest.SetContent(std::make_shared<NotificationContent>(liveContent));
+
+    sptr<NotificationRequest> oldRequest = new (std::nothrow) NotificationRequest();
+    oldRequest->SetNotificationId(10);
+    oldRequest->SetSlotType(NotificationConstant::SlotType::LIVE_VIEW);
+    auto oldLiveContent = std::make_shared<NotificationLiveViewContent>();
+    auto oldExtraInfo = std::make_shared<AAFwk::WantParams>();
+    oldExtraInfo->SetParam("eventControl", AAFwk::String::Box("trusted"));
+    oldLiveContent->SetExtraInfo(oldExtraInfo);
+    oldRequest->SetContent(std::make_shared<NotificationContent>(oldLiveContent));
+
+    notificationRequest.FillMissingParameters(oldRequest);
+    auto extraInfo = liveContent->GetExtraInfo();
+    ASSERT_NE(extraInfo, nullptr);
+    EXPECT_EQ(extraInfo->GetStringParam("eventControl"), "trusted");
+}
+
+/**
+ * @tc.name: FillMissingParameters_EventControlTrustedFullUpdate_0002
+ * @tc.desc: A full update without extraInfo still inherits the trusted eventControl of the stored record.
+ * @tc.type: FUNC
+ */
+HWTEST_F(NotificationRequestTest, FillMissingParameters_EventControlTrustedFullUpdate_0002, Level1)
+{
+    NotificationRequest notificationRequest(10);
+    notificationRequest.SetSlotType(NotificationConstant::SlotType::LIVE_VIEW);
+    auto liveContent = std::make_shared<NotificationLiveViewContent>();
+    liveContent->SetLiveViewStatus(NotificationLiveViewContent::LiveViewStatus::LIVE_VIEW_FULL_UPDATE);
+    notificationRequest.SetContent(std::make_shared<NotificationContent>(liveContent));
+
+    sptr<NotificationRequest> oldRequest = new (std::nothrow) NotificationRequest();
+    oldRequest->SetNotificationId(10);
+    oldRequest->SetSlotType(NotificationConstant::SlotType::LIVE_VIEW);
+    auto oldLiveContent = std::make_shared<NotificationLiveViewContent>();
+    auto oldExtraInfo = std::make_shared<AAFwk::WantParams>();
+    oldExtraInfo->SetParam("eventControl", AAFwk::String::Box("trusted"));
+    oldLiveContent->SetExtraInfo(oldExtraInfo);
+    oldRequest->SetContent(std::make_shared<NotificationContent>(oldLiveContent));
+
+    notificationRequest.FillMissingParameters(oldRequest);
+    auto extraInfo = liveContent->GetExtraInfo();
+    ASSERT_NE(extraInfo, nullptr);
+    EXPECT_EQ(extraInfo->GetStringParam("eventControl"), "trusted");
+}
+
+/**
+ * @tc.name: FillMissingParameters_EventControlForgedIncrementalUpdate_0001
+ * @tc.desc: An incremental update must drop the client provided eventControl when the stored record has none.
+ * @tc.type: FUNC
+ */
+HWTEST_F(NotificationRequestTest, FillMissingParameters_EventControlForgedIncrementalUpdate_0001, Level1)
+{
+    NotificationRequest notificationRequest(10);
+    notificationRequest.SetSlotType(NotificationConstant::SlotType::LIVE_VIEW);
+    auto liveContent = std::make_shared<NotificationLiveViewContent>();
+    liveContent->SetLiveViewStatus(NotificationLiveViewContent::LiveViewStatus::LIVE_VIEW_INCREMENTAL_UPDATE);
+    auto newExtraInfo = std::make_shared<AAFwk::WantParams>();
+    newExtraInfo->SetParam("eventControl", AAFwk::String::Box("forged"));
+    newExtraInfo->SetParam("clientKey", AAFwk::String::Box("clientValue"));
+    liveContent->SetExtraInfo(newExtraInfo);
+    notificationRequest.SetContent(std::make_shared<NotificationContent>(liveContent));
+
+    sptr<NotificationRequest> oldRequest = new (std::nothrow) NotificationRequest();
+    oldRequest->SetNotificationId(10);
+    oldRequest->SetSlotType(NotificationConstant::SlotType::LIVE_VIEW);
+    auto oldLiveContent = std::make_shared<NotificationLiveViewContent>();
+    oldLiveContent->SetExtraInfo(std::make_shared<AAFwk::WantParams>());
+    oldRequest->SetContent(std::make_shared<NotificationContent>(oldLiveContent));
+
+    notificationRequest.FillMissingParameters(oldRequest);
+    auto extraInfo = liveContent->GetExtraInfo();
+    ASSERT_NE(extraInfo, nullptr);
+    EXPECT_FALSE(extraInfo->HasParam("eventControl"));
+    EXPECT_TRUE(extraInfo->HasParam("clientKey"));
+}
+
+/**
+ * @tc.name: FillMissingParameters_EventControlTrustedIncrementalUpdate_0001
+ * @tc.desc: An incremental update must inherit the trusted eventControl instead of the client provided one.
+ * @tc.type: FUNC
+ */
+HWTEST_F(NotificationRequestTest, FillMissingParameters_EventControlTrustedIncrementalUpdate_0001, Level1)
+{
+    NotificationRequest notificationRequest(10);
+    notificationRequest.SetSlotType(NotificationConstant::SlotType::LIVE_VIEW);
+    auto liveContent = std::make_shared<NotificationLiveViewContent>();
+    liveContent->SetLiveViewStatus(NotificationLiveViewContent::LiveViewStatus::LIVE_VIEW_INCREMENTAL_UPDATE);
+    auto newExtraInfo = std::make_shared<AAFwk::WantParams>();
+    newExtraInfo->SetParam("eventControl", AAFwk::String::Box("forged"));
+    liveContent->SetExtraInfo(newExtraInfo);
+    notificationRequest.SetContent(std::make_shared<NotificationContent>(liveContent));
+
+    sptr<NotificationRequest> oldRequest = new (std::nothrow) NotificationRequest();
+    oldRequest->SetNotificationId(10);
+    oldRequest->SetSlotType(NotificationConstant::SlotType::LIVE_VIEW);
+    auto oldLiveContent = std::make_shared<NotificationLiveViewContent>();
+    auto oldExtraInfo = std::make_shared<AAFwk::WantParams>();
+    oldExtraInfo->SetParam("eventControl", AAFwk::String::Box("trusted"));
+    oldLiveContent->SetExtraInfo(oldExtraInfo);
+    oldRequest->SetContent(std::make_shared<NotificationContent>(oldLiveContent));
+
+    notificationRequest.FillMissingParameters(oldRequest);
+    auto extraInfo = liveContent->GetExtraInfo();
+    ASSERT_NE(extraInfo, nullptr);
+    EXPECT_EQ(extraInfo->GetStringParam("eventControl"), "trusted");
+}
+
+/**
+ * @tc.name: FillMissingParameters_EventControlTrustedIncrementalUpdate_0002
+ * @tc.desc: An incremental update without extraInfo copies the stored parameters instead of sharing the
+ *           WantParams object of the stored record.
+ * @tc.type: FUNC
+ */
+HWTEST_F(NotificationRequestTest, FillMissingParameters_EventControlTrustedIncrementalUpdate_0002, Level1)
+{
+    NotificationRequest notificationRequest(10);
+    notificationRequest.SetSlotType(NotificationConstant::SlotType::LIVE_VIEW);
+    auto liveContent = std::make_shared<NotificationLiveViewContent>();
+    liveContent->SetLiveViewStatus(NotificationLiveViewContent::LiveViewStatus::LIVE_VIEW_INCREMENTAL_UPDATE);
+    notificationRequest.SetContent(std::make_shared<NotificationContent>(liveContent));
+
+    sptr<NotificationRequest> oldRequest = new (std::nothrow) NotificationRequest();
+    oldRequest->SetNotificationId(10);
+    oldRequest->SetSlotType(NotificationConstant::SlotType::LIVE_VIEW);
+    auto oldLiveContent = std::make_shared<NotificationLiveViewContent>();
+    auto oldExtraInfo = std::make_shared<AAFwk::WantParams>();
+    oldExtraInfo->SetParam("eventControl", AAFwk::String::Box("trusted"));
+    oldLiveContent->SetExtraInfo(oldExtraInfo);
+    oldRequest->SetContent(std::make_shared<NotificationContent>(oldLiveContent));
+
+    notificationRequest.FillMissingParameters(oldRequest);
+    auto extraInfo = liveContent->GetExtraInfo();
+    ASSERT_NE(extraInfo, nullptr);
+    EXPECT_NE(extraInfo.get(), oldExtraInfo.get());
+    EXPECT_EQ(extraInfo->GetStringParam("eventControl"), "trusted");
+
+    extraInfo->SetParam("eventControl", AAFwk::String::Box("mutated"));
+    EXPECT_EQ(oldExtraInfo->GetStringParam("eventControl"), "trusted");
+}
+
+/**
+ * @tc.name: FillMissingParameters_NullContent_001
+ * @tc.desc: Test FillMissingParameters when new request has LIVE_VIEW type but
+ *           notificationContent_ is nullptr (IPC/JSON inconsistent state, no crash).
+ * @tc.type: FUNC
+ */
+HWTEST_F(NotificationRequestTest, FillMissingParameters_NullContent_001, Level1)
+{
+    int32_t myNotificationId = 10;
+    NotificationRequest notificationRequest(myNotificationId);
+    notificationRequest.SetSlotType(NotificationConstant::SlotType::LIVE_VIEW);
+    auto liveContent = std::make_shared<NotificationLiveViewContent>();
+    liveContent->SetLiveViewStatus(NotificationLiveViewContent::LiveViewStatus::LIVE_VIEW_FULL_UPDATE);
+    auto content = std::make_shared<NotificationContent>(liveContent);
+    notificationRequest.SetContent(content);
+    notificationRequest.notificationContent_ = nullptr;
+    EXPECT_TRUE(notificationRequest.IsCommonLiveView());
+
+    sptr<NotificationRequest> oldNotificationRequest(new (std::nothrow) NotificationRequest());
+    oldNotificationRequest->SetNotificationId(myNotificationId);
+    oldNotificationRequest->SetSlotType(NotificationConstant::SlotType::LIVE_VIEW);
+    auto oldLiveContent = std::make_shared<NotificationLiveViewContent>();
+    auto oldContent = std::make_shared<NotificationContent>(oldLiveContent);
+    oldNotificationRequest->SetContent(oldContent);
+
+    notificationRequest.FillMissingParameters(oldNotificationRequest);
+    EXPECT_EQ(notificationRequest.GetNotificationId(), myNotificationId);
+}
+
+/**
+ * @tc.name: FillMissingParameters_NullInnerContent_001
+ * @tc.desc: Test FillMissingParameters when new request notificationContent_ is non-null but
+ *           GetNotificationContent() returns nullptr (inner content_ null, no crash).
+ * @tc.type: FUNC
+ */
+HWTEST_F(NotificationRequestTest, FillMissingParameters_NullInnerContent_001, Level1)
+{
+    int32_t myNotificationId = 10;
+    NotificationRequest notificationRequest(myNotificationId);
+    notificationRequest.SetSlotType(NotificationConstant::SlotType::LIVE_VIEW);
+    auto liveContent = std::make_shared<NotificationLiveViewContent>();
+    liveContent->SetLiveViewStatus(NotificationLiveViewContent::LiveViewStatus::LIVE_VIEW_FULL_UPDATE);
+    auto content = std::make_shared<NotificationContent>(liveContent);
+    notificationRequest.SetContent(content);
+    notificationRequest.GetContent()->content_ = nullptr;
+    EXPECT_TRUE(notificationRequest.IsCommonLiveView());
+
+    sptr<NotificationRequest> oldNotificationRequest(new (std::nothrow) NotificationRequest());
+    oldNotificationRequest->SetNotificationId(myNotificationId);
+    oldNotificationRequest->SetSlotType(NotificationConstant::SlotType::LIVE_VIEW);
+    auto oldLiveContent = std::make_shared<NotificationLiveViewContent>();
+    auto oldContent = std::make_shared<NotificationContent>(oldLiveContent);
+    oldNotificationRequest->SetContent(oldContent);
+
+    notificationRequest.FillMissingParameters(oldNotificationRequest);
+    EXPECT_EQ(notificationRequest.GetNotificationId(), myNotificationId);
+}
+
+/**
  * @tc.name: GetNotificationRequestKey_0001
  * @tc.desc: Check get key right
  * @tc.type: FUNC
@@ -1154,7 +1713,7 @@ HWTEST_F(NotificationRequestTest, CheckImageSizeForContent_0003, Level1)
     notificationRequest.SetContent(content);
 
     auto result = notificationRequest.CheckImageSizeForContent();
-    EXPECT_EQ(result, ERR_ANS_PICTURE_OVER_SIZE);
+    EXPECT_EQ(result, ERR_ANS_INNER_PICTURE_OVER_SIZE);
 }
 
 /**
@@ -1175,7 +1734,7 @@ HWTEST_F(NotificationRequestTest, CheckImageSizeForContent_0004, Level1)
     notificationRequest.SetContent(content);
 
     auto result = notificationRequest.CheckImageSizeForContent();
-    EXPECT_EQ(result, ERR_ANS_INVALID_PARAM);
+    EXPECT_EQ(result, ERR_ANS_INNER_INVALID_PARAM);
 }
 
 /**
@@ -1196,7 +1755,7 @@ HWTEST_F(NotificationRequestTest, CheckImageSizeForContent_0005, Level1)
     notificationRequest.SetContent(content);
 
     auto result = notificationRequest.CheckImageSizeForContent();
-    EXPECT_EQ(result, ERR_ANS_INVALID_PARAM);
+    EXPECT_EQ(result, ERR_ANS_INNER_INVALID_PARAM);
 }
 
 /**
@@ -1222,7 +1781,7 @@ HWTEST_F(NotificationRequestTest, CheckImageSizeForContent_0006, Level1)
     notificationRequest.SetContent(content);
 
     auto result = notificationRequest.CheckImageSizeForContent();
-    EXPECT_EQ(result, ERR_ANS_ICON_OVER_SIZE);
+    EXPECT_EQ(result, ERR_ANS_INNER_ICON_OVER_SIZE);
 }
 
 /**
@@ -1489,6 +2048,81 @@ HWTEST_F(NotificationRequestTest, IsConsumedDevices_0001, Level1)
 }
 
 /**
+ * @tc.name:GetAtomicServiceInstallStatus_0100
+ * @tc.desc: Test GetAtomicServiceInstallStatus
+ * @tc.type: FUNC
+ */
+HWTEST_F(NotificationRequestTest, GetAtomicServiceInstallStatus_0100, Level1)
+{
+    NotificationRequest notificationRequest(1);
+    int32_t status = 100;
+    bool result = notificationRequest.GetAtomicServiceInstallStatus(status);
+    EXPECT_EQ(result, false);
+}
+
+/**
+ * @tc.name:GetAtomicServiceInstallStatus_0200
+ * @tc.desc: Test GetAtomicServiceInstallStatus
+ * @tc.type: FUNC
+ */
+HWTEST_F(NotificationRequestTest, GetAtomicServiceInstallStatus_0200, Level1)
+{
+    NotificationRequest notificationRequest(1);
+    notificationRequest.SetSlotType(NotificationConstant::SlotType::LIVE_VIEW);
+    auto liveContent = std::make_shared<NotificationLiveViewContent>();
+    auto content = std::make_shared<NotificationContent>(liveContent);
+    notificationRequest.SetContent(content);
+    notificationRequest.SetIsAgentNotification(true);
+    int32_t status = 100;
+    bool result = notificationRequest.GetAtomicServiceInstallStatus(status);
+    EXPECT_EQ(result, false);
+}
+
+/**
+ * @tc.name:GetAtomicServiceInstallStatus_0300
+ * @tc.desc: Test GetAtomicServiceInstallStatus
+ * @tc.type: FUNC
+ */
+HWTEST_F(NotificationRequestTest, GetAtomicServiceInstallStatus_0300, Level1)
+{
+    NotificationRequest notificationRequest(1);
+    notificationRequest.SetSlotType(NotificationConstant::SlotType::LIVE_VIEW);
+    auto liveContent = std::make_shared<NotificationLiveViewContent>();
+    auto content = std::make_shared<NotificationContent>(liveContent);
+    notificationRequest.SetContent(content);
+    notificationRequest.SetIsAgentNotification(true);
+    auto extendInfo = std::make_shared<AAFwk::WantParams>();
+    extendInfo->SetParam("autoServiceInstallStatus", AAFwk::Integer::Box(PKG_INSTALL_STATUS_UNINSTALL));
+    notificationRequest.SetExtendInfo(extendInfo);
+    int32_t status = 100;
+    bool result = notificationRequest.GetAtomicServiceInstallStatus(status);
+    EXPECT_EQ(result, true);
+    EXPECT_EQ(status, PKG_INSTALL_STATUS_UNINSTALL);
+}
+
+/**
+ * @tc.name:GetAtomicServiceInstallStatus_0400
+ * @tc.desc: Test GetAtomicServiceInstallStatus
+ * @tc.type: FUNC
+ */
+HWTEST_F(NotificationRequestTest, GetAtomicServiceInstallStatus_0400, Level1)
+{
+    NotificationRequest notificationRequest(1);
+    notificationRequest.SetSlotType(NotificationConstant::SlotType::LIVE_VIEW);
+    auto liveContent = std::make_shared<NotificationLiveViewContent>();
+    auto content = std::make_shared<NotificationContent>(liveContent);
+    notificationRequest.SetContent(content);
+    notificationRequest.SetIsAgentNotification(true);
+    auto extendInfo = std::make_shared<AAFwk::WantParams>();
+    extendInfo->SetParam("autoServiceInstallStatus", AAFwk::Integer::Box(PKG_INSTALL_STATUS_INSTALL));
+    notificationRequest.SetExtendInfo(extendInfo);
+    int32_t status = 100;
+    bool result = notificationRequest.GetAtomicServiceInstallStatus(status);
+    EXPECT_EQ(result, true);
+    EXPECT_EQ(status, PKG_INSTALL_STATUS_INSTALL);
+}
+
+/**
  * @tc.name:TestGroupInfo_001
  * @tc.desc: Test NotificationGroupInfo
  * @tc.type: FUNC
@@ -1600,6 +2234,1253 @@ HWTEST_F(NotificationRequestTest, ConvertObjectsToJson_0003, Level1)
     nlohmann::json jsonObject;
     auto result = request.ConvertObjectsToJson(jsonObject);
     EXPECT_EQ(result, true);
+}
+
+/**
+ * @tc.name: ConvertJsonToNotificationContent_0100
+ * @tc.desc: ConvertJsonToNotificationContent when OwnerUid not DEFAULT_UID
+ * @tc.type: FUNC
+ * @tc.require: issueI65R21
+ */
+HWTEST_F(NotificationRequestTest, ConvertJsonToNotificationContent_0100, Level1)
+{
+    int32_t myNotificationId = 10;
+    NotificationRequest notificationRequest(myNotificationId);
+    nlohmann::json jsonObject = nlohmann::json{
+        {"wantAgent", 1},
+        {"removalWantAgent", 1},
+    };
+    Notification::NotificationRequest* target = new Notification::NotificationRequest(myNotificationId);
+    target->SetOwnerUid(22);
+    Notification::NotificationRequest::ConvertJsonToWantAgent(target, jsonObject);
+    bool result1 = notificationRequest.ConvertJsonToNotificationContent(target, jsonObject);
+    EXPECT_EQ(result1, true);
+}
+
+/**
+ * @tc.name: ConvertJsonToNotificationContent_0200
+ * @tc.desc: ConvertJsonToNotificationContent when OwnerUid is DEFAULT_UID
+ * @tc.type: FUNC
+ * @tc.require: issueI65R21
+ */
+HWTEST_F(NotificationRequestTest, ConvertJsonToNotificationContent_0200, Level1)
+{
+    int32_t myNotificationId = 10;
+    NotificationRequest notificationRequest(myNotificationId);
+    nlohmann::json jsonObject = nlohmann::json{
+        {"wantAgent", 1},
+        {"removalWantAgent", 1},
+    };
+    Notification::NotificationRequest* target = new Notification::NotificationRequest(myNotificationId);
+    target->SetOwnerUid(0);
+    Notification::NotificationRequest::ConvertJsonToWantAgent(target, jsonObject);
+    bool result1 = notificationRequest.ConvertJsonToNotificationContent(target, jsonObject);
+    EXPECT_EQ(result1, true);
+}
+
+/**
+ * @tc.name: ConvertJsonToNotificationContent_0300
+ * @tc.desc: ConvertJsonToNotificationContent when OwnerUid not DEFAULT_UID
+ * @tc.type: FUNC
+ * @tc.require: issueI65R21
+ */
+HWTEST_F(NotificationRequestTest, ConvertJsonToNotificationContent_0300, Level1)
+{
+    int32_t myNotificationId = 10;
+    Notification::NotificationRequest* request = new Notification::NotificationRequest(myNotificationId);
+    auto multiLineContent = std::make_shared<NotificationMultiLineContent>();
+    auto wantAgent = std::make_shared<AbilityRuntime::WantAgent::WantAgent>();
+    multiLineContent->SetLineWantAgents({wantAgent, wantAgent});
+    multiLineContent->SetContentType(static_cast<int32_t>(NotificationContent::Type::MULTILINE));
+    multiLineContent->SetLineWantAgentStrs({"test001", "test002"});
+    std::shared_ptr<NotificationContent> notificationContent = std::make_shared<NotificationContent>(multiLineContent);
+    request->SetContent(notificationContent);
+    nlohmann::json jsonObject = nlohmann::json{
+        {"wantAgent", 1},
+        {"removalWantAgent", 1},
+    };
+    bool result1 = request->ConvertObjectsToJson(jsonObject);
+    EXPECT_EQ(result1, true);
+    Notification::NotificationRequest* target = new Notification::NotificationRequest(myNotificationId);
+    target->SetOwnerUid(22);
+    Notification::NotificationRequest::ConvertJsonToWantAgent(target, jsonObject);
+    bool result2 = Notification::NotificationRequest::ConvertJsonToNotificationContent(target, jsonObject);
+    EXPECT_EQ(result2, true);
+}
+
+/**
+ * @tc.name: ConvertJsonToNotificationContent_0400
+ * @tc.desc: ConvertJsonToNotificationContent when OwnerUid is DEFAULT_UID
+ * @tc.type: FUNC
+ * @tc.require: issueI65R21
+ */
+HWTEST_F(NotificationRequestTest, ConvertJsonToNotificationContent_0400, Level1)
+{
+    int32_t myNotificationId = 10;
+    Notification::NotificationRequest* request = new Notification::NotificationRequest(myNotificationId);
+    auto multiLineContent = std::make_shared<NotificationMultiLineContent>();
+    auto wantAgent = std::make_shared<AbilityRuntime::WantAgent::WantAgent>();
+    multiLineContent->SetLineWantAgents({wantAgent, wantAgent});
+    multiLineContent->SetContentType(static_cast<int32_t>(NotificationContent::Type::MULTILINE));
+    multiLineContent->SetLineWantAgentStrs({"test001", "test002"});
+    std::shared_ptr<NotificationContent> notificationContent = std::make_shared<NotificationContent>(multiLineContent);
+    request->SetContent(notificationContent);
+    nlohmann::json jsonObject = nlohmann::json{
+        {"wantAgent", "test"},
+        {"removalWantAgent", "test"},
+    };
+    bool result1 = request->ConvertObjectsToJson(jsonObject);
+    EXPECT_EQ(result1, true);
+    Notification::NotificationRequest* target = new Notification::NotificationRequest(myNotificationId);
+    target->SetOwnerUid(0);
+    Notification::NotificationRequest::ConvertJsonToWantAgent(target, jsonObject);
+    bool result2 = Notification::NotificationRequest::ConvertJsonToNotificationContent(target, jsonObject);
+    EXPECT_EQ(result2, true);
+}
+
+/**
+ * @tc.name: ConvertJsonToNotificationContent_0500
+ * @tc.desc: ConvertJsonToNotificationContent keeps line want agents aligned with line want agent strs,
+ *           even when a non-empty want agent string fails to parse.
+ * @tc.type: FUNC
+ * @tc.require: issueI65R21
+ */
+HWTEST_F(NotificationRequestTest, ConvertJsonToNotificationContent_0500, Level1)
+{
+    // ToJson serializes lineWantAgents_ (not lineWantAgentStrs_), so craft the json directly:
+    // a non-empty unparsable string triggers the parse-failure log, an empty string does not.
+    nlohmann::json jsonObject = nlohmann::json{
+        {"content", {
+            {"contentType", static_cast<int32_t>(NotificationContent::Type::MULTILINE)},
+            {"content", {
+                {"lineWantAgents", {"unparsable-want-agent", ""}}
+            }}
+        }}
+    };
+
+    int32_t myNotificationId = 10;
+    Notification::NotificationRequest* target = new Notification::NotificationRequest(myNotificationId);
+    target->SetOwnerUid(22);
+    bool result = Notification::NotificationRequest::ConvertJsonToNotificationContent(target, jsonObject);
+    EXPECT_EQ(result, true);
+    auto content = target->GetContent();
+    ASSERT_NE(content, nullptr);
+    auto targetMultiLine = std::static_pointer_cast<NotificationMultiLineContent>(
+        content->GetNotificationContent());
+    ASSERT_NE(targetMultiLine, nullptr);
+    EXPECT_EQ(targetMultiLine->GetLineWantAgentStrs().size(), 2);
+    // Failed parses keep a nullptr placeholder so agents stay aligned with strs.
+    EXPECT_EQ(targetMultiLine->GetLineWantAgents().size(), targetMultiLine->GetLineWantAgentStrs().size());
+    EXPECT_EQ(targetMultiLine->GetLineWantAgents()[0], nullptr);
+    EXPECT_EQ(targetMultiLine->GetLineWantAgents()[1], nullptr);
+    delete target;
+}
+
+/**
+ * @tc.name: ReadFromParcel_ContentTypeSync_0100
+ * @tc.desc: Test ReadFromParcel syncs notificationContentType_ from notificationContent_ with BASIC_TEXT type
+ * @tc.type: FUNC
+ * @tc.require: issue
+ */
+HWTEST_F(NotificationRequestTest, ReadFromParcel_ContentTypeSync_0100, Level1)
+{
+    int32_t myNotificationId = 10;
+    NotificationRequest notificationRequest(myNotificationId);
+    auto normalContent = std::make_shared<NotificationNormalContent>();
+    normalContent->SetText("test text");
+    normalContent->SetTitle("test title");
+    std::shared_ptr<NotificationContent> content = std::make_shared<NotificationContent>(normalContent);
+    notificationRequest.SetContent(content);
+
+    Parcel parcel;
+    auto marshallingResult = notificationRequest.Marshalling(parcel);
+    EXPECT_EQ(marshallingResult, true);
+
+    auto *unmarshalledRequest = NotificationRequest::Unmarshalling(parcel);
+    ASSERT_NE(unmarshalledRequest, nullptr);
+    EXPECT_EQ(unmarshalledRequest->GetNotificationType(), NotificationContent::Type::BASIC_TEXT);
+    EXPECT_NE(unmarshalledRequest->GetContent(), nullptr);
+    EXPECT_EQ(unmarshalledRequest->GetContent()->GetContentType(), NotificationContent::Type::BASIC_TEXT);
+    EXPECT_EQ(unmarshalledRequest->notificationContentType_,
+        unmarshalledRequest->notificationContent_->GetContentType());
+    delete unmarshalledRequest;
+}
+
+/**
+ * @tc.name: ReadFromParcel_ContentTypeSync_0200
+ * @tc.desc: Test ReadFromParcel syncs notificationContentType_ from notificationContent_ with LONG_TEXT type
+ * @tc.type: FUNC
+ * @tc.require: issue
+ */
+HWTEST_F(NotificationRequestTest, ReadFromParcel_ContentTypeSync_0200, Level1)
+{
+    int32_t myNotificationId = 10;
+    NotificationRequest notificationRequest(myNotificationId);
+    auto longTextContent = std::make_shared<NotificationLongTextContent>("long text content");
+    longTextContent->SetTitle("long title");
+    std::shared_ptr<NotificationContent> content = std::make_shared<NotificationContent>(longTextContent);
+    notificationRequest.SetContent(content);
+
+    Parcel parcel;
+    auto marshallingResult = notificationRequest.Marshalling(parcel);
+    EXPECT_EQ(marshallingResult, true);
+
+    auto *unmarshalledRequest = NotificationRequest::Unmarshalling(parcel);
+    ASSERT_NE(unmarshalledRequest, nullptr);
+    EXPECT_EQ(unmarshalledRequest->GetNotificationType(), NotificationContent::Type::LONG_TEXT);
+    EXPECT_NE(unmarshalledRequest->GetContent(), nullptr);
+    EXPECT_EQ(unmarshalledRequest->GetContent()->GetContentType(), NotificationContent::Type::LONG_TEXT);
+    EXPECT_EQ(unmarshalledRequest->notificationContentType_,
+        unmarshalledRequest->notificationContent_->GetContentType());
+    delete unmarshalledRequest;
+}
+
+/**
+ * @tc.name: ReadFromParcel_ContentTypeSync_0300
+ * @tc.desc: Test ReadFromParcel syncs notificationContentType_ from notificationContent_ with MULTILINE type
+ * @tc.type: FUNC
+ * @tc.require: issue
+ */
+HWTEST_F(NotificationRequestTest, ReadFromParcel_ContentTypeSync_0300, Level1)
+{
+    int32_t myNotificationId = 10;
+    NotificationRequest notificationRequest(myNotificationId);
+    auto multiLineContent = std::make_shared<NotificationMultiLineContent>();
+    multiLineContent->SetText("multiline text");
+    multiLineContent->SetTitle("multiline title");
+    std::shared_ptr<NotificationContent> content = std::make_shared<NotificationContent>(multiLineContent);
+    notificationRequest.SetContent(content);
+
+    Parcel parcel;
+    auto marshallingResult = notificationRequest.Marshalling(parcel);
+    EXPECT_EQ(marshallingResult, true);
+
+    auto *unmarshalledRequest = NotificationRequest::Unmarshalling(parcel);
+    ASSERT_NE(unmarshalledRequest, nullptr);
+    EXPECT_EQ(unmarshalledRequest->GetNotificationType(), NotificationContent::Type::MULTILINE);
+    EXPECT_NE(unmarshalledRequest->GetContent(), nullptr);
+    EXPECT_EQ(unmarshalledRequest->GetContent()->GetContentType(), NotificationContent::Type::MULTILINE);
+    EXPECT_EQ(unmarshalledRequest->notificationContentType_,
+        unmarshalledRequest->notificationContent_->GetContentType());
+    delete unmarshalledRequest;
+}
+
+/**
+ * @tc.name: ReadFromParcel_ContentTypeSync_0400
+ * @tc.desc: Test ReadFromParcel syncs notificationContentType_ from notificationContent_ with PICTURE type
+ * @tc.type: FUNC
+ * @tc.require: issue
+ */
+HWTEST_F(NotificationRequestTest, ReadFromParcel_ContentTypeSync_0400, Level1)
+{
+    int32_t myNotificationId = 10;
+    NotificationRequest notificationRequest(myNotificationId);
+    auto pictureContent = std::make_shared<NotificationPictureContent>();
+    pictureContent->SetText("picture text");
+    pictureContent->SetTitle("picture title");
+    std::shared_ptr<NotificationContent> content = std::make_shared<NotificationContent>(pictureContent);
+    notificationRequest.SetContent(content);
+
+    Parcel parcel;
+    auto marshallingResult = notificationRequest.Marshalling(parcel);
+    EXPECT_EQ(marshallingResult, true);
+
+    auto *unmarshalledRequest = NotificationRequest::Unmarshalling(parcel);
+    ASSERT_NE(unmarshalledRequest, nullptr);
+    EXPECT_EQ(unmarshalledRequest->GetNotificationType(), NotificationContent::Type::PICTURE);
+    EXPECT_NE(unmarshalledRequest->GetContent(), nullptr);
+    EXPECT_EQ(unmarshalledRequest->GetContent()->GetContentType(), NotificationContent::Type::PICTURE);
+    EXPECT_EQ(unmarshalledRequest->notificationContentType_,
+        unmarshalledRequest->notificationContent_->GetContentType());
+    delete unmarshalledRequest;
+}
+
+/**
+ * @tc.name: ReadFromParcel_ContentTypeSync_0500
+ * @tc.desc: Test SetContent nullptr sets notificationContentType_ to NONE
+ * @tc.type: FUNC
+ * @tc.require: issue
+ */
+HWTEST_F(NotificationRequestTest, ReadFromParcel_ContentTypeSync_0500, Level1)
+{
+    int32_t myNotificationId = 10;
+    NotificationRequest notificationRequest(myNotificationId);
+    notificationRequest.SetContent(nullptr);
+    EXPECT_EQ(notificationRequest.GetNotificationType(), NotificationContent::Type::NONE);
+    EXPECT_EQ(notificationRequest.GetContent(), nullptr);
+}
+
+/**
+ * @tc.name: IncrementalUpdateLiveview_NullContent_0001
+ * @tc.desc: Test IncrementalUpdateLiveview with null content
+ * @tc.type: FUNC
+ * @tc.require: issue4281
+ */
+HWTEST_F(NotificationRequestTest, IncrementalUpdateLiveview_NullContent_0001, Function | SmallTest | Level1)
+{
+    int32_t myNotificationId = 10;
+    NotificationRequest notificationRequest(myNotificationId);
+    sptr<NotificationRequest> oldRequest = new NotificationRequest(myNotificationId);
+    auto oldLiveViewContent = std::make_shared<NotificationLiveViewContent>();
+    auto oldContent = std::make_shared<NotificationContent>(oldLiveViewContent);
+    oldRequest->SetContent(oldContent);
+    notificationRequest.notificationContent_ = nullptr;
+    notificationRequest.notificationContentType_ = NotificationContent::Type::LIVE_VIEW;
+    notificationRequest.IncrementalUpdateLiveview(oldRequest);
+    EXPECT_EQ(notificationRequest.GetContent(), nullptr);
+}
+
+/**
+ * @tc.name: IncrementalUpdateLiveview_NullInnerContent_0001
+ * @tc.desc: Test IncrementalUpdateLiveview with null GetNotificationContent
+ * @tc.type: FUNC
+ * @tc.require: issue4281
+ */
+HWTEST_F(NotificationRequestTest, IncrementalUpdateLiveview_NullInnerContent_0001, Function | SmallTest | Level1)
+{
+    int32_t myNotificationId = 10;
+    NotificationRequest notificationRequest(myNotificationId);
+    sptr<NotificationRequest> oldRequest = new NotificationRequest(myNotificationId);
+    auto oldLiveViewContent = std::make_shared<NotificationLiveViewContent>();
+    auto oldContent = std::make_shared<NotificationContent>(oldLiveViewContent);
+    oldRequest->SetContent(oldContent);
+    auto emptyContent = std::make_shared<NotificationContent>();
+    notificationRequest.notificationContent_ = emptyContent;
+    notificationRequest.notificationContentType_ = NotificationContent::Type::LIVE_VIEW;
+    notificationRequest.IncrementalUpdateLiveview(oldRequest);
+    EXPECT_NE(notificationRequest.GetContent(), nullptr);
+}
+
+/**
+ * @tc.name: IncrementalUpdateLiveview_NullOldRequest_0001
+ * @tc.desc: Test IncrementalUpdateLiveview with null oldRequest
+ * @tc.type: FUNC
+ * @tc.require: issue4281
+ */
+HWTEST_F(NotificationRequestTest, IncrementalUpdateLiveview_NullOldRequest_0001, Function | SmallTest | Level1)
+{
+    int32_t myNotificationId = 10;
+    NotificationRequest notificationRequest(myNotificationId);
+    auto liveViewContent = std::make_shared<NotificationLiveViewContent>();
+    auto content = std::make_shared<NotificationContent>(liveViewContent);
+    notificationRequest.SetContent(content);
+    notificationRequest.IncrementalUpdateLiveview(nullptr);
+    EXPECT_NE(notificationRequest.GetContent(), nullptr);
+}
+
+/**
+ * @tc.name: SetNotificationUserInputHistory_TooLarge_001
+ * @tc.desc: Test SetNotificationUserInputHistory rejects vector exceeding MAX_USER_INPUT_HISTORY.
+ * @tc.type: FUNC
+ * @tc.require: issue
+ */
+HWTEST_F(NotificationRequestTest, SetNotificationUserInputHistory_TooLarge_001, Function | SmallTest | Level1)
+{
+    NotificationRequest notificationRequest(10);
+    std::vector<std::string> text(NotificationRequest::MAX_USER_INPUT_HISTORY + 1, "input");
+    notificationRequest.SetNotificationUserInputHistory(text);
+    EXPECT_EQ(notificationRequest.GetNotificationUserInputHistory().size(), 0);
+}
+
+/**
+ * @tc.name: GetCreatorUserId_Invalid_001
+ * @tc.desc: Test GetCreatorUserId returns the raw creatorUserId_ value when it is negative.
+ * @tc.type: FUNC
+ * @tc.require: issue
+ */
+HWTEST_F(NotificationRequestTest, GetCreatorUserId_Invalid_001, Function | SmallTest | Level1)
+{
+    NotificationRequest notificationRequest(10);
+    notificationRequest.creatorUserId_ = -100;
+    EXPECT_EQ(notificationRequest.GetCreatorUserId(), -100);
+}
+
+/**
+ * @tc.name: CollaborationFromJson_InvalidExtraInfo_001
+ * @tc.desc: Test CollaborationFromJson skips ParseWantParams when extraInfo is invalid JSON.
+ * @tc.type: FUNC
+ * @tc.require: issue
+ */
+HWTEST_F(NotificationRequestTest, CollaborationFromJson_InvalidExtraInfo_001, Function | SmallTest | Level1)
+{
+    std::string jsonStr = R"({"extraInfo": "not_json{"})";
+    auto *result = NotificationRequest::CollaborationFromJson(jsonStr);
+    ASSERT_NE(result, nullptr);
+    EXPECT_EQ(result->additionalParams_, nullptr);
+    delete result;
+}
+
+/**
+ * @tc.name: ConvertJsonToTemplate_TooLarge_001
+ * @tc.desc: Test ConvertJsonToTemplate skips templateData when size exceeds MAX_PARCELABLE_VECTOR_NUM.
+ * @tc.type: FUNC
+ * @tc.require: issue
+ */
+HWTEST_F(NotificationRequestTest, ConvertJsonToTemplate_TooLarge_001, Function | SmallTest | Level1)
+{
+    NotificationRequest notificationRequest(10);
+    std::string largeData(static_cast<size_t>(MAX_PARCELABLE_VECTOR_NUM) + 1, 'a');
+    nlohmann::json jsonObject = nlohmann::json{
+        {"template", {{"templateName", "test"}, {"templateData", largeData}}}
+    };
+    notificationRequest.ConvertJsonToTemplate(&notificationRequest, jsonObject);
+    ASSERT_NE(notificationRequest.notificationTemplate_, nullptr);
+    EXPECT_EQ(notificationRequest.notificationTemplate_->GetTemplateData(), nullptr);
+}
+
+/**
+ * @tc.name: ReadFromParcel_UserInputHistoryTooLarge_001
+ * @tc.desc: Test ReadFromParcel returns false when userInputHistory size exceeds MAX_USER_INPUT_HISTORY.
+ * @tc.type: FUNC
+ * @tc.require: issue
+ */
+HWTEST_F(NotificationRequestTest, ReadFromParcel_UserInputHistoryTooLarge_001, Function | SmallTest | Level1)
+{
+    NotificationRequest notificationRequest(10);
+    notificationRequest.userInputHistory_.resize(NotificationRequest::MAX_USER_INPUT_HISTORY + 1, "test");
+    Parcel parcel;
+    ASSERT_TRUE(notificationRequest.Marshalling(parcel));
+    parcel.RewindRead(0);
+    NotificationRequest result(10);
+    EXPECT_EQ(result.ReadFromParcel(parcel), false);
+}
+
+/**
+ * @tc.name: ConvertJsonToNumExt_OwnerUserIdOutOfRange_001
+ * @tc.desc: Test ConvertJsonToNumExt skips ownerUserId when out of int32 range.
+ * @tc.type: FUNC
+ * @tc.require: issue
+ */
+HWTEST_F(NotificationRequestTest, ConvertJsonToNumExt_OwnerUserIdOutOfRange_001, Function | SmallTest | Level1)
+{
+    NotificationRequest notificationRequest(10);
+    int32_t defaultVal = notificationRequest.GetOwnerUserId();
+    nlohmann::json jsonObject = nlohmann::json{{"ownerUserId", 2147483648LL}};
+    notificationRequest.ConvertJsonToNumExt(&notificationRequest, jsonObject);
+    EXPECT_EQ(notificationRequest.GetOwnerUserId(), defaultVal);
+}
+
+/**
+ * @tc.name: ConvertJsonToNumExt_OwnerUidOutOfRange_001
+ * @tc.desc: Test ConvertJsonToNumExt skips ownerUid when out of int32 range.
+ * @tc.type: FUNC
+ * @tc.require: issue
+ */
+HWTEST_F(NotificationRequestTest, ConvertJsonToNumExt_OwnerUidOutOfRange_001, Function | SmallTest | Level1)
+{
+    NotificationRequest notificationRequest(10);
+    int32_t defaultVal = notificationRequest.GetOwnerUid();
+    nlohmann::json jsonObject = nlohmann::json{{"ownerUid", 2147483648LL}};
+    notificationRequest.ConvertJsonToNumExt(&notificationRequest, jsonObject);
+    EXPECT_EQ(notificationRequest.GetOwnerUid(), defaultVal);
+}
+
+/**
+ * @tc.name: ConvertJsonToNumExt_NotificationControlFlagsOutOfRange_001
+ * @tc.desc: Test ConvertJsonToNumExt skips notificationControlFlags when out of range.
+ * @tc.type: FUNC
+ * @tc.require: issue
+ */
+HWTEST_F(NotificationRequestTest, ConvertJsonToNumExt_NotificationControlFlagsOutOfRange_001,
+    Function | SmallTest | Level1)
+{
+    NotificationRequest notificationRequest(10);
+    uint32_t defaultVal = notificationRequest.GetNotificationControlFlags();
+    nlohmann::json jsonObject = nlohmann::json{{"notificationControlFlags", -1}};
+    notificationRequest.ConvertJsonToNumExt(&notificationRequest, jsonObject);
+    EXPECT_EQ(notificationRequest.GetNotificationControlFlags(), defaultVal);
+}
+
+/**
+ * @tc.name: ConvertJsonToEnum_InvalidSlotType_001
+ * @tc.desc: Test ConvertJsonToEnum skips slotType when invalid.
+ * @tc.type: FUNC
+ * @tc.require: issue
+ */
+HWTEST_F(NotificationRequestTest, ConvertJsonToEnum_InvalidSlotType_001, Function | SmallTest | Level1)
+{
+    NotificationRequest notificationRequest(10);
+    auto before = notificationRequest.GetSlotType();
+    nlohmann::json jsonObject = nlohmann::json{{"slotType", -1}};
+    notificationRequest.ConvertJsonToEnum(&notificationRequest, jsonObject);
+    EXPECT_EQ(notificationRequest.GetSlotType(), before);
+    nlohmann::json jsonObject2 = nlohmann::json{{"slotType", 100}};
+    notificationRequest.ConvertJsonToEnum(&notificationRequest, jsonObject2);
+    EXPECT_EQ(notificationRequest.GetSlotType(), before);
+}
+
+/**
+ * @tc.name: ConvertJsonToNotificationActionButton_NotArray_001
+ * @tc.desc: Test ConvertJsonToNotificationActionButton returns false when actionButtons is not an array.
+ * @tc.type: FUNC
+ * @tc.require: issue
+ */
+HWTEST_F(NotificationRequestTest, ConvertJsonToNotificationActionButton_NotArray_001, Function | SmallTest | Level1)
+{
+    NotificationRequest notificationRequest(10);
+    nlohmann::json jsonObject = nlohmann::json{{"actionButtons", "not_array"}};
+    bool result = notificationRequest.ConvertJsonToNotificationActionButton(&notificationRequest, jsonObject);
+    EXPECT_EQ(result, false);
+}
+
+/**
+ * @tc.name: ConvertJsonToNotificationTrigger_InvalidTriggerType_001
+ * @tc.desc: Test ConvertJsonToNotificationTrigger returns false when triggerType is out of range.
+ * @tc.type: FUNC
+ * @tc.require: issue
+ */
+HWTEST_F(NotificationRequestTest, ConvertJsonToNotificationTrigger_InvalidTriggerType_001,
+    Function | SmallTest | Level1)
+{
+    NotificationRequest notificationRequest(10);
+    nlohmann::json jsonObject = nlohmann::json{
+        {"notificationTrigger", {{"triggerType", 0}}}
+    };
+    bool result = notificationRequest.ConvertJsonToNotificationTrigger(&notificationRequest, jsonObject);
+    EXPECT_EQ(result, false);
+}
+
+/**
+ * @tc.name: ConvertJsonToNotificationTrigger_InvalidConfigPath_001
+ * @tc.desc: Test ConvertJsonToNotificationTrigger returns false when triggerConfigPath is out of range.
+ * @tc.type: FUNC
+ * @tc.require: issue
+ */
+HWTEST_F(NotificationRequestTest, ConvertJsonToNotificationTrigger_InvalidConfigPath_001, Function | SmallTest | Level1)
+{
+    NotificationRequest notificationRequest(10);
+    nlohmann::json jsonObject = nlohmann::json{
+        {"notificationTrigger", {{"triggerConfigPath", 0}}}
+    };
+    bool result = notificationRequest.ConvertJsonToNotificationTrigger(&notificationRequest, jsonObject);
+    EXPECT_EQ(result, false);
+}
+
+/**
+ * @tc.name: NotificationTrigger_FromJson_InvalidTriggerType_001
+ * @tc.desc: Test NotificationTrigger::FromJson skips type_ when triggerType is out of range.
+ * @tc.type: FUNC
+ * @tc.require: issue
+ */
+HWTEST_F(NotificationRequestTest, NotificationTrigger_FromJson_InvalidTriggerType_001, Function | SmallTest | Level1)
+{
+    nlohmann::json jsonObject = nlohmann::json{{"triggerType", 0}};
+    auto *trigger = NotificationTrigger::FromJson(jsonObject);
+    ASSERT_NE(trigger, nullptr);
+    EXPECT_NE(trigger->GetTriggerType(), NotificationConstant::TriggerType::TRIGGER_TYPE_FENCE);
+    delete trigger;
+}
+
+/**
+ * @tc.name: NotificationTrigger_FromJson_InvalidConfigPath_001
+ * @tc.desc: Test NotificationTrigger::FromJson skips configPath_ when triggerConfigPath is out of range.
+ * @tc.type: FUNC
+ * @tc.require: issue
+ */
+HWTEST_F(NotificationRequestTest, NotificationTrigger_FromJson_InvalidConfigPath_001, Function | SmallTest | Level1)
+{
+    nlohmann::json jsonObject = nlohmann::json{{"triggerConfigPath", 0}};
+    auto *trigger = NotificationTrigger::FromJson(jsonObject);
+    ASSERT_NE(trigger, nullptr);
+    EXPECT_EQ(trigger->GetConfigPath(), NotificationConstant::ConfigPath::CONFIG_PATH_DEVICE_CONFIG);
+    delete trigger;
+}
+
+/**
+ * @tc.name: ConvertJsonToNotificationTrigger_NoTriggerKey_001
+ * @tc.desc: Test ConvertJsonToNotificationTrigger returns true when notificationTrigger key is absent.
+ * @tc.type: FUNC
+ * @tc.require: issue
+ */
+HWTEST_F(NotificationRequestTest, ConvertJsonToNotificationTrigger_NoTriggerKey_001,
+    Function | SmallTest | Level1)
+{
+    NotificationRequest notificationRequest(10);
+    nlohmann::json jsonObject = nlohmann::json{{"id", 1}};
+    bool result = notificationRequest.ConvertJsonToNotificationTrigger(&notificationRequest, jsonObject);
+    EXPECT_EQ(result, true);
+    EXPECT_EQ(notificationRequest.GetNotificationTrigger(), nullptr);
+}
+
+/**
+ * @tc.name: ConvertJsonToNotificationTrigger_NullTrigger_001
+ * @tc.desc: Test ConvertJsonToNotificationTrigger returns true when notificationTrigger is null.
+ * @tc.type: FUNC
+ * @tc.require: issue
+ */
+HWTEST_F(NotificationRequestTest, ConvertJsonToNotificationTrigger_NullTrigger_001,
+    Function | SmallTest | Level1)
+{
+    NotificationRequest notificationRequest(10);
+    nlohmann::json jsonObject = nlohmann::json{{"notificationTrigger", nullptr}};
+    bool result = notificationRequest.ConvertJsonToNotificationTrigger(&notificationRequest, jsonObject);
+    EXPECT_EQ(result, true);
+    EXPECT_EQ(notificationRequest.GetNotificationTrigger(), nullptr);
+}
+
+/**
+ * @tc.name: SetNotificationUserInputHistory_Valid_001
+ * @tc.desc: Test SetNotificationUserInputHistory assigns all elements when size is within limit.
+ * @tc.type: FUNC
+ * @tc.require: issue
+ */
+HWTEST_F(NotificationRequestTest, SetNotificationUserInputHistory_Valid_001, Function | SmallTest | Level1)
+{
+    NotificationRequest notificationRequest(10);
+    std::vector<std::string> text {"input1", "input2", "input3"};
+    notificationRequest.SetNotificationUserInputHistory(text);
+    auto result = notificationRequest.GetNotificationUserInputHistory();
+    EXPECT_EQ(result.size(), 3);
+    EXPECT_EQ(result[0], "input1");
+    EXPECT_EQ(result[1], "input2");
+    EXPECT_EQ(result[2], "input3");
+
+    std::vector<std::string> boundary(NotificationRequest::MAX_USER_INPUT_HISTORY, "input");
+    notificationRequest.SetNotificationUserInputHistory(boundary);
+    EXPECT_EQ(
+        notificationRequest.GetNotificationUserInputHistory().size(), NotificationRequest::MAX_USER_INPUT_HISTORY);
+}
+
+/**
+ * @tc.name: ConvertJsonToEnum_ValidSlotType_001
+ * @tc.desc: Test ConvertJsonToEnum sets slotType when value is valid.
+ * @tc.type: FUNC
+ * @tc.require: issue
+ */
+HWTEST_F(NotificationRequestTest, ConvertJsonToEnum_ValidSlotType_001, Function | SmallTest | Level1)
+{
+    NotificationRequest notificationRequest(10);
+    nlohmann::json jsonObject = nlohmann::json{{"slotType", 5}};
+    notificationRequest.ConvertJsonToEnum(&notificationRequest, jsonObject);
+    EXPECT_EQ(notificationRequest.GetSlotType(), NotificationConstant::SlotType::LIVE_VIEW);
+}
+
+/**
+ * @tc.name: CollaborationFromJson_NoExtraInfo_001
+ * @tc.desc: Test CollaborationFromJson works when extraInfo key is absent.
+ * @tc.type: FUNC
+ * @tc.require: issue
+ */
+HWTEST_F(NotificationRequestTest, CollaborationFromJson_NoExtraInfo_001, Function | SmallTest | Level1)
+{
+    std::string jsonStr = R"({"id": 1})";
+    auto *result = NotificationRequest::CollaborationFromJson(jsonStr);
+    ASSERT_NE(result, nullptr);
+    EXPECT_EQ(result->additionalParams_, nullptr);
+    delete result;
+}
+
+/**
+ * @tc.name: CollaborationFromJson_ExtraInfoNotString_001
+ * @tc.desc: Test CollaborationFromJson skips extraInfo when it is not a string.
+ * @tc.type: FUNC
+ * @tc.require: issue
+ */
+HWTEST_F(NotificationRequestTest, CollaborationFromJson_ExtraInfoNotString_001, Function | SmallTest | Level1)
+{
+    std::string jsonStr = R"({"extraInfo": 123})";
+    auto *result = NotificationRequest::CollaborationFromJson(jsonStr);
+    ASSERT_NE(result, nullptr);
+    EXPECT_EQ(result->additionalParams_, nullptr);
+    delete result;
+}
+
+/**
+ * @tc.name: CollaborationFromJson_ExtraInfoEmpty_001
+ * @tc.desc: Test CollaborationFromJson skips extraInfo when it is an empty string.
+ * @tc.type: FUNC
+ * @tc.require: issue
+ */
+HWTEST_F(NotificationRequestTest, CollaborationFromJson_ExtraInfoEmpty_001, Function | SmallTest | Level1)
+{
+    std::string jsonStr = R"({"extraInfo": ""})";
+    auto *result = NotificationRequest::CollaborationFromJson(jsonStr);
+    ASSERT_NE(result, nullptr);
+    EXPECT_EQ(result->additionalParams_, nullptr);
+    delete result;
+}
+
+/**
+ * @tc.name: ConvertJsonToNumExt_ValidValues_001
+ * @tc.desc: Test ConvertJsonToNumExt assigns all fields when values are in range.
+ * @tc.type: FUNC
+ * @tc.require: issue
+ */
+HWTEST_F(NotificationRequestTest, ConvertJsonToNumExt_ValidValues_001, Function | SmallTest | Level1)
+{
+    NotificationRequest notificationRequest(10);
+    nlohmann::json jsonObject = nlohmann::json{
+        {"updateDeadLine", 111},
+        {"finishDeadLine", 222},
+        {"triggerDeadLine", 333},
+        {"ownerUserId", 10},
+        {"ownerUid", 20},
+        {"notificationControlFlags", 30},
+        {"snoozeDelayTime", 444}
+    };
+    notificationRequest.ConvertJsonToNumExt(&notificationRequest, jsonObject);
+    EXPECT_EQ(notificationRequest.GetUpdateDeadLine(), 111);
+    EXPECT_EQ(notificationRequest.GetFinishDeadLine(), 222);
+    EXPECT_EQ(notificationRequest.GetGeofenceTriggerDeadLine(), 333);
+    EXPECT_EQ(notificationRequest.GetOwnerUserId(), 10);
+    EXPECT_EQ(notificationRequest.GetOwnerUid(), 20);
+    EXPECT_EQ(notificationRequest.GetNotificationControlFlags(), 30U);
+    EXPECT_EQ(notificationRequest.GetSnoozeDelayTime(), 444);
+}
+
+/**
+ * @tc.name: ConvertJsonToNumExt_NonIntegerValues_001
+ * @tc.desc: Test ConvertJsonToNumExt skips fields when values are not integers.
+ * @tc.type: FUNC
+ * @tc.require: issue
+ */
+HWTEST_F(NotificationRequestTest, ConvertJsonToNumExt_NonIntegerValues_001, Function | SmallTest | Level1)
+{
+    NotificationRequest notificationRequest(10);
+    int64_t defaultUpdateDeadLine = notificationRequest.GetUpdateDeadLine();
+    int64_t defaultFinishDeadLine = notificationRequest.GetFinishDeadLine();
+    int64_t defaultTriggerDeadLine = notificationRequest.GetGeofenceTriggerDeadLine();
+    int32_t defaultOwnerUserId = notificationRequest.GetOwnerUserId();
+    int32_t defaultOwnerUid = notificationRequest.GetOwnerUid();
+    uint32_t defaultFlags = notificationRequest.GetNotificationControlFlags();
+    int64_t defaultSnoozeDelayTime = notificationRequest.GetSnoozeDelayTime();
+
+    nlohmann::json jsonObject = nlohmann::json{
+        {"updateDeadLine", "abc"},
+        {"finishDeadLine", "abc"},
+        {"triggerDeadLine", "abc"},
+        {"ownerUserId", "abc"},
+        {"ownerUid", "abc"},
+        {"notificationControlFlags", "abc"},
+        {"snoozeDelayTime", "abc"}
+    };
+    notificationRequest.ConvertJsonToNumExt(&notificationRequest, jsonObject);
+    EXPECT_EQ(notificationRequest.GetUpdateDeadLine(), defaultUpdateDeadLine);
+    EXPECT_EQ(notificationRequest.GetFinishDeadLine(), defaultFinishDeadLine);
+    EXPECT_EQ(notificationRequest.GetGeofenceTriggerDeadLine(), defaultTriggerDeadLine);
+    EXPECT_EQ(notificationRequest.GetOwnerUserId(), defaultOwnerUserId);
+    EXPECT_EQ(notificationRequest.GetOwnerUid(), defaultOwnerUid);
+    EXPECT_EQ(notificationRequest.GetNotificationControlFlags(), defaultFlags);
+    EXPECT_EQ(notificationRequest.GetSnoozeDelayTime(), defaultSnoozeDelayTime);
+}
+
+/**
+ * @tc.name: ConvertJsonToNumExt_BoundaryValues_001
+ * @tc.desc: Test ConvertJsonToNumExt assigns fields at boundary values.
+ * @tc.type: FUNC
+ * @tc.require: issue
+ */
+HWTEST_F(NotificationRequestTest, ConvertJsonToNumExt_BoundaryValues_001, Function | SmallTest | Level1)
+{
+    NotificationRequest notificationRequest(10);
+    nlohmann::json jsonObject = nlohmann::json{
+        {"updateDeadLine", INT64_MIN},
+        {"finishDeadLine", INT64_MAX},
+        {"triggerDeadLine", -1},
+        {"ownerUserId", INT32_MIN},
+        {"ownerUid", INT32_MAX},
+        {"notificationControlFlags", 4294967295LL},
+        {"snoozeDelayTime", 0}
+    };
+    notificationRequest.ConvertJsonToNumExt(&notificationRequest, jsonObject);
+    EXPECT_EQ(notificationRequest.GetUpdateDeadLine(), INT64_MIN);
+    EXPECT_EQ(notificationRequest.GetFinishDeadLine(), INT64_MAX);
+    EXPECT_EQ(notificationRequest.GetGeofenceTriggerDeadLine(), -1);
+    EXPECT_EQ(notificationRequest.GetOwnerUserId(), INT32_MIN);
+    EXPECT_EQ(notificationRequest.GetOwnerUid(), INT32_MAX);
+    EXPECT_EQ(notificationRequest.GetNotificationControlFlags(), 4294967295U);
+    EXPECT_EQ(notificationRequest.GetSnoozeDelayTime(), 0);
+}
+
+/**
+ * @tc.name: ConvertJsonToNotificationTrigger_ValidTrigger_001
+ * @tc.desc: Test ConvertJsonToNotificationTrigger succeeds with valid triggerType and triggerConfigPath.
+ * @tc.type: FUNC
+ * @tc.require: issue
+ */
+HWTEST_F(NotificationRequestTest, ConvertJsonToNotificationTrigger_ValidTrigger_001,
+    Function | SmallTest | Level1)
+{
+    NotificationRequest notificationRequest(10);
+    nlohmann::json jsonObject = nlohmann::json{
+        {"notificationTrigger", {{"triggerType", 1}, {"triggerConfigPath", 2}, {"triggerDisplayTime", 100}}}
+    };
+    bool result = notificationRequest.ConvertJsonToNotificationTrigger(&notificationRequest, jsonObject);
+    EXPECT_EQ(result, true);
+    auto trigger = notificationRequest.GetNotificationTrigger();
+    ASSERT_NE(trigger, nullptr);
+    EXPECT_EQ(trigger->GetTriggerType(), NotificationConstant::TriggerType::TRIGGER_TYPE_FENCE);
+    EXPECT_EQ(trigger->GetConfigPath(), NotificationConstant::ConfigPath::CONFIG_PATH_CLOUD_CONFIG);
+    EXPECT_EQ(trigger->GetDisplayTime(), 100);
+}
+
+/**
+ * @tc.name: ConvertJsonToNotificationTrigger_TriggerTypeTooLarge_001
+ * @tc.desc: Test ConvertJsonToNotificationTrigger returns false when triggerType is greater than range.
+ * @tc.type: FUNC
+ * @tc.require: issue
+ */
+HWTEST_F(NotificationRequestTest, ConvertJsonToNotificationTrigger_TriggerTypeTooLarge_001,
+    Function | SmallTest | Level1)
+{
+    NotificationRequest notificationRequest(10);
+    nlohmann::json jsonObject = nlohmann::json{
+        {"notificationTrigger", {{"triggerType", 2}}}
+    };
+    bool result = notificationRequest.ConvertJsonToNotificationTrigger(&notificationRequest, jsonObject);
+    EXPECT_EQ(result, false);
+    EXPECT_EQ(notificationRequest.GetNotificationTrigger(), nullptr);
+}
+
+/**
+ * @tc.name: ConvertJsonToNotificationTrigger_ConfigPathTooLarge_001
+ * @tc.desc: Test ConvertJsonToNotificationTrigger returns false when triggerConfigPath is greater than range.
+ * @tc.type: FUNC
+ * @tc.require: issue
+ */
+HWTEST_F(NotificationRequestTest, ConvertJsonToNotificationTrigger_ConfigPathTooLarge_001,
+    Function | SmallTest | Level1)
+{
+    NotificationRequest notificationRequest(10);
+    nlohmann::json jsonObject = nlohmann::json{
+        {"notificationTrigger", {{"triggerConfigPath", 3}}}
+    };
+    bool result = notificationRequest.ConvertJsonToNotificationTrigger(&notificationRequest, jsonObject);
+    EXPECT_EQ(result, false);
+    EXPECT_EQ(notificationRequest.GetNotificationTrigger(), nullptr);
+}
+
+/**
+ * @tc.name: ConvertJsonToNotificationTrigger_NonIntegerValues_001
+ * @tc.desc: Test ConvertJsonToNotificationTrigger skips validation when values are not integers.
+ * @tc.type: FUNC
+ * @tc.require: issue
+ */
+HWTEST_F(NotificationRequestTest, ConvertJsonToNotificationTrigger_NonIntegerValues_001,
+    Function | SmallTest | Level1)
+{
+    NotificationRequest notificationRequest(10);
+    nlohmann::json jsonObject = nlohmann::json{
+        {"notificationTrigger", {{"triggerType", "abc"}, {"triggerConfigPath", "xyz"}}}
+    };
+    bool result = notificationRequest.ConvertJsonToNotificationTrigger(&notificationRequest, jsonObject);
+    EXPECT_EQ(result, true);
+    auto trigger = notificationRequest.GetNotificationTrigger();
+    ASSERT_NE(trigger, nullptr);
+    EXPECT_EQ(trigger->GetConfigPath(), NotificationConstant::ConfigPath::CONFIG_PATH_DEVICE_CONFIG);
+}
+
+/**
+ * @tc.name: ConvertJsonToNotificationTrigger_NoTypeAndConfigKeys_001
+ * @tc.desc: Test ConvertJsonToNotificationTrigger succeeds when triggerType and triggerConfigPath keys are absent.
+ * @tc.type: FUNC
+ * @tc.require: issue
+ */
+HWTEST_F(NotificationRequestTest, ConvertJsonToNotificationTrigger_NoTypeAndConfigKeys_001,
+    Function | SmallTest | Level1)
+{
+    NotificationRequest notificationRequest(10);
+    nlohmann::json jsonObject = nlohmann::json{
+        {"notificationTrigger", {{"triggerDisplayTime", 50}}}
+    };
+    bool result = notificationRequest.ConvertJsonToNotificationTrigger(&notificationRequest, jsonObject);
+    EXPECT_EQ(result, true);
+    auto trigger = notificationRequest.GetNotificationTrigger();
+    ASSERT_NE(trigger, nullptr);
+    EXPECT_EQ(trigger->GetDisplayTime(), 50);
+}
+
+/**
+ * @tc.name: ConvertJsonToNotificationTrigger_NotObject_001
+ * @tc.desc: Test ConvertJsonToNotificationTrigger returns false when notificationTrigger is not an object.
+ * @tc.type: FUNC
+ * @tc.require: issue
+ */
+HWTEST_F(NotificationRequestTest, ConvertJsonToNotificationTrigger_NotObject_001,
+    Function | SmallTest | Level1)
+{
+    NotificationRequest notificationRequest(10);
+    nlohmann::json jsonObject = nlohmann::json{{"notificationTrigger", 123}};
+    bool result = notificationRequest.ConvertJsonToNotificationTrigger(&notificationRequest, jsonObject);
+    EXPECT_EQ(result, false);
+    EXPECT_EQ(notificationRequest.GetNotificationTrigger(), nullptr);
+}
+
+
+/**
+ * @tc.name: CheckNotificationRequest_NullNewContent_001
+ * @tc.desc: Test CheckNotificationRequest when new request is common live view but
+ *           notificationContent_ is nullptr (IPC/JSON inconsistent state: type set, content absent).
+ * @tc.type: FUNC
+ */
+HWTEST_F(NotificationRequestTest, CheckNotificationRequest_NullNewContent_001, Level1)
+{
+    int32_t myNotificationId = 10;
+    NotificationRequest notificationRequest(myNotificationId);
+    notificationRequest.SetSlotType(NotificationConstant::SlotType::LIVE_VIEW);
+    notificationRequest.notificationContent_ = nullptr;
+    notificationRequest.notificationContentType_ = NotificationContent::Type::LIVE_VIEW;
+    EXPECT_TRUE(notificationRequest.IsCommonLiveView());
+ 
+    ErrCode result = notificationRequest.CheckNotificationRequest(nullptr);
+    EXPECT_EQ(result, ERR_ANS_INNER_INVALID_PARAM);
+}
+ 
+/**
+ * @tc.name: CheckNotificationRequest_NullNewContent_002
+ * @tc.desc: Test CheckNotificationRequest when new request is common live view with null
+ *           notificationContent_ and oldRequest is a valid live view request.
+ * @tc.type: FUNC
+ */
+HWTEST_F(NotificationRequestTest, CheckNotificationRequest_NullNewContent_002, Level1)
+{
+    int32_t myNotificationId = 10;
+    NotificationRequest notificationRequest(myNotificationId);
+    notificationRequest.SetSlotType(NotificationConstant::SlotType::LIVE_VIEW);
+    notificationRequest.notificationContent_ = nullptr;
+    notificationRequest.notificationContentType_ = NotificationContent::Type::LIVE_VIEW;
+ 
+    sptr<NotificationRequest> oldRequest(new (std::nothrow) NotificationRequest());
+    oldRequest->SetNotificationId(myNotificationId);
+    oldRequest->SetSlotType(NotificationConstant::SlotType::LIVE_VIEW);
+    auto oldLiveContent = std::make_shared<NotificationLiveViewContent>();
+    oldLiveContent->SetLiveViewStatus(NotificationLiveViewContent::LiveViewStatus::LIVE_VIEW_CREATE);
+    auto oldContent = std::make_shared<NotificationContent>(oldLiveContent);
+    oldRequest->SetContent(oldContent);
+ 
+    ErrCode result = notificationRequest.CheckNotificationRequest(oldRequest);
+    EXPECT_EQ(result, ERR_ANS_INNER_INVALID_PARAM);
+}
+ 
+/**
+ * @tc.name: CheckNotificationRequest_NullNewInnerContent_001
+ * @tc.desc: Test CheckNotificationRequest when new request is common live view, notificationContent_
+ *           is non-null but its inner content is nullptr.
+ * @tc.type: FUNC
+ */
+HWTEST_F(NotificationRequestTest, CheckNotificationRequest_NullNewInnerContent_001, Level1)
+{
+    int32_t myNotificationId = 10;
+    NotificationRequest notificationRequest(myNotificationId);
+    notificationRequest.SetSlotType(NotificationConstant::SlotType::LIVE_VIEW);
+    notificationRequest.notificationContent_ = std::make_shared<NotificationContent>();
+    notificationRequest.notificationContentType_ = NotificationContent::Type::LIVE_VIEW;
+    EXPECT_EQ(notificationRequest.GetContent()->GetNotificationContent(), nullptr);
+ 
+    ErrCode result = notificationRequest.CheckNotificationRequest(nullptr);
+    EXPECT_EQ(result, ERR_ANS_INNER_INVALID_PARAM);
+}
+ 
+/**
+ * @tc.name: CheckNotificationRequest_NullNewInnerContent_002
+ * @tc.desc: Test CheckNotificationRequest when new request inner content is nullptr and
+ *           oldRequest is a valid live view request.
+ * @tc.type: FUNC
+ */
+HWTEST_F(NotificationRequestTest, CheckNotificationRequest_NullNewInnerContent_002, Level1)
+{
+    int32_t myNotificationId = 10;
+    NotificationRequest notificationRequest(myNotificationId);
+    notificationRequest.SetSlotType(NotificationConstant::SlotType::LIVE_VIEW);
+    notificationRequest.notificationContent_ = std::make_shared<NotificationContent>();
+    notificationRequest.notificationContentType_ = NotificationContent::Type::LIVE_VIEW;
+ 
+    sptr<NotificationRequest> oldRequest(new (std::nothrow) NotificationRequest());
+    oldRequest->SetNotificationId(myNotificationId);
+    oldRequest->SetSlotType(NotificationConstant::SlotType::LIVE_VIEW);
+    auto oldLiveContent = std::make_shared<NotificationLiveViewContent>();
+    oldLiveContent->SetLiveViewStatus(NotificationLiveViewContent::LiveViewStatus::LIVE_VIEW_CREATE);
+    auto oldContent = std::make_shared<NotificationContent>(oldLiveContent);
+    oldRequest->SetContent(oldContent);
+ 
+    ErrCode result = notificationRequest.CheckNotificationRequest(oldRequest);
+    EXPECT_EQ(result, ERR_ANS_INNER_INVALID_PARAM);
+}
+ 
+/**
+ * @tc.name: ConvertJsonToEnum_ValidContentType_001
+ * @tc.desc: Test ConvertJsonToEnum accepts valid notificationContentType values.
+ * @tc.type: FUNC
+ */
+HWTEST_F(NotificationRequestTest, ConvertJsonToEnum_ValidContentType_001, Level1)
+{
+    NotificationRequest notificationRequest(10);
+    nlohmann::json jsonObject = nlohmann::json{
+        {"notificationContentType", static_cast<int32_t>(NotificationContent::Type::LIVE_VIEW)},
+    };
+    NotificationRequest::ConvertJsonToEnum(&notificationRequest, jsonObject);
+    EXPECT_EQ(notificationRequest.GetNotificationType(), NotificationContent::Type::LIVE_VIEW);
+}
+ 
+/**
+ * @tc.name: FromJson_ContentTypeSyncWithContent_001
+ * @tc.desc: Test FromJson syncs notificationContentType_ from the actual content object,
+ *           preventing LIVE_VIEW type confusion when content is another type.
+ * @tc.type: FUNC
+ */
+HWTEST_F(NotificationRequestTest, FromJson_ContentTypeSyncWithContent_001, Level1)
+{
+    nlohmann::json jsonObject = nlohmann::json{
+        {"slotType", static_cast<int32_t>(NotificationConstant::SlotType::LIVE_VIEW)},
+        {"notificationContentType", static_cast<int32_t>(NotificationContent::Type::LIVE_VIEW)},
+        {"content", {
+            {"contentType", static_cast<int32_t>(NotificationContent::Type::BASIC_TEXT)},
+            {"content", {{"text", "test text"}, {"title", "test title"}}}
+        }},
+    };
+ 
+    auto *request = NotificationRequest::FromJson(jsonObject);
+    ASSERT_NE(request, nullptr);
+    EXPECT_NE(request->GetContent(), nullptr);
+    EXPECT_EQ(request->GetContent()->GetContentType(), NotificationContent::Type::BASIC_TEXT);
+    EXPECT_EQ(request->GetNotificationType(), NotificationContent::Type::LIVE_VIEW);
+    EXPECT_TRUE(request->IsCommonLiveView());
+    delete request;
+}
+ 
+/**
+ * @tc.name: FromJson_LiveViewContentConsistent_001
+ * @tc.desc: Test FromJson keeps LIVE_VIEW type when content is a real live view content
+ *           and CheckNotificationRequest works on the parsed request.
+ * @tc.type: FUNC
+ */
+HWTEST_F(NotificationRequestTest, FromJson_LiveViewContentConsistent_001, Level1)
+{
+    nlohmann::json jsonObject = nlohmann::json{
+        {"slotType", static_cast<int32_t>(NotificationConstant::SlotType::LIVE_VIEW)},
+        {"notificationContentType", static_cast<int32_t>(NotificationContent::Type::LIVE_VIEW)},
+        {"content", {
+            {"contentType", static_cast<int32_t>(NotificationContent::Type::LIVE_VIEW)},
+            {"content", {{"text", "test text"}, {"title", "test title"},
+                {"status", static_cast<int32_t>(
+                    NotificationLiveViewContent::LiveViewStatus::LIVE_VIEW_CREATE)}}}
+        }},
+    };
+ 
+    auto *request = NotificationRequest::FromJson(jsonObject);
+    ASSERT_NE(request, nullptr);
+    EXPECT_EQ(request->GetNotificationType(), NotificationContent::Type::LIVE_VIEW);
+    EXPECT_TRUE(request->IsCommonLiveView());
+    EXPECT_EQ(request->CheckNotificationRequest(nullptr), ERR_OK);
+    delete request;
+}
+ 
+/**
+ * @tc.name: FromJson_LiveViewWithoutContent_001
+ * @tc.desc: Test CheckNotificationRequest on a request parsed from JSON which declares
+ *           LIVE_VIEW type but carries no content object (no crash, invalid param).
+ * @tc.type: FUNC
+ */
+HWTEST_F(NotificationRequestTest, FromJson_LiveViewWithoutContent_001, Level1)
+{
+    nlohmann::json jsonObject = nlohmann::json{
+        {"slotType", static_cast<int32_t>(NotificationConstant::SlotType::LIVE_VIEW)},
+        {"notificationContentType", static_cast<int32_t>(NotificationContent::Type::LIVE_VIEW)},
+        {"content", nullptr},
+    };
+ 
+    auto *request = NotificationRequest::FromJson(jsonObject);
+    ASSERT_NE(request, nullptr);
+    EXPECT_EQ(request->GetContent(), nullptr);
+    EXPECT_TRUE(request->IsCommonLiveView());
+    EXPECT_EQ(request->CheckNotificationRequest(nullptr), ERR_ANS_INNER_INVALID_PARAM);
+    delete request;
+}
+
+/**
+ * @tc.name: SetDistributedFlagBit_0100
+ * @tc.desc: Test SetDistributedFlagBit sets and clears the reminder bit on notification flags.
+ * @tc.type: FUNC
+ * @tc.require: issue
+ */
+HWTEST_F(NotificationRequestTest, SetDistributedFlagBit_0100, Level1)
+{
+    NotificationRequest notificationRequest(10);
+    notificationRequest.SetFlags(std::make_shared<NotificationFlags>(0));
+    notificationRequest.SetDistributedFlagBit(NotificationConstant::ReminderFlag::SOUND_FLAG, true);
+    EXPECT_EQ(notificationRequest.GetFlags()->GetReminderFlags(),
+        static_cast<uint32_t>(NotificationConstant::ReminderFlag::SOUND_FLAG));
+    notificationRequest.SetDistributedFlagBit(NotificationConstant::ReminderFlag::SOUND_FLAG, false);
+    EXPECT_EQ(notificationRequest.GetFlags()->GetReminderFlags(), 0);
+}
+
+/**
+ * @tc.name: SetDistributedFlagBit_0200
+ * @tc.desc: Test SetDistributedFlagBit clear propagates to device flags skipping headset/glasses
+ *           and unaffectDevice members, current device entry is cleared.
+ * @tc.type: FUNC
+ * @tc.require: issue
+ */
+HWTEST_F(NotificationRequestTest, SetDistributedFlagBit_0200, Level1)
+{
+    const uint32_t soundFlag = static_cast<uint32_t>(NotificationConstant::ReminderFlag::SOUND_FLAG);
+    const uint32_t lockscreenFlag = static_cast<uint32_t>(NotificationConstant::ReminderFlag::LOCKSCREEN_FLAG);
+    const uint32_t bannerFlag = static_cast<uint32_t>(NotificationConstant::ReminderFlag::BANNER_FLAG);
+    const uint32_t lightScreenFlag = static_cast<uint32_t>(NotificationConstant::ReminderFlag::LIGHTSCREEN_FLAG);
+    const uint32_t vibrationFlag = static_cast<uint32_t>(NotificationConstant::ReminderFlag::VIBRATION_FLAG);
+    const uint32_t statusIconFlag = static_cast<uint32_t>(NotificationConstant::ReminderFlag::STATUSBAR_ICON_FLAG);
+    const uint32_t allFlags = soundFlag | lockscreenFlag | bannerFlag | lightScreenFlag | vibrationFlag |
+        statusIconFlag;
+
+    NotificationRequest notificationRequest(10);
+    notificationRequest.SetFlags(std::make_shared<NotificationFlags>(allFlags));
+    auto deviceFlags = std::make_shared<std::map<std::string, std::shared_ptr<NotificationFlags>>>();
+    (*deviceFlags)["wearable"] = std::make_shared<NotificationFlags>(soundFlag);
+    (*deviceFlags)["tablet"] = std::make_shared<NotificationFlags>(bannerFlag);
+    (*deviceFlags)[NotificationConstant::HEADSET_DEVICE_TYPE] =
+        std::make_shared<NotificationFlags>(lightScreenFlag);
+    (*deviceFlags)[NotificationConstant::GLASSES_DEVICE_TYPE] =
+        std::make_shared<NotificationFlags>(vibrationFlag);
+    (*deviceFlags)[NotificationConstant::CURRENT_DEVICE_TYPE] = std::make_shared<NotificationFlags>(soundFlag);
+    notificationRequest.SetDeviceFlags(deviceFlags);
+
+    std::set<std::string> unaffectDevice = {"tablet"};
+    notificationRequest.SetDistributedFlagBit(NotificationConstant::ReminderFlag::SOUND_FLAG, false, unaffectDevice);
+
+    EXPECT_EQ(notificationRequest.GetFlags()->GetReminderFlags(), allFlags & ~soundFlag);
+    auto result = notificationRequest.GetDeviceFlags();
+    ASSERT_NE(result, nullptr);
+    EXPECT_EQ((*result)["wearable"]->GetReminderFlags(), 0);
+    EXPECT_EQ((*result)["tablet"]->GetReminderFlags(), bannerFlag);
+    EXPECT_EQ((*result)[NotificationConstant::HEADSET_DEVICE_TYPE]->GetReminderFlags(), lightScreenFlag);
+    EXPECT_EQ((*result)[NotificationConstant::GLASSES_DEVICE_TYPE]->GetReminderFlags(), vibrationFlag);
+    EXPECT_EQ((*result)[NotificationConstant::CURRENT_DEVICE_TYPE]->GetReminderFlags(), 0);
+}
+
+#ifdef ANS_FEATURE_PRIORITY_NOTIFICATION
+/**
+ * @tc.name: SetPriorityDistributedFlagBit_0100
+ * @tc.desc: Test SetPriorityDistributedFlagBit seeds current entry from normal flags
+ *           and sets/clears bit on the current entry.
+ * @tc.type: FUNC
+ * @tc.require: issue
+ */
+HWTEST_F(NotificationRequestTest, SetPriorityDistributedFlagBit_0100, Level1)
+{
+    const uint32_t soundFlag = static_cast<uint32_t>(NotificationConstant::ReminderFlag::SOUND_FLAG);
+    const uint32_t lockscreenFlag = static_cast<uint32_t>(NotificationConstant::ReminderFlag::LOCKSCREEN_FLAG);
+    const uint32_t bannerFlag = static_cast<uint32_t>(NotificationConstant::ReminderFlag::BANNER_FLAG);
+    const uint32_t lightScreenFlag = static_cast<uint32_t>(NotificationConstant::ReminderFlag::LIGHTSCREEN_FLAG);
+    const uint32_t vibrationFlag = static_cast<uint32_t>(NotificationConstant::ReminderFlag::VIBRATION_FLAG);
+    const uint32_t statusIconFlag = static_cast<uint32_t>(NotificationConstant::ReminderFlag::STATUSBAR_ICON_FLAG);
+    const uint32_t allFlags = soundFlag | lockscreenFlag | bannerFlag | lightScreenFlag | vibrationFlag |
+        statusIconFlag;
+
+    NotificationRequest notificationRequest(10);
+    notificationRequest.SetFlags(std::make_shared<NotificationFlags>(allFlags));
+
+    notificationRequest.SetPriorityDistributedFlagBit(NotificationConstant::ReminderFlag::SOUND_FLAG, true);
+    auto priorityDeviceFlags = notificationRequest.GetPriorityDeviceFlags();
+    ASSERT_NE(priorityDeviceFlags, nullptr);
+    auto currentIter = priorityDeviceFlags->find(NotificationConstant::CURRENT_DEVICE_TYPE);
+    ASSERT_NE(currentIter, priorityDeviceFlags->end());
+    ASSERT_NE(currentIter->second, nullptr);
+    EXPECT_EQ(currentIter->second->GetReminderFlags(), allFlags);
+
+    notificationRequest.SetPriorityDistributedFlagBit(NotificationConstant::ReminderFlag::SOUND_FLAG, false);
+    EXPECT_EQ(currentIter->second->GetReminderFlags(), allFlags & ~soundFlag);
+}
+
+/**
+ * @tc.name: SetPriorityDistributedFlagBit_0200
+ * @tc.desc: Test SetPriorityDistributedFlagBit clear propagation skips headset/glasses/current
+ *           and honors unaffectDevice.
+ * @tc.type: FUNC
+ * @tc.require: issue
+ */
+HWTEST_F(NotificationRequestTest, SetPriorityDistributedFlagBit_0200, Level1)
+{
+    const uint32_t soundFlag = static_cast<uint32_t>(NotificationConstant::ReminderFlag::SOUND_FLAG);
+    const uint32_t lockscreenFlag = static_cast<uint32_t>(NotificationConstant::ReminderFlag::LOCKSCREEN_FLAG);
+    const uint32_t bannerFlag = static_cast<uint32_t>(NotificationConstant::ReminderFlag::BANNER_FLAG);
+    const uint32_t lightScreenFlag = static_cast<uint32_t>(NotificationConstant::ReminderFlag::LIGHTSCREEN_FLAG);
+    const uint32_t vibrationFlag = static_cast<uint32_t>(NotificationConstant::ReminderFlag::VIBRATION_FLAG);
+    const uint32_t statusIconFlag = static_cast<uint32_t>(NotificationConstant::ReminderFlag::STATUSBAR_ICON_FLAG);
+    const uint32_t allFlags = soundFlag | lockscreenFlag | bannerFlag | lightScreenFlag | vibrationFlag |
+        statusIconFlag;
+
+    NotificationRequest notificationRequest(10);
+    notificationRequest.SetFlags(std::make_shared<NotificationFlags>(allFlags));
+    auto priorityDeviceFlags = std::make_shared<std::map<std::string, std::shared_ptr<NotificationFlags>>>();
+    (*priorityDeviceFlags)["wearable"] = std::make_shared<NotificationFlags>(soundFlag);
+    (*priorityDeviceFlags)["tablet"] = std::make_shared<NotificationFlags>(bannerFlag);
+    (*priorityDeviceFlags)[NotificationConstant::HEADSET_DEVICE_TYPE] =
+        std::make_shared<NotificationFlags>(lightScreenFlag);
+    (*priorityDeviceFlags)[NotificationConstant::GLASSES_DEVICE_TYPE] =
+        std::make_shared<NotificationFlags>(vibrationFlag);
+    notificationRequest.SetPriorityDeviceFlags(priorityDeviceFlags);
+
+    std::set<std::string> unaffectDevice = {"tablet"};
+    notificationRequest.SetPriorityDistributedFlagBit(
+        NotificationConstant::ReminderFlag::SOUND_FLAG, false, unaffectDevice);
+
+    auto result = notificationRequest.GetPriorityDeviceFlags();
+    ASSERT_NE(result, nullptr);
+    auto currentIter = result->find(NotificationConstant::CURRENT_DEVICE_TYPE);
+    ASSERT_NE(currentIter, result->end());
+    ASSERT_NE(currentIter->second, nullptr);
+    EXPECT_EQ(currentIter->second->GetReminderFlags(), allFlags & ~soundFlag);
+    EXPECT_EQ((*result)["wearable"]->GetReminderFlags(), 0);
+    EXPECT_EQ((*result)["tablet"]->GetReminderFlags(), bannerFlag);
+    EXPECT_EQ((*result)[NotificationConstant::HEADSET_DEVICE_TYPE]->GetReminderFlags(), lightScreenFlag);
+    EXPECT_EQ((*result)[NotificationConstant::GLASSES_DEVICE_TYPE]->GetReminderFlags(), vibrationFlag);
+}
+#endif
+
+/**
+ * @tc.name: NotificationMarshalling_PriorityFields_0100
+ * @tc.desc: Test parcel roundtrip serializes the priority device flags and
+ *           isAllPriorityByBundle appended at tail (since b748ccf7d).
+ * @tc.type: FUNC
+ * @tc.require: issue
+ */
+HWTEST_F(NotificationRequestTest, NotificationMarshalling_PriorityFields_0100, Level1)
+{
+    const uint32_t soundFlag = static_cast<uint32_t>(NotificationConstant::ReminderFlag::SOUND_FLAG);
+    const uint32_t bannerFlag = static_cast<uint32_t>(NotificationConstant::ReminderFlag::BANNER_FLAG);
+
+    NotificationRequest notificationRequest(10);
+    auto normalContent = std::make_shared<NotificationNormalContent>();
+    normalContent->SetText("priority fields text");
+    normalContent->SetTitle("priority fields title");
+    notificationRequest.SetContent(std::make_shared<NotificationContent>(normalContent));
+    auto priorityDeviceFlags = std::make_shared<std::map<std::string, std::shared_ptr<NotificationFlags>>>();
+    (*priorityDeviceFlags)["wearable"] = std::make_shared<NotificationFlags>(soundFlag | bannerFlag);
+    notificationRequest.SetPriorityDeviceFlags(priorityDeviceFlags);
+    notificationRequest.SetAllPriorityByBundle(true);
+
+    Parcel parcel;
+    EXPECT_TRUE(notificationRequest.Marshalling(parcel));
+    auto *unmarshalledRequest = NotificationRequest::Unmarshalling(parcel);
+    ASSERT_NE(unmarshalledRequest, nullptr);
+    EXPECT_NE(unmarshalledRequest->GetPriorityDeviceFlags(), nullptr);
+    EXPECT_EQ((*unmarshalledRequest->GetPriorityDeviceFlags())["wearable"]->GetReminderFlags(),
+        soundFlag | bannerFlag);
+    EXPECT_TRUE(unmarshalledRequest->IsAllPriorityByBundle());
+    delete unmarshalledRequest;
+}
+
+/**
+ * @tc.name: NotificationMarshalling_PriorityFields_0200
+ * @tc.desc: Test parcel roundtrip with default request keeps priority fields empty.
+ * @tc.type: FUNC
+ * @tc.require: issue
+ */
+HWTEST_F(NotificationRequestTest, NotificationMarshalling_PriorityFields_0200, Level1)
+{
+    NotificationRequest notificationRequest(10);
+    auto normalContent = std::make_shared<NotificationNormalContent>();
+    normalContent->SetText("default priority fields text");
+    normalContent->SetTitle("default priority fields title");
+    notificationRequest.SetContent(std::make_shared<NotificationContent>(normalContent));
+
+    Parcel parcel;
+    EXPECT_TRUE(notificationRequest.Marshalling(parcel));
+    auto *unmarshalledRequest = NotificationRequest::Unmarshalling(parcel);
+    ASSERT_NE(unmarshalledRequest, nullptr);
+    EXPECT_EQ(unmarshalledRequest->GetPriorityDeviceFlags(), nullptr);
+    EXPECT_FALSE(unmarshalledRequest->IsAllPriorityByBundle());
+    delete unmarshalledRequest;
 }
 } // namespace Notification
 } // namespace OHOS

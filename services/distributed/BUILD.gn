@@ -29,6 +29,11 @@ ohos_shared_library("libans_distributed") {
   }
   branch_protector_ret = "pac_ret"
 
+  cflags = notification_size_opt_cflags
+  ldflags = notification_size_opt_ldflags
+  cflags_cc = notification_size_opt_cflags_cc
+  version_script = "libans_distributed.map"
+
   sources = [
     "src/distributed_database.cpp",
     "src/distributed_database_callback.cpp",
@@ -64,7 +69,8 @@ ohos_shared_library("libans_distributed") {
     "kv_store:distributeddata_inner",
   ]
 
-  if (ans_device_manager_enable && distributed_notification_service_feature_watch) {
+  if (ans_device_manager_enable &&
+      distributed_notification_service_feature_watch) {
     external_deps += [ "device_manager:devicemanagersdk" ]
   }
 
@@ -89,16 +95,9 @@ ohos_shared_library("libdans") {
   branch_protector_ret = "pac_ret"
 
   version_script = "libdans.map"
-  cflags = [
-    "-fno-math-errno",
-    "-fno-unroll-loops",
-    "-fmerge-all-constants",
-    "-fno-ident",
-    "-Oz",
-    "-flto",
-    "-ffunction-sections",
-    "-fdata-sections",
-  ]
+  cflags = notification_size_opt_cflags
+  ldflags = notification_size_opt_ldflags
+  cflags_cc = notification_size_opt_cflags_cc
 
   sources = [
     "src/base/distributed_client.cpp",
@@ -112,8 +111,6 @@ ohos_shared_library("libdans") {
     "src/helper/bundle_resource_helper.cpp",
     "src/helper/distributed_operation_connection.cpp",
     "src/helper/distributed_operation_helper.cpp",
-    "src/helper/distributed_preference.cpp",
-    "src/helper/distributed_rdb_helper.cpp",
     "src/soft_bus/distributed_bundle_service.cpp",
     "src/soft_bus/distributed_device_service.cpp",
     "src/soft_bus/distributed_extern_intferface.cpp",
@@ -145,7 +142,7 @@ ohos_shared_library("libdans") {
     "${services_path}/distributed/include/tlv_box",
     "${services_path}/ans/include",
     "${services_path}/distributed/include",
-    "${services_path}/infrastructure/external_adapter/ffrt/include",
+    "${services_path}/infrastructure/interfaces",
   ]
 
   deps = [
@@ -156,6 +153,7 @@ ohos_shared_library("libdans") {
   defines = []
 
   external_deps = [
+    "ability_runtime:wantagent_innerkits",
     "ability_base:zuri",
     "ability_runtime:ability_connect_callback_stub",
     "ability_runtime:ability_manager",
@@ -167,16 +165,18 @@ ohos_shared_library("libdans") {
     "ffrt:libffrt",
     "hilog:libhilog",
     "ipc:ipc_core",
+    "image_framework:image_native",
     "kv_store:distributeddata_inner",
     "os_account:os_account_innerkits",
     "power_manager:powermgr_client",
     "relational_store:native_rdb",
     "samgr:samgr_proxy",
     "time_service:time_client",
-    "zlib:libz",
+    "zlib:shared_libz",
   ]
 
-  if (ans_device_manager_enable && distributed_notification_service_feature_watch) {
+  if (ans_device_manager_enable &&
+      distributed_notification_service_feature_watch) {
     external_deps += [ "device_manager:devicemanagersdk" ]
   }
   if (ans_soft_bus_enable && distributed_notification_service_feature_watch) {
@@ -213,21 +213,12 @@ ohos_shared_library("libans_extension_service") {
   branch_protector_ret = "pac_ret"
 
   version_script = "libans_extension_service.map"
-  cflags = [
-    "-fno-math-errno",
-    "-fno-unroll-loops",
-    "-fmerge-all-constants",
-    "-fno-ident",
-    "-Oz",
-    "-flto",
-    "-ffunction-sections",
-    "-fdata-sections",
-  ]
+  cflags = notification_size_opt_cflags
+  ldflags = notification_size_opt_ldflags
+  cflags_cc = notification_size_opt_cflags_cc
 
   sources = [
     "${services_path}/ans/src/bundle_manager_helper.cpp",
-    "${services_path}/ans/src/common/file_utils.cpp",
-    "${services_path}/ans/src/common/notification_config_parse.cpp",
     "src/extension/extension_service.cpp",
     "src/extension/extension_service_connection.cpp",
     "src/extension/extension_service_connection_service.cpp",
@@ -260,9 +251,9 @@ ohos_shared_library("libans_extension_service") {
     "ability_runtime:runtime",
     "ability_runtime:uri_permission_mgr",
     "access_token:libaccesstoken_sdk",
+    "background_task_mgr:bgtaskmgr_innerkits",
     "bundle_framework:appexecfwk_base",
     "bundle_framework:appexecfwk_core",
-    "background_task_mgr:bgtaskmgr_innerkits",
     "c_utils:utils",
     "ffrt:libffrt",
     "hilog:libhilog",
@@ -273,7 +264,7 @@ ohos_shared_library("libans_extension_service") {
     "relational_store:native_rdb",
     "samgr:samgr_proxy",
     "time_service:time_client",
-    "zlib:libz",
+    "zlib:shared_libz",
   ]
 
   if (ans_config_policy_enable) {

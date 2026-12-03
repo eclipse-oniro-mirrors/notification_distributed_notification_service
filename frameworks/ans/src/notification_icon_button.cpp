@@ -81,6 +81,8 @@ void NotificationIconButton::SetHidePanel(bool hidePanel)
 
 void NotificationIconButton::ClearButtonIconsResource()
 {
+    iconResource_.reset();
+    iconImage_.reset();
 }
 
 std::string NotificationIconButton::Dump()
@@ -141,17 +143,24 @@ NotificationIconButton *NotificationIconButton::FromJson(const nlohmann::json &j
         if (ResourceFromJson(resources, resourceObj)) {
             button->SetIconResource(resourceObj);
         }
-        auto pIcon = AnsImageUtil::UnPackImage(resources);
-        if (pIcon == nullptr) {
-            ANS_LOGE("null pIcon");
-            delete button;
-            button = nullptr;
-        } else {
-            button->SetIconImage(pIcon);
+        if (resources.is_string()) {
+            auto pIcon = AnsImageUtil::UnPackImage(resources.get<std::string>());
+            if (pIcon == nullptr) {
+                ANS_LOGE("null pIcon");
+                delete button;
+                button = nullptr;
+            } else {
+                button->SetIconImage(pIcon);
+            }
         }
     } else if (jsonObject.find("iconImage") != jsonEnd) {
         auto resources = jsonObject.at("iconImage");
-        auto pIcon = AnsImageUtil::UnPackImage(resources);
+        if (!resources.is_string()) {
+            ANS_LOGE("iconImage is not a string");
+            delete button;
+            return nullptr;
+        }
+        auto pIcon = AnsImageUtil::UnPackImage(resources.get<std::string>());
         if (pIcon == nullptr) {
             ANS_LOGE("null pIcon");
             delete button;
@@ -240,7 +249,10 @@ bool NotificationIconButton::ReadFromParcel(Parcel &parcel)
     }
 
     bool valid {false};
-    valid = parcel.ReadBool();
+    if (!parcel.ReadBool(valid)) {
+        ANS_LOGE("ReadBool failed, function: %{public}s, field: %{public}s", __FUNCTION__, "valid");
+        return false;
+    }
     if (valid) {
         iconImage_ = std::shared_ptr<Media::PixelMap>(parcel.ReadParcelable<Media::PixelMap>());
         if (!iconImage_) {
@@ -249,7 +261,10 @@ bool NotificationIconButton::ReadFromParcel(Parcel &parcel)
         }
     }
 
-    valid = parcel.ReadBool();
+    if (!parcel.ReadBool(valid)) {
+        ANS_LOGE("ReadBool failed, function: %{public}s, field: %{public}s", __FUNCTION__, "valid");
+        return false;
+    }
     if (valid) {
         if (!ReadResourceFromParcel(parcel, iconResource_)) {
             ANS_LOGE("Failed to read button icon resource.");
@@ -308,12 +323,12 @@ bool NotificationIconButton::ReadResourceFromParcel(Parcel &parcel,
     resource->bundleName = iconsResource[RESOURCE_BUNDLENAME_INDEX];
     resource->moduleName = iconsResource[RESOURCE_MODULENAME_INDEX];
     std::stringstream sin(iconsResource[RESOURCE_ID_INDEX]);
-    int32_t checknum;
+    uint32_t checknum;
     if (!(sin >> checknum)) {
         ANS_LOGE("Invalid input for button icons resource");
         return false;
     }
-    resource->id = atoi(iconsResource[RESOURCE_ID_INDEX].c_str());
+    resource->id = checknum;
     resourceObj = resource;
     return true;
 }

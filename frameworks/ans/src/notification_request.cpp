@@ -17,14 +17,18 @@
 
 #include "ans_const_define.h"
 #include "ans_inner_errors.h"
+#include "ans_service_errors.h"
 #include "ans_image_util.h"
 #include "ans_log_wrapper.h"
+#include "bool_wrapper.h"
 #include "errors.h"
+#include "int_wrapper.h"
+#include "notification_action_button.h"
 #include "notification_live_view_content.h"
+#include "notification_want_params_helper.h"
 #include "refbase.h"
 #include "want_agent_helper.h"
 #include "want_params_wrapper.h"
-#include "notification_action_button.h"
 #include <memory>
 
 namespace OHOS {
@@ -54,8 +58,6 @@ const std::size_t NotificationRequest::MAX_ACTION_BUTTONS {3};
 const std::size_t NotificationRequest::MAX_MESSAGE_USERS {1000};
 
 constexpr int32_t MAX_MAP_SIZE = 1000;
-constexpr int32_t PKG_INSTALL_STATUS_UNKMOWN = -1;
-constexpr int32_t PKG_INSTALL_STATUS_UNINSTALL = 0;
 
 const std::vector<std::string> NotificationConstant::PriorityNotificationType::VALID_PRIORITY_TYPE_LIST = {
     NotificationConstant::PriorityNotificationType::OTHER,
@@ -646,8 +648,12 @@ void NotificationRequest::SetNotificationUserInputHistory(const std::vector<std:
         return;
     }
 
-    auto vsize = std::min(NotificationRequest::MAX_USER_INPUT_HISTORY, text.size());
-    userInputHistory_.assign(text.begin(), text.begin() + vsize);
+    if (text.size() > NotificationRequest::MAX_USER_INPUT_HISTORY) {
+        ANS_LOGE("userInputHistory size exceeds limit: %{public}zu", text.size());
+        return;
+    }
+
+    userInputHistory_.assign(text.begin(), text.end());
 }
 
 std::vector<std::string> NotificationRequest::GetNotificationUserInputHistory() const
@@ -870,6 +876,8 @@ std::string NotificationRequest::Dump()
             ", distributedOptions = " + distributedOptions_.Dump() +
             ", notificationFlags = " + (notificationFlags_ ? "not null" : "null") +
             ", notificationFlagsOfDevices = " + (notificationFlagsOfDevices_ ? "not null" : "null") +
+            ", priorityNotificationFlagsOfDevices = " +
+            (priorityNotificationFlagsOfDevices_ ? "not null" : "null") +
             ", notificationBundleOption = " + (notificationBundleOption_ != nullptr ? "not null" : "null") +
             ", agentBundle = " + (agentBundle_ != nullptr ? "not null" : "null") +
             ", notificationTrigger = " + (notificationTrigger_ != nullptr ? "not null" : "null") +
@@ -909,8 +917,7 @@ bool NotificationRequest::CollaborationToJson(std::string& data) const
     jsonObject["notificationControlFlags"] = notificationControlFlags_;
 
     if (additionalParams_) {
-        AAFwk::WantParamWrapper wWrapper(*additionalParams_);
-        jsonObject["extraInfo"] = wWrapper.ToString();
+        jsonObject["extraInfo"] = NotificationWantParamsHelper::SerializeWantParams(*additionalParams_);
     }
 
     if (agentBundle_ != nullptr) {
@@ -927,8 +934,7 @@ bool NotificationRequest::CollaborationToJson(std::string& data) const
         templateOptionObj["templateName"] = notificationTemplate_->GetTemplateName();
         auto params = notificationTemplate_->GetTemplateData();
         if (params != nullptr) {
-            AAFwk::WantParamWrapper wWrapper(*params);
-            templateOptionObj["templateData"] = wWrapper.ToString();
+            templateOptionObj["templateData"] = NotificationWantParamsHelper::SerializeWantParams(*params);
         }
         jsonObject["template"] = templateOptionObj;
     }
@@ -938,7 +944,7 @@ bool NotificationRequest::CollaborationToJson(std::string& data) const
         return false;
     }
 
-    data = jsonObject.dump();
+    data = jsonObject.dump(-1, ' ', false, nlohmann::json::error_handler_t::replace);
     return true;
 }
 
@@ -961,12 +967,15 @@ NotificationRequest *NotificationRequest::CollaborationFromJson(const std::strin
         return nullptr;
     }
 
-    const auto &jsonEnd = jsonObject.cend();
-    if (jsonObject.find("extraInfo") != jsonEnd && jsonObject.at("extraInfo").is_string()) {
+    if (jsonObject.contains("extraInfo") && jsonObject.at("extraInfo").is_string()) {
         auto extraInfoStr = jsonObject.at("extraInfo").get<std::string>();
         if (!extraInfoStr.empty()) {
-            AAFwk::WantParams params = AAFwk::WantParamWrapper::ParseWantParams(extraInfoStr);
-            pRequest->additionalParams_ = std::make_shared<AAFwk::WantParams>(params);
+            if (!nlohmann::json::accept(extraInfoStr)) {
+                ANS_LOGE("extraInfo is not valid JSON, skip ParseWantParams");
+            } else {
+                AAFwk::WantParams params = NotificationWantParamsHelper::ParseWantParams(extraInfoStr);
+                pRequest->additionalParams_ = std::make_shared<AAFwk::WantParams>(params);
+            }
         }
     }
 
@@ -1021,8 +1030,8 @@ bool NotificationRequest::ConvertJsonToTemplate(
         if (templateOptionObj.find("templateData") != templateOptionObj.cend() &&
             templateOptionObj.at("templateData").is_string()) {
             std::string data = templateOptionObj.at("templateData").get<std::string>();
-            if (!data.empty()) {
-                AAFwk::WantParams params = AAFwk::WantParamWrapper::ParseWantParams(data);
+            if (!data.empty() && data.size() <= MAX_PARCELABLE_VECTOR_NUM) {
+                AAFwk::WantParams params = NotificationWantParamsHelper::ParseWantParams(data);
                 templatePtr->SetTemplateData(std::make_shared<AAFwk::WantParams>(params));
             }
         }
@@ -1081,9 +1090,7 @@ bool NotificationRequest::ToJson(nlohmann::json &jsonObject) const
     jsonObject["updateDeadLine"]     = updateDeadLine_;
     jsonObject["finishDeadLine"]     = finishDeadLine_;
     jsonObject["triggerDeadLine"]     = triggerDeadLine_;
-    jsonObject["hashCodeGenerateType"]    = hashCodeGenerateType_;
-    jsonObject["collaboratedReminderFlag"]    = collaboratedReminderFlag_;
-    jsonObject["distributedHashCode"]    = distributedHashCode_;
+    ToJsonExt(jsonObject);
 
     if (!ConvertObjectsToJson(jsonObject)) {
         ANS_LOGE("Cannot convert objects to JSON");
@@ -1091,6 +1098,48 @@ bool NotificationRequest::ToJson(nlohmann::json &jsonObject) const
     }
 
     return true;
+}
+
+void NotificationRequest::ToJsonExt(nlohmann::json &jsonObject) const
+{
+    jsonObject["hashCodeGenerateType"]    = hashCodeGenerateType_;
+    jsonObject["collaboratedReminderFlag"]    = collaboratedReminderFlag_;
+    jsonObject["distributedHashCode"]    = distributedHashCode_;
+    jsonObject["snoozeDelayTime"]    = snoozeDelayTime_;
+    jsonObject["isSnoozeTrigger"]    = isSnoozeTrigger_;
+    jsonObject["isRemoveAllowed"]   = isRemoveAllowed_;
+    jsonObject["appMessageId"] = appMessageId_;
+}
+
+void NotificationRequest::ConvertJsonToWantAgent(
+    NotificationRequest *target, const nlohmann::json &jsonObject)
+{
+    if (target == nullptr) {
+        ANS_LOGE("target is nullptr");
+        return;
+    }
+    
+    const auto &jsonEnd = jsonObject.cend();
+    if (jsonObject.find("wantAgent") != jsonEnd && jsonObject.at("wantAgent").is_string()) {
+        auto wantAgentValue  = jsonObject.at("wantAgent").get<std::string>();
+        int32_t targetUid = -1;
+        if (target->GetOwnerUid() != DEFAULT_UID) {
+            targetUid = target->GetOwnerUid();
+        }
+        ANS_LOGI("wantAgent Fromjson, uid = %{public}d ", targetUid);
+        target->wantAgent_ = NotificationWantParamsHelper::ParseWantAgent(wantAgentValue, targetUid);
+    }
+
+    if (jsonObject.find("removalWantAgent") != jsonEnd && jsonObject.at("removalWantAgent").is_string()) {
+        auto wantAgentValue  = jsonObject.at("removalWantAgent").get<std::string>();
+        int32_t targetUid = -1;
+        if (target->GetOwnerUid() != DEFAULT_UID) {
+            targetUid = target->GetOwnerUid();
+        }
+        ANS_LOGI("removalWantAgent Fromjson, uid = %{public}d ", targetUid);
+        target->removalWantAgent_ =
+            NotificationWantParamsHelper::ParseWantAgent(wantAgentValue, targetUid);
+    }
 }
 
 NotificationRequest *NotificationRequest::FromJson(const nlohmann::json &jsonObject)
@@ -1119,15 +1168,7 @@ NotificationRequest *NotificationRequest::FromJson(const nlohmann::json &jsonObj
 
     ConvertJsonToBool(pRequest, jsonObject);
 
-    if (jsonObject.find("wantAgent") != jsonEnd && jsonObject.at("wantAgent").is_string()) {
-        auto wantAgentValue  = jsonObject.at("wantAgent").get<std::string>();
-        int32_t targetUid = -1;
-        if (pRequest->GetOwnerUid() != DEFAULT_UID) {
-            targetUid = pRequest->GetOwnerUid();
-        }
-        ANS_LOGI("wantAgent Fromjson, uid = %{public}d ", targetUid);
-        pRequest->wantAgent_ = AbilityRuntime::WantAgent::WantAgentHelper::FromString(wantAgentValue, targetUid);
-    }
+    ConvertJsonToWantAgent(pRequest, jsonObject);
 
     if (!ConvertJsonToNotificationContent(pRequest, jsonObject)) {
         delete pRequest;
@@ -1144,7 +1185,7 @@ NotificationRequest *NotificationRequest::FromJson(const nlohmann::json &jsonObj
     if (jsonObject.find("extraInfo") != jsonEnd && jsonObject.at("extraInfo").is_string()) {
         auto extraInfoStr = jsonObject.at("extraInfo").get<std::string>();
         if (!extraInfoStr.empty()) {
-            AAFwk::WantParams params    = AAFwk::WantParamWrapper::ParseWantParams(extraInfoStr);
+            AAFwk::WantParams params    = NotificationWantParamsHelper::ParseWantParams(extraInfoStr);
             pRequest->additionalParams_ = std::make_shared<AAFwk::WantParams>(params);
         }
     }
@@ -1152,7 +1193,7 @@ NotificationRequest *NotificationRequest::FromJson(const nlohmann::json &jsonObj
     if (jsonObject.find("extendInfo") != jsonEnd && jsonObject.at("extendInfo").is_string()) {
         auto extendInfoStr = jsonObject.at("extendInfo").get<std::string>();
         if (!extendInfoStr.empty()) {
-            AAFwk::WantParams extendInfoParams = AAFwk::WantParamWrapper::ParseWantParams(extendInfoStr);
+            AAFwk::WantParams extendInfoParams = NotificationWantParamsHelper::ParseWantParams(extendInfoStr);
             pRequest->extendInfo_ = std::make_shared<AAFwk::WantParams>(extendInfoParams);
         }
     }
@@ -1791,6 +1832,45 @@ bool NotificationRequest::Marshalling(Parcel &parcel) const
         }
     }
 
+    if (!parcel.WriteBool(isUserDeletableOnly_)) {
+        ANS_LOGE("Failed to write isUserDeletableOnly");
+        return false;
+    }
+
+    return MarshallingPriorityNotificationFields(parcel);
+}
+
+bool NotificationRequest::MarshallingPriorityNotificationFields(Parcel &parcel) const
+{
+    // Priority notification flags of devices, appended at tail for parcel compatibility.
+    bool valid = priorityNotificationFlagsOfDevices_ ? true : false;
+    if (!parcel.WriteBool(valid)) {
+        ANS_LOGE("Failed to write priority notification device flags cause invalid sptr");
+        return false;
+    }
+    if (valid) {
+        if (!parcel.WriteInt32(static_cast<int32_t>(priorityNotificationFlagsOfDevices_->size()))) {
+            ANS_LOGE("Failed to write priority notification devices flags size");
+            return false;
+        }
+        for (auto deviceFlag : *priorityNotificationFlagsOfDevices_) {
+            if (!parcel.WriteString(deviceFlag.first)) {
+                ANS_LOGE("Failed to write priority notification devices flags key");
+                return false;
+            }
+            if (!parcel.WriteParcelable(deviceFlag.second.get())) {
+                ANS_LOGE("Failed to write priority notification devices flags value");
+                return false;
+            }
+        }
+    }
+
+    // All priority by bundle flag, appended at tail for parcel compatibility.
+    if (!parcel.WriteBool(isAllPriorityByBundle_)) {
+        ANS_LOGE("Failed to write isAllPriorityByBundle");
+        return false;
+    }
+
     return true;
 }
 
@@ -2059,6 +2139,7 @@ bool NotificationRequest::ReadFromParcel(Parcel &parcel)
             ANS_LOGE("null notificationContent");
             return false;
         }
+        notificationContentType_ = notificationContent_->GetContentType();
     }
 
     auto vsize = parcel.ReadUint64();
@@ -2094,6 +2175,10 @@ bool NotificationRequest::ReadFromParcel(Parcel &parcel)
 
     if (!parcel.ReadStringVector(&userInputHistory_)) {
         ANS_LOGE("Failed to read userInputHistory");
+        return false;
+    }
+    if (userInputHistory_.size() > NotificationRequest::MAX_USER_INPUT_HISTORY) {
+        ANS_LOGE("userInputHistory size exceeds limit: %{public}zu", userInputHistory_.size());
         return false;
     }
 
@@ -2187,6 +2272,29 @@ bool NotificationRequest::ReadFromParcel(Parcel &parcel)
             return false;
         }
     }
+    // New field appended at tail: old-version parcel without this field reads default false.
+    isUserDeletableOnly_ = parcel.ReadBool();
+    return ReadPriorityNotificationFieldsFromParcel(parcel);
+}
+
+bool NotificationRequest::ReadPriorityNotificationFieldsFromParcel(Parcel &parcel)
+{
+    // Priority notification flags of devices, appended at tail for parcel compatibility.
+    bool valid = parcel.ReadBool();
+    if (valid) {
+        priorityNotificationFlagsOfDevices_ =
+            std::make_shared<std::map<std::string, std::shared_ptr<NotificationFlags>>>();
+        int32_t priorityMapSize = parcel.ReadInt32();
+        priorityMapSize = (priorityMapSize < MAX_MAP_SIZE) ? priorityMapSize : MAX_MAP_SIZE;
+        for (int32_t seq = 0; seq < priorityMapSize; seq++) {
+            std::string deviceType = parcel.ReadString();
+            std::shared_ptr<NotificationFlags> notificationFlags =
+                std::shared_ptr<NotificationFlags>(parcel.ReadParcelable<NotificationFlags>());
+            (*priorityNotificationFlagsOfDevices_)[deviceType] = notificationFlags;
+        }
+    }
+    // All priority by bundle flag, appended at tail: old-version parcel without this field reads default false.
+    isAllPriorityByBundle_ = parcel.ReadBool();
     return true;
 }
 
@@ -2228,6 +2336,30 @@ void NotificationRequest::SetDeviceFlags(
 std::shared_ptr<std::map<std::string, std::shared_ptr<NotificationFlags>>> NotificationRequest::GetDeviceFlags() const
 {
     return notificationFlagsOfDevices_;
+}
+
+void NotificationRequest::SetPriorityDeviceFlags(
+    const std::shared_ptr<std::map<std::string, std::shared_ptr<NotificationFlags>>> &mapFlags)
+{
+    priorityNotificationFlagsOfDevices_ = mapFlags;
+}
+
+std::shared_ptr<std::map<std::string, std::shared_ptr<NotificationFlags>>> NotificationRequest::GetPriorityDeviceFlags()
+    const
+{
+    return priorityNotificationFlagsOfDevices_;
+}
+
+uint32_t NotificationRequest::GetPriorityCurrentReminderFlags() const
+{
+    if (priorityNotificationFlagsOfDevices_ == nullptr) {
+        return 0;
+    }
+    auto iter = priorityNotificationFlagsOfDevices_->find(NotificationConstant::CURRENT_DEVICE_TYPE);
+    if (iter == priorityNotificationFlagsOfDevices_->end() || iter->second == nullptr) {
+        return 0;
+    }
+    return iter->second->GetReminderFlags();
 }
 
 
@@ -2285,6 +2417,16 @@ bool NotificationRequest::IsRemoveAllowed() const
 void NotificationRequest::SetRemoveAllowed(bool isRemoveAllowed)
 {
     isRemoveAllowed_ = isRemoveAllowed;
+}
+
+bool NotificationRequest::IsUserDeletableOnly() const
+{
+    return isUserDeletableOnly_;
+}
+
+void NotificationRequest::SetUserDeletableOnly(bool isUserDeletableOnly)
+{
+    isUserDeletableOnly_ = isUserDeletableOnly;
 }
 
 bool NotificationRequest::IsForceDistributed() const
@@ -2354,6 +2496,7 @@ void NotificationRequest::CopyBase(const NotificationRequest &other)
     this->appName_ = other.appName_;
     this->isAgent_ = other.isAgent_;
     this->isRemoveAllowed_ = other.isRemoveAllowed_;
+    this->isUserDeletableOnly_ = other.isUserDeletableOnly_;
     this->forceDistributed_ = other.forceDistributed_;
     this->notDistributed_ = other.notDistributed_;
     this->isSystemApp_ = other.isSystemApp_;
@@ -2423,16 +2566,29 @@ void NotificationRequest::CopyOther(const NotificationRequest &other)
     this->unifiedGroupInfo_ = other.unifiedGroupInfo_;
     this->notificationBundleOption_ = other.notificationBundleOption_;
     this->notificationFlagsOfDevices_ = other.notificationFlagsOfDevices_;
+    this->priorityNotificationFlagsOfDevices_ = other.priorityNotificationFlagsOfDevices_;
+    this->isAllPriorityByBundle_ = other.isAllPriorityByBundle_;
     this->publishDelayTime_ = other.publishDelayTime_;
     this->hashCodeGenerateType_ = other.hashCodeGenerateType_;
     this->collaboratedReminderFlag_ = other.collaboratedReminderFlag_;
     this->groupInfo_ = other.groupInfo_;
+    this->snoozeDelayTime_ = other.snoozeDelayTime_;
+    this->isSnoozeTrigger_ = other.isSnoozeTrigger_;
+}
+
+void NotificationRequest::ConvertObjectsToJsonOhters(nlohmann::json &jsonObject) const
+{
+    jsonObject["wantAgent"] = wantAgent_ ? NotificationWantParamsHelper::SerializeWantAgent(wantAgent_) : "";
+    jsonObject["removalWantAgent"] = removalWantAgent_ ?
+        NotificationWantParamsHelper::SerializeWantAgent(removalWantAgent_) : "";
+    jsonObject["smallIcon"] = AnsImageUtil::PackImage(littleIcon_);
+    jsonObject["largeIcon"] = AnsImageUtil::PackImage(bigIcon_);
+    jsonObject["overlayIcon"] = overlayIcon_ ? AnsImageUtil::PackImage(overlayIcon_) : "";
 }
 
 bool NotificationRequest::ConvertObjectsToJson(nlohmann::json &jsonObject) const
 {
-    jsonObject["wantAgent"] = wantAgent_ ? AbilityRuntime::WantAgent::WantAgentHelper::ToString(wantAgent_) : "";
-
+    ConvertObjectsToJsonOhters(jsonObject);
     nlohmann::json contentObj;
     if (notificationContent_) {
         if (!NotificationJsonConverter::ConvertToJson(notificationContent_.get(), contentObj)) {
@@ -2460,21 +2616,15 @@ bool NotificationRequest::ConvertObjectsToJson(nlohmann::json &jsonObject) const
 
     std::string extraInfoStr;
     if (additionalParams_) {
-        AAFwk::WantParamWrapper wWrapper(*additionalParams_);
-        extraInfoStr = wWrapper.ToString();
+        extraInfoStr = NotificationWantParamsHelper::SerializeWantParams(*additionalParams_);
     }
     jsonObject["extraInfo"] = extraInfoStr;
 
     std::string extendInfoStr;
     if (extendInfo_) {
-        AAFwk::WantParamWrapper wWrapper(*extendInfo_);
-        extendInfoStr = wWrapper.ToString();
+        extendInfoStr = NotificationWantParamsHelper::SerializeWantParams(*extendInfo_);
     }
     jsonObject["extendInfo"] = extendInfoStr;
-    
-    jsonObject["smallIcon"] = AnsImageUtil::PackImage(littleIcon_);
-    jsonObject["largeIcon"] = AnsImageUtil::PackImage(bigIcon_);
-    jsonObject["overlayIcon"] = overlayIcon_ ? AnsImageUtil::PackImage(overlayIcon_) : "";
 
     nlohmann::json optObj;
     if (!NotificationJsonConverter::ConvertToJson(&distributedOptions_, optObj)) {
@@ -2538,35 +2688,38 @@ bool NotificationRequest::ConvertGroupInfoToJson(nlohmann::json &jsonObject) con
     return true;
 }
 
+namespace {
+template<typename T>
+void ReadIntFromJson(const nlohmann::json &jsonObject, const std::string &key,
+    int64_t minVal, int64_t maxVal, T &out)
+{
+    if (jsonObject.find(key) == jsonObject.cend() || !jsonObject.at(key).is_number_integer()) {
+        return;
+    }
+    int64_t val = jsonObject.at(key).get<int64_t>();
+    if (val >= minVal && val <= maxVal) {
+        out = static_cast<T>(val);
+    } else {
+        ANS_LOGE("%{public}s out of range: %{public}" PRId64, key.c_str(), val);
+    }
+}
+}
+
 void NotificationRequest::ConvertJsonToNumExt(
     NotificationRequest *target, const nlohmann::json &jsonObject)
 {
-    const auto &jsonEnd = jsonObject.cend();
-
-    if (jsonObject.find("updateDeadLine") != jsonEnd && jsonObject.at("updateDeadLine").is_number_integer()) {
-        target->updateDeadLine_ = jsonObject.at("updateDeadLine").get<int64_t>();
+    if (target == nullptr) {
+        ANS_LOGE("target is nullptr");
+        return;
     }
 
-    if (jsonObject.find("finishDeadLine") != jsonEnd && jsonObject.at("finishDeadLine").is_number_integer()) {
-        target->finishDeadLine_ = jsonObject.at("finishDeadLine").get<int64_t>();
-    }
-
-    if (jsonObject.find("triggerDeadLine") != jsonEnd && jsonObject.at("triggerDeadLine").is_number_integer()) {
-        target->triggerDeadLine_ = jsonObject.at("triggerDeadLine").get<int64_t>();
-    }
-
-    if (jsonObject.find("ownerUserId") != jsonEnd && jsonObject.at("ownerUserId").is_number_integer()) {
-        target->ownerUserId_ = jsonObject.at("ownerUserId").get<int32_t>();
-    }
-
-    if (jsonObject.find("ownerUid") != jsonEnd && jsonObject.at("ownerUid").is_number_integer()) {
-        target->ownerUid_ = jsonObject.at("ownerUid").get<int32_t>();
-    }
-
-    if (jsonObject.find("notificationControlFlags") != jsonEnd &&
-        jsonObject.at("notificationControlFlags").is_number_integer()) {
-        target->notificationControlFlags_ = jsonObject.at("notificationControlFlags").get<uint32_t>();
-    }
+    ReadIntFromJson(jsonObject, "updateDeadLine", INT64_MIN, INT64_MAX, target->updateDeadLine_);
+    ReadIntFromJson(jsonObject, "finishDeadLine", INT64_MIN, INT64_MAX, target->finishDeadLine_);
+    ReadIntFromJson(jsonObject, "triggerDeadLine", INT64_MIN, INT64_MAX, target->triggerDeadLine_);
+    ReadIntFromJson(jsonObject, "ownerUserId", INT32_MIN, INT32_MAX, target->ownerUserId_);
+    ReadIntFromJson(jsonObject, "ownerUid", INT32_MIN, INT32_MAX, target->ownerUid_);
+    ReadIntFromJson(jsonObject, "notificationControlFlags", 0, UINT32_MAX, target->notificationControlFlags_);
+    ReadIntFromJson(jsonObject, "snoozeDelayTime", INT64_MIN, INT64_MAX, target->snoozeDelayTime_);
 }
 
 void NotificationRequest::ConvertJsonToNum(NotificationRequest *target, const nlohmann::json &jsonObject)
@@ -2612,10 +2765,6 @@ void NotificationRequest::ConvertJsonToNum(NotificationRequest *target, const nl
 
     if (jsonObject.find("creatorInstanceKey") != jsonEnd && jsonObject.at("creatorInstanceKey").is_number_integer()) {
         target->creatorInstanceKey_ = jsonObject.at("creatorInstanceKey").get<int32_t>();
-    }
-
-    if (jsonObject.find("badgeNumber") != jsonEnd && jsonObject.at("badgeNumber").is_number_integer()) {
-        target->badgeNumber_ = jsonObject.at("badgeNumber").get<uint32_t>();
     }
     if (jsonObject.find("hashCodeGenerateType") != jsonEnd &&
         jsonObject.at("hashCodeGenerateType").is_number_integer()) {
@@ -2674,11 +2823,20 @@ void NotificationRequest::ConvertJsonToString(NotificationRequest *target, const
         target->creatorBundleName_ = jsonObject.at("creatorBundleName").get<std::string>();
     }
 
+    if (jsonObject.find("appMessageId") != jsonEnd && jsonObject.at("appMessageId").is_string()) {
+        target->appMessageId_ = jsonObject.at("appMessageId").get<std::string>();
+    }
+
     SubConvertJsonToString(target, jsonObject);
 }
 
 void NotificationRequest::SubConvertJsonToString(NotificationRequest *target, const nlohmann::json &jsonObject)
 {
+    if (target == nullptr) {
+        ANS_LOGE("target is nullptr");
+        return;
+    }
+    
     const auto &jsonEnd = jsonObject.cend();
     if (jsonObject.find("distributedHashCode") != jsonEnd && jsonObject.at("distributedHashCode").is_string()) {
         target->distributedHashCode_ = jsonObject.at("distributedHashCode").get<std::string>();
@@ -2701,7 +2859,11 @@ void NotificationRequest::ConvertJsonToEnum(NotificationRequest *target, const n
 
     if (jsonObject.find("slotType") != jsonEnd && jsonObject.at("slotType").is_number_integer()) {
         auto slotTypeValue  = jsonObject.at("slotType").get<int32_t>();
-        target->slotType_ = static_cast<NotificationConstant::SlotType>(slotTypeValue);
+        if (slotTypeValue < 0 || slotTypeValue >= static_cast<int32_t>(NotificationConstant::SlotType::ILLEGAL_TYPE)) {
+            ANS_LOGE("invalid slotType: %{public}d", slotTypeValue);
+        } else {
+            target->slotType_ = static_cast<NotificationConstant::SlotType>(slotTypeValue);
+        }
     }
 
     if (jsonObject.find("badgeIconStyle") != jsonEnd && jsonObject.at("badgeIconStyle").is_number_integer()) {
@@ -2778,10 +2940,19 @@ void NotificationRequest::ConvertJsonToBool(NotificationRequest *target, const n
 
 void NotificationRequest::ConvertJsonToBoolExt(NotificationRequest *target, const nlohmann::json &jsonObject)
 {
+    if (target == nullptr) {
+        ANS_LOGE("target is nullptr");
+        return;
+    }
+    
     const auto &jsonEnd = jsonObject.cend();
 
     if (jsonObject.find("isAgent") != jsonEnd && jsonObject.at("isAgent").is_boolean()) {
         target->isAgent_ = jsonObject.at("isAgent").get<bool>();
+    }
+
+    if (jsonObject.find("isSnoozeTrigger") != jsonEnd && jsonObject.at("isSnoozeTrigger").is_boolean()) {
+        target->isSnoozeTrigger_ = jsonObject.at("isSnoozeTrigger").get<bool>();
     }
 }
 
@@ -2832,7 +3003,31 @@ bool NotificationRequest::ConvertJsonToNotificationContent(
             target->notificationContent_ = std::shared_ptr<NotificationContent>(pContent);
         }
     }
-
+    if (target->notificationContent_ == nullptr) {
+        return true;
+    }
+    int32_t targetUid = -1;
+    if (target->GetOwnerUid() != DEFAULT_UID) {
+        targetUid = target->GetOwnerUid();
+    }
+    if (target->notificationContent_->GetContentType() == NotificationContent::Type::MULTILINE) {
+        std::vector<std::shared_ptr<AbilityRuntime::WantAgent::WantAgent>> lineWantAgents;
+        std::shared_ptr<NotificationMultiLineContent> content =
+            std::static_pointer_cast<NotificationMultiLineContent>(
+                target->notificationContent_->GetNotificationContent());
+        if (content != nullptr) {
+            std::vector<std::string> lineWantAgentStrs = content->GetLineWantAgentStrs();
+            for (const auto &item : lineWantAgentStrs) {
+                std::shared_ptr<AbilityRuntime::WantAgent::WantAgent> wantAgent =
+                    NotificationWantParamsHelper::ParseWantAgent(item, targetUid);
+                if (wantAgent == nullptr && !item.empty()) {
+                    ANS_LOGE("Failed to parse line wantAgent from json");
+                }
+                lineWantAgents.push_back(wantAgent);
+            }
+            content->SetLineWantAgents(lineWantAgents);
+        }
+    }
     return true;
 }
 
@@ -2853,6 +3048,10 @@ bool NotificationRequest::ConvertJsonToNotificationActionButton(
 
     if (jsonObject.find("actionButtons") != jsonEnd) {
         auto buttonArr = jsonObject.at("actionButtons");
+        if (!buttonArr.is_array()) {
+            ANS_LOGE("actionButtons is not an array");
+            return false;
+        }
         for (auto &btnObj : buttonArr) {
             auto pBtn = NotificationActionButton::ConvertNotificationActionButton(targetUid, btnObj);
             if (pBtn == nullptr) {
@@ -2981,19 +3180,40 @@ bool NotificationRequest::ConvertJsonToNotificationTrigger(
     }
 
     const auto &jsonEnd = jsonObject.cend();
+    if (jsonObject.find("notificationTrigger") == jsonEnd) {
+        return true;
+    }
 
-    if (jsonObject.find("notificationTrigger") != jsonEnd) {
-        auto triggerObj = jsonObject.at("notificationTrigger");
-        if (!triggerObj.is_null()) {
-            auto *pNotificationTrigger = NotificationJsonConverter::ConvertFromJson<NotificationTrigger>(triggerObj);
-            if (pNotificationTrigger == nullptr) {
-                ANS_LOGE("null pNotificationTrigger");
-                return false;
-            }
+    auto triggerObj = jsonObject.at("notificationTrigger");
+    if (triggerObj.is_null()) {
+        return true;
+    }
 
-            target->notificationTrigger_ = std::shared_ptr<NotificationTrigger>(pNotificationTrigger);
+    if (triggerObj.contains("triggerType") && triggerObj.at("triggerType").is_number_integer()) {
+        auto triggerType = triggerObj.at("triggerType").get<int32_t>();
+        if (triggerType < static_cast<int32_t>(NotificationConstant::TriggerType::TRIGGER_TYPE_FENCE) ||
+            triggerType > static_cast<int32_t>(NotificationConstant::TriggerType::TRIGGER_TYPE_FENCE)) {
+            ANS_LOGE("invalid triggerType: %{public}d", triggerType);
+            return false;
         }
     }
+    if (triggerObj.contains("triggerConfigPath") &&
+        triggerObj.at("triggerConfigPath").is_number_integer()) {
+        auto configPath = triggerObj.at("triggerConfigPath").get<int32_t>();
+        if (configPath < static_cast<int32_t>(NotificationConstant::ConfigPath::CONFIG_PATH_DEVICE_CONFIG) ||
+            configPath > static_cast<int32_t>(NotificationConstant::ConfigPath::CONFIG_PATH_CLOUD_CONFIG)) {
+            ANS_LOGE("invalid triggerConfigPath: %{public}d", configPath);
+            return false;
+        }
+    }
+
+    auto *pNotificationTrigger = NotificationJsonConverter::ConvertFromJson<NotificationTrigger>(triggerObj);
+    if (pNotificationTrigger == nullptr) {
+        ANS_LOGE("null pNotificationTrigger");
+        return false;
+    }
+
+    target->notificationTrigger_ = std::shared_ptr<NotificationTrigger>(pNotificationTrigger);
 
     return true;
 }
@@ -3002,6 +3222,22 @@ bool NotificationRequest::IsCommonLiveView() const
 {
     return (slotType_ == NotificationConstant::SlotType::LIVE_VIEW) &&
         (notificationContentType_ == NotificationContent::Type::LIVE_VIEW);
+}
+
+bool NotificationRequest::IsSharedThirdpartyLiveView() const
+{
+    if (!IsCommonLiveView()) {
+        return false;
+    }
+    if (extendInfo_ == nullptr || !extendInfo_->HasParam("isShared")) {
+        return false;
+    }
+    auto value = extendInfo_->GetParam("isShared");
+    auto ao = AAFwk::IInteger::Query(value);
+    if (ao == nullptr) {
+        return false;
+    }
+    return AAFwk::Integer::Unbox(ao) == 1;
 }
 
 bool NotificationRequest::IsSystemLiveView() const
@@ -3026,7 +3262,23 @@ bool NotificationRequest::IsUpdateLiveView() const
 
 ErrCode NotificationRequest::CheckVersion(const sptr<NotificationRequest> &oldRequest) const
 {
+    if (oldRequest == nullptr || oldRequest->GetContent() == nullptr ||
+        oldRequest->GetContent()->GetNotificationContent() == nullptr) {
+        ANS_LOGE("oldRequest or content is nullptr");
+        return ERR_ANS_INNER_INVALID_PARAM;
+    }
+
+    if (notificationContent_ == nullptr) {
+        ANS_LOGE("notificationContent_ is nullptr");
+        return ERR_ANS_INNER_INVALID_PARAM;
+    }
+
     auto content = notificationContent_->GetNotificationContent();
+    if (content == nullptr) {
+        ANS_LOGE("Invalid content, bundle name %{public}s, id %{public}d.",
+            GetCreatorBundleName().c_str(), GetNotificationId());
+        return ERR_ANS_INNER_INVALID_PARAM;
+    }
     auto liveView = std::static_pointer_cast<NotificationLiveViewContent>(content);
     auto oldContent = oldRequest->GetContent()->GetNotificationContent();
     auto oldLiveView = std::static_pointer_cast<NotificationLiveViewContent>(oldContent);
@@ -3038,13 +3290,13 @@ ErrCode NotificationRequest::CheckVersion(const sptr<NotificationRequest> &oldRe
         ANS_LOGE("Invalid version, creator bundle name %{public}s, id %{public}d, "
             "old version %{public}u, new version %{public}u.", GetCreatorBundleName().c_str(),
             GetNotificationId(), oldLiveView->GetVersion(), liveView->GetVersion());
-        return ERR_ANS_EXPIRED_NOTIFICATION;
+        return ERR_ANS_INNER_EXPIRED_NOTIFICATION;
     }
     if (oldLiveView->GetVersion() >= liveView->GetVersion()) {
         ANS_LOGE("Live view has finished, creator bundle name %{public}s, id %{public}d, "
             "old version %{public}u, new version %{public}u.", GetCreatorBundleName().c_str(),
             GetNotificationId(), oldLiveView->GetVersion(), liveView->GetVersion());
-        return ERR_ANS_EXPIRED_NOTIFICATION;
+        return ERR_ANS_INNER_EXPIRED_NOTIFICATION;
     }
     return ERR_OK;
 }
@@ -3055,20 +3307,31 @@ ErrCode NotificationRequest::CheckNotificationRequest(const sptr<NotificationReq
         if ((oldRequest != nullptr) && oldRequest->IsCommonLiveView()) {
             ANS_LOGE("Invalid new request param, slot type %{public}d, content type %{public}d.",
                 GetSlotType(), GetNotificationType());
-            return ERR_ANS_INVALID_PARAM;
+            return ERR_ANS_INNER_INVALID_PARAM;
         }
         return ERR_OK;
     }
 
+    if (notificationContent_ == nullptr) {
+        ANS_LOGE("notificationContent_ is nullptr, bundle name %{public}s, id %{public}d.",
+            GetCreatorBundleName().c_str(), GetNotificationId());
+        return ERR_ANS_INNER_INVALID_PARAM;
+    }
+
     using StatusType = NotificationLiveViewContent::LiveViewStatus;
     auto content = notificationContent_->GetNotificationContent();
+    if (content == nullptr) {
+        ANS_LOGE("Invalid content, bundle name %{public}s, id %{public}d.",
+            GetCreatorBundleName().c_str(), GetNotificationId());
+        return ERR_ANS_INNER_INVALID_PARAM;
+    }
     auto liveView = std::static_pointer_cast<NotificationLiveViewContent>(content);
     auto status = liveView->GetLiveViewStatus();
     if (oldRequest == nullptr) {
         if (status != StatusType::LIVE_VIEW_CREATE) {
             ANS_LOGE("Doesn't exist live view, bundle name %{public}s, id %{public}d.",
                 GetCreatorBundleName().c_str(), GetNotificationId());
-            return ERR_ANS_NOTIFICATION_NOT_EXISTS;
+            return ERR_ANS_INNER_NOTIFICATION_NOT_EXISTS;
         }
         return ERR_OK;
     }
@@ -3076,13 +3339,19 @@ ErrCode NotificationRequest::CheckNotificationRequest(const sptr<NotificationReq
     if (!oldRequest->IsCommonLiveView()) {
         ANS_LOGE("Invalid old request param, slot type %{public}d, content type %{public}d.",
             oldRequest->GetSlotType(), oldRequest->GetNotificationType());
-        return ERR_ANS_INVALID_PARAM;
+        return ERR_ANS_INNER_INVALID_PARAM;
+    }
+
+    if (oldRequest == nullptr || oldRequest->GetContent() == nullptr ||
+        oldRequest->GetContent()->GetNotificationContent() == nullptr) {
+        ANS_LOGE("oldRequest or content is nullptr");
+        return ERR_ANS_INNER_INVALID_PARAM;
     }
 
     if (status == StatusType::LIVE_VIEW_CREATE) {
         ANS_LOGW("Repeat create live view, bundle name %{public}s, id %{public}d.",
             GetCreatorBundleName().c_str(), GetNotificationId());
-        return ERR_ANS_REPEAT_CREATE;
+        return ERR_ANS_INNER_REPEAT_CREATE;
     }
 
     auto oldContent = oldRequest->GetContent()->GetNotificationContent();
@@ -3091,15 +3360,38 @@ ErrCode NotificationRequest::CheckNotificationRequest(const sptr<NotificationReq
     if (oldStatus == StatusType::LIVE_VIEW_END) {
         ANS_LOGW("Live view has finished, bundle name %{public}s, id %{public}d.",
             GetCreatorBundleName().c_str(), GetNotificationId());
-        return ERR_ANS_END_NOTIFICATION;
+        return ERR_ANS_INNER_END_NOTIFICATION;
     }
 
     return CheckVersion(oldRequest);
 }
 
+namespace {
+constexpr char EVENT_CONTROL_KEY[] = "eventControl";
+
+void DropUntrustedEventControl(const std::shared_ptr<AAFwk::WantParams> &extraInfo)
+{
+    if (extraInfo != nullptr) {
+        extraInfo->Remove(EVENT_CONTROL_KEY);
+    }
+}
+}  // namespace
+
 void NotificationRequest::FillMissingParameters(const sptr<NotificationRequest> &oldRequest)
 {
-    if (!IsCommonLiveView() || (oldRequest == nullptr)) {
+    if (oldRequest == nullptr) {
+        return;
+    }
+    auto oldExtendInfo = oldRequest->GetExtendInfo();
+    if (oldExtendInfo != nullptr && oldExtendInfo->HasParam(EXTENDINFO_CREATE_TIME)) {
+        std::shared_ptr<AAFwk::WantParams> extendInfo = GetExtendInfo();
+        if (!extendInfo) {
+            extendInfo = std::make_shared<AAFwk::WantParams>();
+        }
+        extendInfo->SetParam(EXTENDINFO_CREATE_TIME, oldExtendInfo->GetParam(EXTENDINFO_CREATE_TIME));
+        SetExtendInfo(extendInfo);
+    }
+    if (!IsCommonLiveView()) {
         return;
     }
 
@@ -3113,7 +3405,18 @@ void NotificationRequest::FillMissingParameters(const sptr<NotificationRequest> 
         wantAgent_ = oldRequest->wantAgent_;
     }
 
+    if (notificationContent_ == nullptr) {
+        ANS_LOGE("notificationContent_ is nullptr, bundle name %{public}s, id %{public}d.",
+            GetCreatorBundleName().c_str(), GetNotificationId());
+        return;
+    }
+
     auto content = notificationContent_->GetNotificationContent();
+    if (content == nullptr) {
+        ANS_LOGE("Invalid content, bundle name %{public}s, id %{public}d.",
+            GetCreatorBundleName().c_str(), GetNotificationId());
+        return;
+    }
     auto newLiveViewContent = std::static_pointer_cast<NotificationLiveViewContent>(content);
     if (newLiveViewContent->GetLiveViewStatus() ==
         NotificationLiveViewContent::LiveViewStatus::LIVE_VIEW_FULL_UPDATE) {
@@ -3125,6 +3428,16 @@ void NotificationRequest::FillMissingParameters(const sptr<NotificationRequest> 
 
 void NotificationRequest::UpdateExtraInfo(const sptr<NotificationRequest> &oldRequest)
 {
+    if (oldRequest == nullptr) {
+        ANS_LOGE("oldRequest is nullptr");
+        return;
+    }
+    
+    if (notificationContent_ == nullptr) {
+        ANS_LOGE("notificationContent_ is nullptr");
+        return;
+    }
+    
     auto content = notificationContent_->GetNotificationContent();
     if (content == nullptr) {
         return;
@@ -3136,6 +3449,7 @@ void NotificationRequest::UpdateExtraInfo(const sptr<NotificationRequest> &oldRe
     }
 
     auto newExtraInfo = newLiveViewContent->GetExtraInfo();
+    DropUntrustedEventControl(newExtraInfo);
 
     auto oldContent = oldRequest->GetContent();
     if (oldContent == nullptr) {
@@ -3153,28 +3467,53 @@ void NotificationRequest::UpdateExtraInfo(const sptr<NotificationRequest> &oldRe
     }
 
     auto oldExtraInfo = oldLiveViewContent->GetExtraInfo();
-
-    if (oldExtraInfo != nullptr) {
-        if (oldExtraInfo->HasParam("eventControl")) {
-            if (newExtraInfo != nullptr) {
-                newExtraInfo->SetParam("eventControl", oldExtraInfo->GetParam("eventControl"));
-            }
-        }
+    if (oldExtraInfo == nullptr || !oldExtraInfo->HasParam(EVENT_CONTROL_KEY)) {
+        return;
     }
+    if (newExtraInfo == nullptr) {
+        newExtraInfo = std::make_shared<AAFwk::WantParams>();
+        newLiveViewContent->SetExtraInfo(newExtraInfo);
+    }
+    newExtraInfo->SetParam(EVENT_CONTROL_KEY, oldExtraInfo->GetParam(EVENT_CONTROL_KEY));
 }
 
 void NotificationRequest::IncrementalUpdateLiveview(const sptr<NotificationRequest> &oldRequest)
 {
+    if (oldRequest == nullptr || oldRequest->GetContent() == nullptr ||
+        oldRequest->GetContent()->GetNotificationContent() == nullptr) {
+        return;
+    }
+    
+    if (notificationContent_ == nullptr) {
+        ANS_LOGE("notificationContent_ is nullptr");
+        return;
+    }
+    
     auto content = notificationContent_->GetNotificationContent();
+    if (content == nullptr) {
+        ANS_LOGE("Invalid content.");
+        return;
+    }
     auto newLiveViewContent = std::static_pointer_cast<NotificationLiveViewContent>(content);
+    if (newLiveViewContent == nullptr) {
+        ANS_LOGE("Invalid new live view content.");
+        return;
+    }
     auto newExtraInfo = newLiveViewContent->GetExtraInfo();
     auto oldContent = oldRequest->GetContent()->GetNotificationContent();
     auto oldLiveViewContent = std::static_pointer_cast<NotificationLiveViewContent>(oldContent);
+    if (oldLiveViewContent == nullptr) {
+        ANS_LOGE("Invalid old live view content.");
+        return;
+    }
     auto oldExtraInfo = oldLiveViewContent->GetExtraInfo();
-    if (newExtraInfo == nullptr) {
-        newLiveViewContent->SetExtraInfo(oldExtraInfo);
-    } else if (oldExtraInfo != nullptr) {
-        newExtraInfo->Remove("eventControl");
+    DropUntrustedEventControl(newExtraInfo);
+    if (newExtraInfo == nullptr && oldExtraInfo != nullptr) {
+        // Avoid sharing the stored record's mutable WantParams with the new request.
+        newExtraInfo = std::make_shared<AAFwk::WantParams>();
+        newLiveViewContent->SetExtraInfo(newExtraInfo);
+    }
+    if (newExtraInfo != nullptr && oldExtraInfo != nullptr) {
         auto oldKeySet = oldExtraInfo->KeySet();
         for (const auto &key : oldKeySet) {
             if (!newExtraInfo->HasParam(key)) {
@@ -3238,6 +3577,9 @@ std::string NotificationRequest::GetBaseKey(const std::string &deviceId)
                 creatorUserId_ << keySpliter << creatorUid_ << keySpliter <<
                 creatorBundleName_ << keySpliter << label_ << keySpliter << notificationId_;
         }
+    }
+    if (snoozeDelayTime_ > 0) {
+        stream << keySpliter << snoozeDelayTime_;
     }
     return stream.str();
 }
@@ -3366,7 +3708,7 @@ ErrCode NotificationRequest::CheckImageSizeForConverSation(std::shared_ptr<Notif
     auto picture = conversationalContent->GetMessageUser().GetPixelMap();
     if (CheckImageOverSizeForPixelMap(picture, MAX_ICON_SIZE)) {
         ANS_LOGE("The size of picture in ConversationalContent's message user exceeds limit");
-        return ERR_ANS_ICON_OVER_SIZE;
+        return ERR_ANS_INNER_ICON_OVER_SIZE;
     }
 
     auto messages = conversationalContent->GetAllConversationalMessages();
@@ -3377,7 +3719,7 @@ ErrCode NotificationRequest::CheckImageSizeForConverSation(std::shared_ptr<Notif
         auto img = msg->GetSender().GetPixelMap();
         if (CheckImageOverSizeForPixelMap(img, MAX_ICON_SIZE)) {
             ANS_LOGE("The size of picture in ConversationalContent's message exceeds limit");
-            return ERR_ANS_ICON_OVER_SIZE;
+            return ERR_ANS_INNER_ICON_OVER_SIZE;
         }
     }
     return ERR_OK;
@@ -3389,7 +3731,7 @@ ErrCode NotificationRequest::CheckImageSizeForPicture(std::shared_ptr<Notificati
     auto bigPicture = pictureContent->GetBigPicture();
     if (CheckImageOverSizeForPixelMap(bigPicture, MAX_PICTURE_SIZE)) {
         ANS_LOGE("The size of big picture in PictureContent exceeds limit");
-        return ERR_ANS_PICTURE_OVER_SIZE;
+        return ERR_ANS_INNER_PICTURE_OVER_SIZE;
     }
     return ERR_OK;
 }
@@ -3402,16 +3744,16 @@ ErrCode NotificationRequest::CheckImageSizeForLiveView(std::shared_ptr<Notificat
     for (const auto &pixelMapRecord : pictureMap) {
         if (pixelMapRecord.second.empty()) {
             ANS_LOGE("Picture key exist, but picture content is empty.");
-            return ERR_ANS_INVALID_PARAM;
+            return ERR_ANS_INNER_INVALID_PARAM;
         }
         if (pixelMapRecord.second.size() > MAX_LIVE_VIEW_ICON_NUM) {
             ANS_LOGE("Picture key exist, but picture content count exceeds limit.");
-            return ERR_ANS_INVALID_PARAM;
+            return ERR_ANS_INNER_INVALID_PARAM;
         }
         for (const auto &pixelMap : pixelMapRecord.second) {
             if (!collaborateFlag && CheckImageOverSizeForPixelMap(pixelMap, MAX_ICON_SIZE)) {
                 ANS_LOGE("The size of big picture in PictureContent exceeds limit.");
-                return ERR_ANS_ICON_OVER_SIZE;
+                return ERR_ANS_INNER_ICON_OVER_SIZE;
             }
         }
     }
@@ -3558,7 +3900,7 @@ ErrCode NotificationRequest::CheckLockScreenPictureSizeForLiveView(std::shared_p
     auto lockScreenPicture = content->GetLockScreenPicture();
     if (CheckImageOverSizeForPixelMap(lockScreenPicture, MAX_PICTURE_SIZE)) {
         ANS_LOGE("The size of lockScreen picture in live view exceeds limit");
-        return ERR_ANS_PICTURE_OVER_SIZE;
+        return ERR_ANS_INNER_PICTURE_OVER_SIZE;
     }
     return ERR_OK;
 }
@@ -3629,6 +3971,11 @@ const std::map<std::string, std::string> NotificationRequest::GetdeviceStatus() 
     return deviceStatus_;
 }
 
+uint32_t NotificationRequest::GetConsumedDeviceFlag()
+{
+    return consumedDeviceFlag_;
+}
+
 void NotificationRequest::AddConsumedDevices(const std::string &deviceType)
 {
     int32_t index = 0;
@@ -3671,6 +4018,21 @@ bool NotificationRequest::IsAtomicServiceNotification()
     return false;
 }
 
+bool NotificationRequest::GetAtomicServiceInstallStatus(int32_t &installedStatus)
+{
+    if (!IsCommonLiveView() || !IsAgentNotification()) {
+        ANS_LOGD("not commonLiveView or not agent");
+        return false;
+    }
+
+    if (extendInfo_ == nullptr) {
+        ANS_LOGD("extend info is null.");
+        return false;
+    }
+    installedStatus = extendInfo_->GetIntParam("autoServiceInstallStatus", PKG_INSTALL_STATUS_UNKMOWN);
+    return true;
+}
+
 void NotificationRequest::SetDistributedFlagBit(
     const NotificationConstant::ReminderFlag &bit,
     const bool status,
@@ -3681,22 +4043,27 @@ void NotificationRequest::SetDistributedFlagBit(
         return;
     }
     SetFlagBit(bit, status, notificationFlags_);
+    SetFlagBitOnDevices(bit, status, unaffectDevice, notificationFlagsOfDevices_, false);
+}
 
-    if (!notificationFlagsOfDevices_ || notificationFlagsOfDevices_->size() <= 0  || status) {
-        return;
+void NotificationRequest::SetPriorityDistributedFlagBit(
+    const NotificationConstant::ReminderFlag &bit,
+    const bool status,
+    const std::set<std::string> &unaffectDevice)
+{
+#ifdef ANS_FEATURE_PRIORITY_NOTIFICATION
+    if (!priorityNotificationFlagsOfDevices_) {
+        priorityNotificationFlagsOfDevices_ =
+            std::make_shared<std::map<std::string, std::shared_ptr<NotificationFlags>>>();
     }
-    for (auto it = notificationFlagsOfDevices_->begin(); it != notificationFlagsOfDevices_->end(); ++it) {
-        std::string deviceType = it->first;
-        std::shared_ptr<NotificationFlags> flag = it->second;
-        if (deviceType == NotificationConstant::HEADSET_DEVICE_TYPE ||
-            deviceType == NotificationConstant::GLASSES_DEVICE_TYPE) {
-            continue;
-        }
-        
-        if (unaffectDevice.find(deviceType) == unaffectDevice.end()) {
-            SetFlagBit(bit, status, flag);
-        }
+    auto &currentFlags = (*priorityNotificationFlagsOfDevices_)[NotificationConstant::CURRENT_DEVICE_TYPE];
+    if (!currentFlags) {
+        currentFlags = std::make_shared<NotificationFlags>(
+            notificationFlags_ ? notificationFlags_->GetReminderFlags() : 0);
     }
+    SetFlagBit(bit, status, currentFlags);
+    SetFlagBitOnDevices(bit, status, unaffectDevice, priorityNotificationFlagsOfDevices_, true);
+#endif
 }
 
 void NotificationRequest::SetFlagBit(
@@ -3734,6 +4101,31 @@ void NotificationRequest::SetFlagBit(
     }
 }
 
+void NotificationRequest::SetFlagBitOnDevices(
+    const NotificationConstant::ReminderFlag &bit,
+    const bool status,
+    const std::set<std::string> &unaffectDevice,
+    const std::shared_ptr<std::map<std::string, std::shared_ptr<NotificationFlags>>> &flagsOfDevices,
+    bool skipCurrentDevice)
+{
+    if (status || !flagsOfDevices || flagsOfDevices->empty()) {
+        return;
+    }
+    for (auto it = flagsOfDevices->begin(); it != flagsOfDevices->end(); ++it) {
+        const std::string &deviceType = it->first;
+        std::shared_ptr<NotificationFlags> flag = it->second;
+        if (deviceType == NotificationConstant::HEADSET_DEVICE_TYPE ||
+            deviceType == NotificationConstant::GLASSES_DEVICE_TYPE ||
+            (skipCurrentDevice && deviceType == NotificationConstant::CURRENT_DEVICE_TYPE)) {
+            continue;
+        }
+
+        if (unaffectDevice.find(deviceType) == unaffectDevice.end()) {
+            SetFlagBit(bit, status, flag);
+        }
+    }
+}
+
 void NotificationRequest::SetPriorityNotificationType(const std::string &priorityNotificationType)
 {
 #ifdef ANS_FEATURE_PRIORITY_NOTIFICATION
@@ -3758,6 +4150,49 @@ void NotificationRequest::SetInnerPriorityNotificationType(const std::string &pr
 std::string NotificationRequest::GetPriorityNotificationType() const
 {
     return priorityNotificationType_;
+}
+
+bool NotificationRequest::IsPriorityNotification() const
+{
+#ifdef ANS_FEATURE_PRIORITY_NOTIFICATION
+    if (isAllPriorityByBundle_) {
+        return true;
+    }
+    return !priorityNotificationType_.empty() &&
+        priorityNotificationType_ != NotificationConstant::PriorityNotificationType::OTHER;
+#else
+    return false;
+#endif
+}
+
+void NotificationRequest::SetAllPriorityByBundle(bool isAllPriorityByBundle)
+{
+    isAllPriorityByBundle_ = isAllPriorityByBundle;
+}
+
+bool NotificationRequest::IsAllPriorityByBundle() const
+{
+    return isAllPriorityByBundle_;
+}
+
+void NotificationRequest::SetSnoozeDelayTime(const int64_t snoozeDelayTime)
+{
+    snoozeDelayTime_ = snoozeDelayTime;
+}
+
+int64_t NotificationRequest::GetSnoozeDelayTime()
+{
+    return snoozeDelayTime_;
+}
+
+void NotificationRequest::SetIsSnoozeTrigger(bool isSnoozeTrigger)
+{
+    isSnoozeTrigger_ = isSnoozeTrigger;
+}
+
+bool NotificationRequest::GetIsSnoozeTrigger()
+{
+    return isSnoozeTrigger_;
 }
 }  // namespace Notification
 }  // namespace OHOS

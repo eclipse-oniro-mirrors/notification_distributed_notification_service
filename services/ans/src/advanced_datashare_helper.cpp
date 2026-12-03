@@ -16,21 +16,20 @@
 #include "advanced_datashare_helper.h"
 
 #include "ans_const_define.h"
-#include "ans_inner_errors.h"
+#include "ans_service_errors.h"
 #include "ans_log_wrapper.h"
 #include "if_system_ability_manager.h"
 #include "iservice_registry.h"
 #include "message_parcel.h"
 #include "os_account_manager.h"
 #include "os_account_manager_helper.h"
-#include "singleton.h"
 #include "system_ability_definition.h"
 #include "ipc_skeleton.h"
 #include "telephony_extension_wrapper.h"
 
 namespace OHOS {
 namespace Notification {
-bool AdvancedDatashareHelper::isDataShareReady_ = false;
+std::atomic<bool> AdvancedDatashareHelper::isDataShareReady_ = false;
 namespace {
 constexpr const char *SETTINGS_DATA_EXT_URI = "datashare:///com.ohos.settingsdata.DataAbility";
 constexpr const char *SETTINGS_DATASHARE_URI =
@@ -60,6 +59,7 @@ constexpr const char *FORMAT_PHONE_NUMBER = "format_phone_number";
 constexpr const char *FAVORITE = "favorite";
 constexpr const char *FOCUS_MODE_LIST = "focus_mode_list";
 constexpr const char *MODE_ID = "modeId";
+constexpr const char *FEATURES = "features";
 constexpr const char *ADVANCED_DATA_COLUMN_KEYWORD = "KEYWORD";
 constexpr const char *ADVANCED_DATA_COLUMN_VALUE = "VALUE";
 constexpr const char *CALL_DIRECTION = "call_direction";
@@ -73,6 +73,9 @@ constexpr const int TYPE_ID_FIVE = 5;
 constexpr const int ERROR_QUERY_INFO_FAILED = -1;
 constexpr const int QUERY_INFO_SUCCESS = 1;
 constexpr const int PHONE_NUMBER_LAST_SPACE_POS = 4;
+constexpr const int FEATURE_OPERATOR_MAX = 1000;
+constexpr const int CALL_DIRECTION_OPERATOR_INCOMING = 0;
+constexpr const int CALL_DIRECTION_RCS_INCOMING = 1;
 std::vector<std::string> QUERY_CONTACT_COLUMN_LIST = {FORMAT_PHONE_NUMBER, FAVORITE, FOCUS_MODE_LIST, DETAIL_INFO};
 std::vector<std::string> QUERY_INTELLIGENT_COLUMN_LIST = {FORMAT_PHONE_NUMBER, FOCUS_MODE_LIST, DETAIL_INFO};
 } // namespace
@@ -238,9 +241,17 @@ bool AdvancedDatashareHelper::QueryByDataShare(Uri &uri, const std::string &key,
         AddDataShareItems(uri, key, value);
         return false;
     }
-    int32_t columnIndex;
-    result->GetColumnIndex(ADVANCED_DATA_COLUMN_VALUE, columnIndex);
-    result->GetString(columnIndex, value);
+    int32_t columnIndex = -1;
+    if (result->GetColumnIndex(ADVANCED_DATA_COLUMN_VALUE, columnIndex) != DataShare::E_OK || columnIndex < 0) {
+        ANS_LOGE("GetColumnIndex failed for key:%{public}s", key.c_str());
+        result->Close();
+        return false;
+    }
+    if (result->GetString(columnIndex, value) != DataShare::E_OK) {
+        ANS_LOGE("GetString failed for key:%{public}s", key.c_str());
+        result->Close();
+        return false;
+    }
     result->Close();
     ANS_LOGI("Query success key:%{public}s,value:%{public}s", key.c_str(), value.c_str());
     AddDataShareItems(uri, key, value);
@@ -260,9 +271,45 @@ void AdvancedDatashareHelper::AddDataShareItems(Uri &uri, const std::string &key
     dataShareItems_.push_back(dataShareItem);
 }
 
+ErrCode AdvancedDatashareHelper::QueryContactInnerExact(Uri &uri, const std::string &phoneNumber,
+	const std::string &policy, const std::string &profileId,
+    const std::string isSupportIntelligentScene, const int32_t userId)
+{
+    std::string identity = IPCSkeleton::ResetCallingIdentity();
+    std::shared_ptr<DataShare::DataShareResultSet> resultSet = nullptr;
+    if (userId == SUBSCRIBE_USER_INIT) {
+        resultSet = GetContactResultSet(uri, phoneNumber, policy, profileId, isSupportIntelligentScene);
+    } else {
+        resultSet = GetContactResultSet(uri, phoneNumber, policy, profileId, isSupportIntelligentScene, userId);
+    }
+    IPCSkeleton::SetCallingIdentity(identity);
+    if (resultSet == nullptr) {
+        ANS_LOGE("QueryContactExact error, resultSet is null.");
+        return ERROR_QUERY_INFO_FAILED;
+    }
+    int32_t isFound = 0;
+    int32_t rowCount = 0;
+    resultSet->GetRowCount(rowCount);
+    if (rowCount <= 0) {
+        ANS_LOGI("QueryContactExact success, but rowCount is 0.");
+        if (atoi(policy.c_str()) == ContactPolicy::FORBID_SPECIFIED_CONTACTS) {
+            isFound = 1;
+        }
+    } else if (resultSet->GoToFirstRow() == DataShare::E_OK) {
+        isFound = dealWithContactResult(resultSet, policy) ? QUERY_INFO_SUCCESS : ERR_OK;
+    }
+    resultSet->Close();
+    return isFound;
+}
+
 ErrCode AdvancedDatashareHelper::QueryContactInner(Uri &uri, const std::string &phoneNumber, const std::string &policy,
     const std::string &profileId, const std::string isSupportIntelligentScene, const int32_t userId)
 {
+    if (phoneNumber.empty() ||
+        phoneNumber.length() > static_cast<size_t>(STR_MAX_SIZE)) {
+        ANS_LOGE("Invalid phoneNumber.");
+        return ERROR_QUERY_INFO_FAILED;
+    }
     std::string identity = IPCSkeleton::ResetCallingIdentity();
     std::shared_ptr<DataShare::DataShareResultSet> resultSet = nullptr;
     if (userId == SUBSCRIBE_USER_INIT) {
@@ -301,7 +348,17 @@ ErrCode AdvancedDatashareHelper::QueryContactInner(Uri &uri, const std::string &
 ErrCode AdvancedDatashareHelper::QueryContact(Uri &uri, const std::string &phoneNumber, const std::string &policy,
     const std::string &profileId, const std::string isSupportIntelligentScene)
 {
+    if (phoneNumber.empty() || phoneNumber.length() > static_cast<size_t>(STR_MAX_SIZE) ||
+        policy.length() > static_cast<size_t>(STR_MAX_SIZE) ||
+        profileId.length() > static_cast<size_t>(STR_MAX_SIZE)) {
+        ANS_LOGE("Invalid string input length.");
+        return ERROR_QUERY_INFO_FAILED;
+    }
+#ifdef ENABLE_ANS_TELEPHONY_CUST_WRAPPER
     return QueryContactInner(uri, phoneNumber, policy, profileId, isSupportIntelligentScene);
+#else
+    return QueryContactInnerExact(uri, phoneNumber, policy, profileId, isSupportIntelligentScene);
+#endif
 }
 
 ErrCode AdvancedDatashareHelper::QueryContact(Uri &uri, const std::string &phoneNumber, const std::string &policy,
@@ -309,9 +366,13 @@ ErrCode AdvancedDatashareHelper::QueryContact(Uri &uri, const std::string &phone
 {
     if (!OsAccountManagerHelper::GetInstance().CheckUserExists(userId)) {
         ANS_LOGE("Check user exists failed.");
-        return ERR_ANS_GET_ACTIVE_USER_FAILED;
+        return ERR_ANS_INNER_GET_ACTIVE_USER_FAILED;
     }
+#ifdef ENABLE_ANS_TELEPHONY_CUST_WRAPPER
     return QueryContactInner(uri, phoneNumber, policy, profileId, isSupportIntelligentScene, userId);
+#else
+    return QueryContactInnerExact(uri, phoneNumber, policy, profileId, isSupportIntelligentScene, userId);
+#endif
 }
 
 std::shared_ptr<DataShare::DataShareResultSet> AdvancedDatashareHelper::GetContactResultSetInner(Uri &uri,
@@ -339,7 +400,11 @@ std::shared_ptr<DataShare::DataShareResultSet> AdvancedDatashareHelper::GetConta
         DataShare::DataSharePredicates predicates;
         predicates.EqualTo(MODE_ID, profileId);
         predicates.EqualTo(FOCUS_MODE_LIST, focusModeList);
-        SetPhoneNumQueryCondition(predicates, phoneNumber);
+#ifdef  ENABLE_ANS_TELEPHONY_CUST_WRAPPER
+	    SetPhoneNumQueryCondition(predicates, phoneNumber);
+#else
+        SetPhoneNumQueryConditionExact(predicates, phoneNumber);
+#endif
         resultSet = helper->Query(uri, predicates, QUERY_INTELLIGENT_COLUMN_LIST);
     } else {
         helper = CreateContactDataShareHelper(CONTACT_URI);
@@ -351,7 +416,11 @@ std::shared_ptr<DataShare::DataShareResultSet> AdvancedDatashareHelper::GetConta
         DataShare::DataSharePredicates predicates;
         predicates.EqualTo(IS_DELETED, 0);
         predicates.EqualTo(TYPE_ID, TYPE_ID_FIVE);
+#ifdef  ENABLE_ANS_TELEPHONY_CUST_WRAPPER
         SetPhoneNumQueryCondition(predicates, phoneNumber);
+#else
+        SetPhoneNumQueryConditionExact(predicates, phoneNumber);
+#endif
         resultSet = helper->Query(uri, predicates, QUERY_CONTACT_COLUMN_LIST);
     }
     helper->Release();
@@ -380,13 +449,16 @@ bool AdvancedDatashareHelper::dealWithContactResult(std::shared_ptr<DataShare::D
     const std::string &policy)
 {
     bool isNoNeedSilent = false;
-    int32_t columnIndex;
+    int32_t columnIndex = -1;
     int32_t favorite;
     std::string focus_mode_list;
     switch (atoi(policy.c_str())) {
         case ContactPolicy::ALLOW_FAVORITE_CONTACTS:
             do {
-                resultSet->GetColumnIndex(FAVORITE, columnIndex);
+                if (resultSet->GetColumnIndex(FAVORITE, columnIndex) != DataShare::E_OK || columnIndex < 0) {
+                    ANS_LOGE("GetColumnIndex FAVORITE failed.");
+                    break;
+                }
                 resultSet->GetInt(columnIndex, favorite);
                 isNoNeedSilent = favorite == 1;
                 if (isNoNeedSilent) {
@@ -399,16 +471,18 @@ bool AdvancedDatashareHelper::dealWithContactResult(std::shared_ptr<DataShare::D
         case ContactPolicy::FORBID_SPECIFIED_CONTACTS:
             {
                 do {
-                    resultSet->GetColumnIndex(FOCUS_MODE_LIST, columnIndex);
-                    resultSet->GetString(columnIndex, focus_mode_list);
-                    if (focus_mode_list.empty() || focus_mode_list.c_str()[0] == '0') {
-                        isNoNeedSilent = false;
-                    }
-                    if (focus_mode_list.c_str()[0] == '1') {
-                        isNoNeedSilent = true;
+                    if (resultSet->GetColumnIndex(FOCUS_MODE_LIST, columnIndex) != DataShare::E_OK ||
+                        columnIndex < 0) {
+                        ANS_LOGE("GetColumnIndex FOCUS_MODE_LIST failed.");
                         break;
                     }
-                    if (focus_mode_list.c_str()[0] == '2') {
+                    resultSet->GetString(columnIndex, focus_mode_list);
+                    if (focus_mode_list.empty() || focus_mode_list[0] == '0') {
+                        isNoNeedSilent = false;
+                    } else if (focus_mode_list[0] == '1') {
+                        isNoNeedSilent = true;
+                        break;
+                    } else if (focus_mode_list[0] == '2') {
                         isNoNeedSilent = false;
                         break;
                     }
@@ -432,13 +506,27 @@ bool AdvancedDatashareHelper::isRepeatCall(const std::string &phoneNumber)
         IPCSkeleton::SetCallingIdentity(identity);
         return false;
     }
-    bool isRepeat = false;
     DataShare::DataSharePredicates predicates;
     std::vector<std::string> columns;
     Uri uri(CALL_SUBSECTION);
-    predicates.EqualTo(PHONE_NUMBER, phoneNumber);
-    predicates.EqualTo(CALL_DIRECTION, 0);
-    predicates.OrderByDesc(CREATE_TIME);
+    predicates.EqualTo(PHONE_NUMBER, phoneNumber)
+        ->And()
+        ->BeginWrap()
+        ->BeginWrap()
+        ->EqualTo(CALL_DIRECTION, CALL_DIRECTION_OPERATOR_INCOMING)
+        ->And()
+        ->LessThanOrEqualTo(FEATURES, FEATURE_OPERATOR_MAX)
+        ->EndWrap()
+        ->Or()
+        ->BeginWrap()
+        ->EqualTo(CALL_DIRECTION, CALL_DIRECTION_RCS_INCOMING)
+        ->And()
+        ->GreaterThan(FEATURES, FEATURE_OPERATOR_MAX)
+        ->EndWrap()
+        ->EndWrap()
+        ->And()
+        ->GreaterThan(CREATE_TIME, time(NULL) - MAX_TIME_INTERVAL)
+        ->Limit(1, 0);
     columns.push_back(CREATE_TIME);
     auto resultSet = helper->Query(uri, predicates, columns);
     IPCSkeleton::SetCallingIdentity(identity);
@@ -448,20 +536,10 @@ bool AdvancedDatashareHelper::isRepeatCall(const std::string &phoneNumber)
     }
     int rowCount = 0;
     resultSet->GetRowCount(rowCount);
-    if (rowCount > 0) {
-        int32_t callTime = 0;
-        if (resultSet->GoToFirstRow() == 0) {
-            int32_t columnIndex;
-            resultSet->GetColumnIndex(CREATE_TIME, columnIndex);
-            resultSet->GetInt(columnIndex, callTime);
-        }
-        if (time(NULL) - callTime < MAX_TIME_INTERVAL) {
-            isRepeat = true;
-        }
-    }
     resultSet->Close();
     helper->Release();
-    return isRepeat;
+    ANS_LOGI("isRepeatCall: isRepeat = %{public}s", rowCount > 0 ? "true" : "false");
+    return rowCount > 0;
 }
 
 std::string AdvancedDatashareHelper::GetFocusModeEnableUri(const int32_t &userId) const
@@ -496,9 +574,13 @@ std::string AdvancedDatashareHelper::GetFocusModeRepeatCallUri(const int32_t &us
 
 std::string AdvancedDatashareHelper::GetIntelligentData(const std::string &uri, const std::string &key)
 {
+    if (uri.empty() || uri.find("..") != std::string::npos || uri[0] == '/') {
+        ANS_LOGE("Invalid uri for path traversal, function: %{public}s", __FUNCTION__);
+        return "";
+    }
     std::string value;
     int32_t userId = SUBSCRIBE_USER_INIT;
-    if (OsAccountManagerHelper::GetInstance().GetCurrentActiveUserId(userId) != ERR_OK) {
+    if (OsAccountManagerHelper::GetInstance().GetCurrentActiveUserId(userId) != ERR_OK || userId < 0) {
         ANS_LOGD("GetActiveUserId is false");
         return "";
     }
@@ -515,6 +597,14 @@ std::string AdvancedDatashareHelper::GetIntelligentData(const std::string &uri, 
 std::string AdvancedDatashareHelper::GetIntelligentData(
     const std::string &uri, const std::string &key, const int32_t userId)
 {
+    if (userId < 0 || userId > MAX_USER_ID) {
+        ANS_LOGE("Invalid userId: %{public}d, function: %{public}s", userId, __FUNCTION__);
+        return "";
+    }
+    if (uri.empty() || uri.find("..") != std::string::npos || uri[0] == '/') {
+        ANS_LOGE("Invalid uri for path traversal, function: %{public}s", __FUNCTION__);
+        return "";
+    }
     std::string value;
     Uri tempUri(USER_SETTINGS_DATA_SECURE_URI + std::to_string(userId) + uri);
     bool ret = Query(tempUri, key, value);
@@ -523,6 +613,12 @@ std::string AdvancedDatashareHelper::GetIntelligentData(
         return "";
     }
     return value + std::to_string(userId);
+}
+
+void AdvancedDatashareHelper::SetPhoneNumQueryConditionExact(DataShare::DataSharePredicates &predicates,
+    const std::string &phoneNumber)
+{
+    predicates.EqualTo(DETAIL_INFO, phoneNumber);
 }
 
 void AdvancedDatashareHelper::SetPhoneNumQueryCondition(DataShare::DataSharePredicates &predicates,

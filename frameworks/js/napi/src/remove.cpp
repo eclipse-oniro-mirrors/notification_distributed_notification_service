@@ -16,6 +16,7 @@
 #include <optional>
 #include "remove.h"
 #include "ans_inner_errors.h"
+#include "ans_service_errors.h"
 
 namespace OHOS {
 namespace NotificationNapi {
@@ -77,9 +78,18 @@ bool ParseHashcodeTypeParams(
         params.hashcodes = hashcodes;
     } else if (valueType == napi_string) {
         size_t strLen = 0;
-        char str[STR_MAX_SIZE] = {0};
-        NAPI_CALL_BASE(env, napi_get_value_string_utf8(env, argv[PARAM0], str, STR_MAX_SIZE - 1, &strLen), false);
-        params.hashcode = str;
+        NAPI_CALL_BASE(env, napi_get_value_string_utf8(env, argv[PARAM0], nullptr, 0, &strLen), false);
+        if (strLen >= LONG_STR_MAX_SIZE) {
+            ANS_LOGW("hashcode length exceeds limit, truncated.");
+            strLen = LONG_STR_MAX_SIZE - 1;
+        }
+        if (strLen != 0) {
+            std::string str(strLen, '\0');
+            NAPI_CALL_BASE(env, napi_get_value_string_utf8(env, argv[PARAM0], str.data(), strLen + 1, &strLen), false);
+            params.hashcode = str;
+        } else {
+            params.hashcode = "";
+        }
     } else if (valueType == napi_number) {
         int64_t number = 0;
         NAPI_CALL_BASE(env, napi_get_value_int64(env, argv[PARAM0], &number), false);
@@ -138,7 +148,7 @@ bool ParseParameters(const napi_env &env, const napi_callback_info &info, Remove
     NAPI_CALL_BASE(env, napi_get_cb_info(env, info, &argc, argv, &thisVar, NULL), false);
     if (argc < REMOVE_MIN_PARA) {
         ANS_LOGE("Wrong number of arguments.");
-        Common::NapiThrow(env, ERROR_PARAM_INVALID, MANDATORY_PARAMETER_ARE_LEFT_UNSPECIFIED);
+        Common::NapiThrowLegacy(env, ERROR_PARAM_INVALID, MANDATORY_PARAMETER_ARE_LEFT_UNSPECIFIED);
         return false;
     }
     bool isArray = false;
@@ -149,7 +159,7 @@ bool ParseParameters(const napi_env &env, const napi_callback_info &info, Remove
         (valueType != napi_number) && (valueType != napi_boolean) && !isArray) {
         ANS_LOGE("Wrong argument type. String or object expected.");
         std::string msg = "Incorrect parameter types.The type of param must be object or string.";
-        Common::NapiThrow(env, ERROR_PARAM_INVALID, msg);
+        Common::NapiThrowLegacy(env, ERROR_PARAM_INVALID, msg);
         return false;
     }
     if ((valueType == napi_string) || (valueType == napi_number) || (valueType == napi_boolean) || isArray) {
@@ -183,7 +193,7 @@ napi_value ParseParametersByRemoveAll(const napi_env &env, const napi_callback_i
         auto retValue = Common::GetBundleOption(env, argv[PARAM0], bundleandKeyInfo.option);
         if (retValue == nullptr) {
             ANS_LOGE("GetBundleOption failed.");
-            Common::NapiThrow(env, ERROR_PARAM_INVALID, PARAMETER_VERIFICATION_FAILED);
+            Common::NapiThrowLegacy(env, ERROR_PARAM_INVALID, PARAMETER_VERIFICATION_FAILED);
             return nullptr;
         }
         params.bundleAndKeyInfo = bundleandKeyInfo;
@@ -219,7 +229,7 @@ napi_value ParseParameters(
     NAPI_CALL(env, napi_get_cb_info(env, info, &argc, argv, &thisVar, NULL));
     if (argc < REMOVE_GROUP_BY_BUNDLE_MIN_PARA) {
         ANS_LOGE("Error number of arguments.");
-        Common::NapiThrow(env, ERROR_PARAM_INVALID, MANDATORY_PARAMETER_ARE_LEFT_UNSPECIFIED);
+        Common::NapiThrowLegacy(env, ERROR_PARAM_INVALID, MANDATORY_PARAMETER_ARE_LEFT_UNSPECIFIED);
         return nullptr;
     }
 
@@ -228,13 +238,13 @@ napi_value ParseParameters(
     if (valuetype != napi_object) {
         ANS_LOGE("Valuetype is not object.");
         std::string msg = "Incorrect parameter types.The type of param must be object.";
-        Common::NapiThrow(env, ERROR_PARAM_INVALID, msg);
+        Common::NapiThrowLegacy(env, ERROR_PARAM_INVALID, msg);
         return nullptr;
     }
     auto retValue = Common::GetBundleOption(env, argv[PARAM0], params.option);
     if (retValue == nullptr) {
         ANS_LOGE("GetBundleOption failed.");
-        Common::NapiThrow(env, ERROR_PARAM_INVALID, PARAMETER_VERIFICATION_FAILED);
+        Common::NapiThrowLegacy(env, ERROR_PARAM_INVALID, PARAMETER_VERIFICATION_FAILED);
         return nullptr;
     }
 
@@ -243,7 +253,7 @@ napi_value ParseParameters(
     if (valuetype != napi_string && valuetype != napi_number && valuetype != napi_boolean) {
         ANS_LOGE("Error argument type. String number boolean anticipate.");
         std::string msg = "Incorrect parameter types.The type of param must be string or number or boolean.";
-        Common::NapiThrow(env, ERROR_PARAM_INVALID, msg);
+        Common::NapiThrowLegacy(env, ERROR_PARAM_INVALID, msg);
         return nullptr;
     }
     if (valuetype == napi_string) {
@@ -329,9 +339,34 @@ napi_value Remove(napi_env env, napi_callback_info info)
     napi_value resourceName = nullptr;
     napi_create_string_latin1(env, "remove", NAPI_AUTO_LENGTH, &resourceName);
     // Asynchronous function call
-    napi_create_async_work(env, nullptr, resourceName, RemoveExecuteCallback, RemoveCompleteCallback,
-        (void *)removeInfo, &removeInfo->asyncWork);
-    NAPI_CALL(env, napi_queue_async_work_with_qos(env, removeInfo->asyncWork, napi_qos_user_initiated));
+    napi_status status = napi_create_async_work(env, nullptr, resourceName, RemoveExecuteCallback,
+        RemoveCompleteCallback, (void *)removeInfo, &removeInfo->asyncWork);
+    if (status != napi_ok) {
+        ANS_LOGE("Create remove async work failed.");
+        removeInfo->info.errorCode = ERR_ANS_INNER_TASK_ERR;
+        Common::CreateReturnValue(env, removeInfo->info, Common::NapiGetNull(env));
+        bool isCallback = removeInfo->info.isCallback;
+        if (removeInfo->info.callback != nullptr) {
+            napi_delete_reference(env, removeInfo->info.callback);
+        }
+        delete removeInfo;
+        removeInfo = nullptr;
+        return isCallback ? Common::NapiGetNull(env) : promise;
+    }
+    status = napi_queue_async_work_with_qos(env, removeInfo->asyncWork, napi_qos_user_initiated);
+    if (status != napi_ok) {
+        ANS_LOGE("Queue remove async work failed.");
+        removeInfo->info.errorCode = ERR_ANS_INNER_TASK_ERR;
+        Common::CreateReturnValue(env, removeInfo->info, Common::NapiGetNull(env));
+        bool isCallback = removeInfo->info.isCallback;
+        if (removeInfo->info.callback != nullptr) {
+            napi_delete_reference(env, removeInfo->info.callback);
+        }
+        napi_delete_async_work(env, removeInfo->asyncWork);
+        delete removeInfo;
+        removeInfo = nullptr;
+        return isCallback ? Common::NapiGetNull(env) : promise;
+    }
     if (removeInfo->info.isCallback) {
         return Common::NapiGetNull(env);
     } else {
@@ -361,7 +396,7 @@ napi_value RemoveAll(napi_env env, napi_callback_info info)
     napi_value resourceName = nullptr;
     napi_create_string_latin1(env, "removeAll", NAPI_AUTO_LENGTH, &resourceName);
     // Asynchronous function call
-    napi_create_async_work(env,
+    napi_status status = napi_create_async_work(env,
         nullptr,
         resourceName,
         [](napi_env env, void *data) {
@@ -397,8 +432,33 @@ napi_value RemoveAll(napi_env env, napi_callback_info info)
         },
         (void *)asynccallbackinfo,
         &asynccallbackinfo->asyncWork);
+    if (status != napi_ok) {
+        ANS_LOGE("Create removeAll async work failed.");
+        asynccallbackinfo->info.errorCode = ERR_ANS_INNER_TASK_ERR;
+        Common::CreateReturnValue(env, asynccallbackinfo->info, Common::NapiGetNull(env));
+        bool isCallback = asynccallbackinfo->info.isCallback;
+        if (asynccallbackinfo->info.callback != nullptr) {
+            napi_delete_reference(env, asynccallbackinfo->info.callback);
+        }
+        delete asynccallbackinfo;
+        asynccallbackinfo = nullptr;
+        return isCallback ? Common::NapiGetNull(env) : promise;
+    }
 
-    napi_queue_async_work_with_qos(env, asynccallbackinfo->asyncWork, napi_qos_user_initiated);
+    status = napi_queue_async_work_with_qos(env, asynccallbackinfo->asyncWork, napi_qos_user_initiated);
+    if (status != napi_ok) {
+        ANS_LOGE("Queue removeAll async work failed.");
+        asynccallbackinfo->info.errorCode = ERR_ANS_INNER_TASK_ERR;
+        Common::CreateReturnValue(env, asynccallbackinfo->info, Common::NapiGetNull(env));
+        bool isCallback = asynccallbackinfo->info.isCallback;
+        if (asynccallbackinfo->info.callback != nullptr) {
+            napi_delete_reference(env, asynccallbackinfo->info.callback);
+        }
+        napi_delete_async_work(env, asynccallbackinfo->asyncWork);
+        delete asynccallbackinfo;
+        asynccallbackinfo = nullptr;
+        return isCallback ? Common::NapiGetNull(env) : promise;
+    }
 
     if (asynccallbackinfo->info.isCallback) {
         ANS_LOGD("removeAll callback is nullptr.");
@@ -449,7 +509,7 @@ napi_value RemoveGroupByBundle(napi_env env, napi_callback_info info)
     napi_value resourceName = nullptr;
     napi_create_string_latin1(env, "removeGroupByBundle", NAPI_AUTO_LENGTH, &resourceName);
     // Asynchronous function call
-    napi_create_async_work(env,
+    napi_status status = napi_create_async_work(env,
         nullptr,
         resourceName,
         [](napi_env env, void *data) {
@@ -468,8 +528,33 @@ napi_value RemoveGroupByBundle(napi_env env, napi_callback_info info)
         AsyncCompleteCallbackRemoveGroupByBundle,
         (void *)asynccallbackinfo,
         &asynccallbackinfo->asyncWork);
+    if (status != napi_ok) {
+        ANS_LOGE("Create removeGroupByBundle async work failed.");
+        asynccallbackinfo->info.errorCode = ERR_ANS_INNER_TASK_ERR;
+        Common::CreateReturnValue(env, asynccallbackinfo->info, Common::NapiGetNull(env));
+        bool isCallback = asynccallbackinfo->info.isCallback;
+        if (asynccallbackinfo->info.callback != nullptr) {
+            napi_delete_reference(env, asynccallbackinfo->info.callback);
+        }
+        delete asynccallbackinfo;
+        asynccallbackinfo = nullptr;
+        return isCallback ? Common::NapiGetNull(env) : promise;
+    }
 
-    napi_queue_async_work_with_qos(env, asynccallbackinfo->asyncWork, napi_qos_user_initiated);
+    status = napi_queue_async_work_with_qos(env, asynccallbackinfo->asyncWork, napi_qos_user_initiated);
+    if (status != napi_ok) {
+        ANS_LOGE("Queue removeGroupByBundle async work failed.");
+        asynccallbackinfo->info.errorCode = ERR_ANS_INNER_TASK_ERR;
+        Common::CreateReturnValue(env, asynccallbackinfo->info, Common::NapiGetNull(env));
+        bool isCallback = asynccallbackinfo->info.isCallback;
+        if (asynccallbackinfo->info.callback != nullptr) {
+            napi_delete_reference(env, asynccallbackinfo->info.callback);
+        }
+        napi_delete_async_work(env, asynccallbackinfo->asyncWork);
+        delete asynccallbackinfo;
+        asynccallbackinfo = nullptr;
+        return isCallback ? Common::NapiGetNull(env) : promise;
+    }
 
     if (asynccallbackinfo->info.isCallback) {
         ANS_LOGD("removeGroupByBundle callback is nullptr.");

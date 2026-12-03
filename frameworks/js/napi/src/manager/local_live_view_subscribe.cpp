@@ -14,6 +14,7 @@
  */
 
 #include "local_live_view_subscribe.h"
+#include "ans_service_errors.h"
 #include "notification_button_option.h"
 #include "ans_inner_errors.h"
 #include <mutex>
@@ -80,6 +81,10 @@ void UvQueueWorkOnResponse(uv_work_t *work, int status)
     auto retStatus = napi_open_handle_scope(dataWorkerData->env, &scope);
     if (retStatus != napi_ok || scope == nullptr) {
         ANS_LOGE("status: %{public}d", retStatus);
+        delete dataWorkerData;
+        dataWorkerData = nullptr;
+        delete work;
+        work = nullptr;
         return;
     }
 
@@ -97,6 +102,7 @@ void UvQueueWorkOnResponse(uv_work_t *work, int status)
     delete dataWorkerData;
     dataWorkerData = nullptr;
     delete work;
+    work = nullptr;
 }
 
 void LocalLiveViewSubscriberInstance::OnResponse(int32_t notificationId, sptr<NotificationButtonOption> buttonOption)
@@ -213,7 +219,7 @@ napi_value GetNotificationSubscriber(
         if (valuetype != napi_function) {
             ANS_LOGE("Wrong argument type. Function expected.");
             std::string msg = "Incorrect parameter types.The type of param must be function.";
-            Common::NapiThrow(env, ERROR_PARAM_INVALID, msg);
+            Common::NapiThrow(env, ERR_ANS_INNER_INVALID_PARAM, msg);
             return nullptr;
         }
         napi_create_reference(env, onResponse, 1, &result);
@@ -274,7 +280,7 @@ napi_value ParseParameters(const napi_env &env, const napi_callback_info &info,
     NAPI_CALL(env, napi_get_cb_info(env, info, &argc, argv, &thisVar, NULL));
     if (argc < 1) {
         ANS_LOGE("Wrong number of arguments");
-        Common::NapiThrow(env, ERROR_PARAM_INVALID, MANDATORY_PARAMETER_ARE_LEFT_UNSPECIFIED);
+        Common::NapiThrow(env, ERR_ANS_INNER_INVALID_PARAM, MANDATORY_PARAMETER_ARE_LEFT_UNSPECIFIED);
         return nullptr;
     }
 
@@ -285,7 +291,7 @@ napi_value ParseParameters(const napi_env &env, const napi_callback_info &info,
     if (valuetype != napi_object) {
         ANS_LOGE("Wrong argument type for arg0. LocalLiveViewButton object expected.");
         std::string msg = "Incorrect parameter types.The type of param must be LocalLiveViewButton.";
-        Common::NapiThrow(env, ERROR_PARAM_INVALID, msg);
+        Common::NapiThrow(env, ERR_ANS_INNER_INVALID_PARAM, msg);
         return nullptr;
     }
 
@@ -293,19 +299,25 @@ napi_value ParseParameters(const napi_env &env, const napi_callback_info &info,
     if (!HasNotificationSubscriber(env, argv[PARAM0], subscriberInstancesInfo)) {
         if (GetNotificationSubscriber(env, argv[PARAM0], subscriberInstancesInfo) == nullptr) {
             ANS_LOGE("LocalLiveViewButton parse failed");
-            Common::NapiThrow(env, ERROR_PARAM_INVALID, PARAMETER_VERIFICATION_FAILED);
+            Common::NapiThrow(env, ERR_ANS_INNER_INVALID_PARAM, PARAMETER_VERIFICATION_FAILED);
             if (subscriberInstancesInfo.subscriber) {
                 delete subscriberInstancesInfo.subscriber;
                 subscriberInstancesInfo.subscriber = nullptr;
+            }
+            if (subscriberInstancesInfo.ref) {
+                napi_delete_reference(env, subscriberInstancesInfo.ref);
             }
             return nullptr;
         }
         if (!AddSubscriberInstancesInfo(env, subscriberInstancesInfo)) {
             ANS_LOGE("AddSubscriberInstancesInfo add failed");
-            Common::NapiThrow(env, ERROR_PARAM_INVALID, PARAMETER_VERIFICATION_FAILED);
+            Common::NapiThrow(env, ERR_ANS_INNER_INVALID_PARAM, PARAMETER_VERIFICATION_FAILED);
             if (subscriberInstancesInfo.subscriber) {
                 delete subscriberInstancesInfo.subscriber;
                 subscriberInstancesInfo.subscriber = nullptr;
+            }
+            if (subscriberInstancesInfo.ref) {
+                napi_delete_reference(env, subscriberInstancesInfo.ref);
             }
             return nullptr;
         }

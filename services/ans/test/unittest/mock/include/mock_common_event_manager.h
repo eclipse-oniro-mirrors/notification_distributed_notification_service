@@ -16,9 +16,20 @@
 #ifndef BASE_NOTIFICATION_MOCK_COMMON_EVENT_MANAGER_H
 #define BASE_NOTIFICATION_MOCK_COMMON_EVENT_MANAGER_H
 
+#include <cstdint>
+#include <string>
+
+#include "want.h"
+
 namespace OHOS {
 namespace Notification {
 void MockPublishCommonEventResult(bool result);
+void MockSubscribeCommonEventResult(bool result);
+int32_t GetPublishCommonEventCount();
+void ResetPublishCommonEventCount();
+// EventFwk is an alias of AAFwk, which is the namespace want.h declares.
+AAFwk::Want GetLastPublishedWant();
+int32_t GetLastPublishedCode();
 } // Notification
 } // OHOS
 

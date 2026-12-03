@@ -16,6 +16,8 @@
 #include <gtest/gtest.h>
 #include <memory>
 
+#include "ans_const_define.h"
+
 #define private public
 #define protected public
 #include "notification_live_view_content.h"
@@ -364,6 +366,331 @@ HWTEST_F(NotificationLiveViewContentTest, GetExtensionWantAgent_00001, Function 
     liveViewContent.SetExtensionWantAgent(wantAgent);
     auto want = liveViewContent.GetExtensionWantAgent();
     ASSERT_NE(want, nullptr);
+}
+
+/**
+ * @tc.name: ConvertPictureFromJson_00001
+ * @tc.desc: Test ConvertPictureFromJson with pictureArray containing non-string elements (should skip them).
+ * @tc.type: FUNC
+ * @tc.require: issue
+ */
+HWTEST_F(NotificationLiveViewContentTest, ConvertPictureFromJson_00001, Function | SmallTest | Level1)
+{
+    NotificationLiveViewContent liveViewContent;
+    nlohmann::json jsonObject = nlohmann::json{
+        {"pictureMap", {{"key", {1, "valid", true, "end"}}}}};
+    liveViewContent.ConvertPictureFromJson(jsonObject);
+    EXPECT_EQ(liveViewContent.GetPicture().size(), 1);
+}
+
+/**
+ * @tc.name: ConvertPictureFromJson_00002
+ * @tc.desc: Test ConvertPictureFromJson with empty pictureMap.
+ * @tc.type: FUNC
+ * @tc.require: issue
+ */
+HWTEST_F(NotificationLiveViewContentTest, ConvertPictureFromJson_00002, Function | SmallTest | Level1)
+{
+    NotificationLiveViewContent liveViewContent;
+    nlohmann::json jsonObject = nlohmann::json{};
+    liveViewContent.ConvertPictureFromJson(jsonObject);
+    EXPECT_EQ(liveViewContent.GetPicture().size(), 0);
+}
+
+/**
+ * @tc.name: ConvertPictureFromJson_00003
+ * @tc.desc: Test ConvertPictureFromJson with pictureMap value as non-array (should be skipped).
+ * @tc.type: FUNC
+ * @tc.require: issue
+ */
+HWTEST_F(NotificationLiveViewContentTest, ConvertPictureFromJson_00003, Function | SmallTest | Level1)
+{
+    NotificationLiveViewContent liveViewContent;
+    nlohmann::json jsonObject = nlohmann::json{
+        {"pictureMap", {{"key", "not_array"}}}};
+    liveViewContent.ConvertPictureFromJson(jsonObject);
+    EXPECT_EQ(liveViewContent.GetPicture().size(), 0);
+}
+
+/**
+ * @tc.name: ReadFromParcel_InvalidStatus_00001
+ * @tc.desc: Test ReadFromParcel returns false when liveViewStatus is out of range.
+ * @tc.type: FUNC
+ */
+HWTEST_F(NotificationLiveViewContentTest, ReadFromParcel_InvalidStatus_00001, Function | SmallTest | Level1)
+{
+    auto rrc = std::make_shared<NotificationLiveViewContent>();
+    Parcel parcel;
+    parcel.WriteString("title");
+    parcel.WriteString("text");
+    parcel.WriteString("additionalText");
+    parcel.WriteInt32(static_cast<int32_t>(NotificationLiveViewContent::LiveViewStatus::LIVE_VIEW_BUTT));
+    EXPECT_EQ(rrc->ReadFromParcel(parcel), false);
+}
+
+/**
+ * @tc.name: ReadFromParcel_InvalidStatus_00002
+ * @tc.desc: Test ReadFromParcel returns false when liveViewStatus is negative.
+ * @tc.type: FUNC
+ */
+HWTEST_F(NotificationLiveViewContentTest, ReadFromParcel_InvalidStatus_00002, Function | SmallTest | Level1)
+{
+    auto rrc = std::make_shared<NotificationLiveViewContent>();
+    Parcel parcel;
+    parcel.WriteString("title");
+    parcel.WriteString("text");
+    parcel.WriteString("additionalText");
+    parcel.WriteInt32(-1);
+    EXPECT_EQ(rrc->ReadFromParcel(parcel), false);
+}
+
+/**
+ * @tc.name: ReadTrailingFieldsFromParcel_ReadUint32Fail_001
+ * @tc.desc: Test ReadTrailingFieldsFromParcel returns false when ReadUint32(removeState) fails.
+ * @tc.type: FUNC
+ * @tc.require: issue
+ */
+HWTEST_F(NotificationLiveViewContentTest, ReadTrailingFieldsFromParcel_ReadUint32Fail_001,
+    Function | SmallTest | Level1)
+{
+    auto rrc = std::make_shared<NotificationLiveViewContent>();
+    Parcel parcel;
+    EXPECT_EQ(rrc->ReadTrailingFieldsFromParcel(parcel), false);
+}
+
+/**
+ * @tc.name: ReadTrailingFieldsFromParcel_InvalidRemoveState_001
+ * @tc.desc: Test ReadTrailingFieldsFromParcel returns false when removeState exceeds LIVE_VIEW_NO_REMOVE.
+ * @tc.type: FUNC
+ * @tc.require: issue
+ */
+HWTEST_F(NotificationLiveViewContentTest, ReadTrailingFieldsFromParcel_InvalidRemoveState_001,
+    Function | SmallTest | Level1)
+{
+    auto rrc = std::make_shared<NotificationLiveViewContent>();
+    Parcel parcel;
+    parcel.WriteUint32(static_cast<uint32_t>(NotificationLiveViewContent::LiveViewRemoveStatus::LIVE_VIEW_NO_REMOVE) +
+        1);
+    parcel.RewindRead(0);
+    EXPECT_EQ(rrc->ReadTrailingFieldsFromParcel(parcel), false);
+}
+
+/**
+ * @tc.name: ReadTrailingFieldsFromParcel_ReadInt32Fail_001
+ * @tc.desc: Test ReadTrailingFieldsFromParcel returns false when ReadInt32(createPid_) fails.
+ * @tc.type: FUNC
+ * @tc.require: issue
+ */
+HWTEST_F(NotificationLiveViewContentTest, ReadTrailingFieldsFromParcel_ReadInt32Fail_001, Function | SmallTest | Level1)
+{
+    auto rrc = std::make_shared<NotificationLiveViewContent>();
+    Parcel parcel;
+    parcel.WriteUint32(static_cast<uint32_t>(NotificationLiveViewContent::LiveViewRemoveStatus::LIVE_VIEW_NO_REMOVE));
+    parcel.RewindRead(0);
+    EXPECT_EQ(rrc->ReadTrailingFieldsFromParcel(parcel), false);
+}
+
+/**
+ * @tc.name: ReadPictureMapFromParcel_EmptyParcel_001
+ * @tc.desc: Test ReadPictureMapFromParcel returns true when parcel is empty (len reads 0).
+ * @tc.type: FUNC
+ * @tc.require: issue
+ */
+HWTEST_F(NotificationLiveViewContentTest, ReadPictureMapFromParcel_EmptyParcel_001,
+    Function | SmallTest | Level1)
+{
+    auto rrc = std::make_shared<NotificationLiveViewContent>();
+    Parcel parcel;
+    EXPECT_EQ(rrc->ReadPictureMapFromParcel(parcel), true);
+    EXPECT_TRUE(rrc->pictureMap_.empty());
+}
+
+/**
+ * @tc.name: ReadPictureMapFromParcel_TooLarge_001
+ * @tc.desc: Test ReadPictureMapFromParcel returns false when len exceeds MAX_PARCELABLE_VECTOR_NUM.
+ * @tc.type: FUNC
+ * @tc.require: issue
+ */
+HWTEST_F(NotificationLiveViewContentTest, ReadPictureMapFromParcel_TooLarge_001,
+    Function | SmallTest | Level1)
+{
+    auto rrc = std::make_shared<NotificationLiveViewContent>();
+    Parcel parcel;
+    parcel.WriteUint64(static_cast<uint64_t>(MAX_PARCELABLE_VECTOR_NUM) + 1);
+    parcel.RewindRead(0);
+    EXPECT_EQ(rrc->ReadPictureMapFromParcel(parcel), false);
+}
+
+/**
+ * @tc.name: ReadPictureMapFromParcel_VectorReadFail_001
+ * @tc.desc: Test ReadPictureMapFromParcel returns false when pixel map vector read fails.
+ * @tc.type: FUNC
+ * @tc.require: issue
+ */
+HWTEST_F(NotificationLiveViewContentTest, ReadPictureMapFromParcel_VectorReadFail_001,
+    Function | SmallTest | Level1)
+{
+    auto rrc = std::make_shared<NotificationLiveViewContent>();
+    Parcel parcel;
+    parcel.WriteUint64(1);
+    parcel.WriteString("key");
+    parcel.RewindRead(0);
+    EXPECT_EQ(rrc->ReadPictureMapFromParcel(parcel), false);
+}
+
+/**
+ * @tc.name: ReadFromParcel_NullExtensionWantAgent_001
+ * @tc.desc: Test ReadFromParcel returns false when extensionWantAgent flag is true but parcelable is null.
+ * @tc.type: FUNC
+ * @tc.require: issue
+ */
+HWTEST_F(NotificationLiveViewContentTest, ReadFromParcel_NullExtensionWantAgent_001,
+    Function | SmallTest | Level1)
+{
+    auto rrc = std::make_shared<NotificationLiveViewContent>();
+    Parcel parcel;
+    parcel.WriteString("text");
+    parcel.WriteString("title");
+    parcel.WriteString("additionalText");
+    parcel.WriteBool(false);
+    parcel.WriteInt32(0);
+    parcel.WriteInt32(static_cast<int32_t>(NotificationLiveViewContent::LiveViewStatus::LIVE_VIEW_CREATE));
+    parcel.WriteUint32(1);
+    parcel.WriteBool(false);
+    parcel.WriteBool(false);
+    parcel.WriteUint64(0);
+    parcel.WriteBool(true);
+    parcel.RewindRead(0);
+    EXPECT_EQ(rrc->ReadFromParcel(parcel), false);
+}
+
+/**
+ * @tc.name: FromJson_00003
+ * @tc.desc: Test FromJson keeps removeState which exceeds LIVE_VIEW_NO_REMOVE and logs.
+ * @tc.type: FUNC
+ * @tc.require: issue
+ */
+HWTEST_F(NotificationLiveViewContentTest, FromJson_00003, Function | SmallTest | Level1)
+{
+    nlohmann::json jsonObject = nlohmann::json{
+        {"removeState", static_cast<int32_t>(NotificationLiveViewContent::LiveViewRemoveStatus::LIVE_VIEW_NO_REMOVE) +
+            1}};
+    auto *ptr = NotificationLiveViewContent::FromJson(jsonObject);
+    ASSERT_NE(ptr, nullptr);
+    EXPECT_EQ(static_cast<uint32_t>(ptr->GetRemoveOnProcessExitState()),
+        static_cast<uint32_t>(NotificationLiveViewContent::LiveViewRemoveStatus::LIVE_VIEW_NO_REMOVE) + 1);
+    delete ptr;
+}
+
+/**
+ * @tc.name: FromJson_00004
+ * @tc.desc: Test FromJson keeps negative removeState (wraps to uint32 max) and logs.
+ * @tc.type: FUNC
+ * @tc.require: issue
+ */
+HWTEST_F(NotificationLiveViewContentTest, FromJson_00004, Function | SmallTest | Level1)
+{
+    nlohmann::json jsonObject = nlohmann::json{{"removeState", -1}};
+    auto *ptr = NotificationLiveViewContent::FromJson(jsonObject);
+    ASSERT_NE(ptr, nullptr);
+    EXPECT_EQ(static_cast<uint32_t>(ptr->GetRemoveOnProcessExitState()), 0xFFFFFFFFu);
+    delete ptr;
+}
+
+/**
+ * @tc.name: FromJson_00005
+ * @tc.desc: Test FromJson accepts valid removeState.
+ * @tc.type: FUNC
+ * @tc.require: issue
+ */
+HWTEST_F(NotificationLiveViewContentTest, FromJson_00005, Function | SmallTest | Level1)
+{
+    nlohmann::json jsonObject = nlohmann::json{
+        {"removeState", static_cast<int32_t>(NotificationLiveViewContent::LiveViewRemoveStatus::LIVE_VIEW_REMOVE)}};
+    auto *ptr = NotificationLiveViewContent::FromJson(jsonObject);
+    ASSERT_NE(ptr, nullptr);
+    EXPECT_EQ(ptr->GetRemoveOnProcessExitState(),
+        NotificationLiveViewContent::LiveViewRemoveStatus::LIVE_VIEW_REMOVE);
+    delete ptr;
+}
+
+/**
+ * @tc.name: FromJson_00006
+ * @tc.desc: Test FromJson logs but keeps status which is out of the valid range.
+ * @tc.type: FUNC
+ * @tc.require: issue
+ */
+HWTEST_F(NotificationLiveViewContentTest, FromJson_00006, Function | SmallTest | Level1)
+{
+    nlohmann::json jsonObject = nlohmann::json{
+        {"status", static_cast<int32_t>(NotificationLiveViewContent::LiveViewStatus::LIVE_VIEW_PENDING_END) + 1}};
+    auto *ptr = NotificationLiveViewContent::FromJson(jsonObject);
+    ASSERT_NE(ptr, nullptr);
+    EXPECT_EQ(static_cast<int32_t>(ptr->GetLiveViewStatus()),
+        static_cast<int32_t>(NotificationLiveViewContent::LiveViewStatus::LIVE_VIEW_PENDING_END) + 1);
+    delete ptr;
+}
+
+/**
+ * @tc.name: FromJson_00007
+ * @tc.desc: Test FromJson logs but keeps negative status (stored via enum cast).
+ * @tc.type: FUNC
+ * @tc.require: issue
+ */
+HWTEST_F(NotificationLiveViewContentTest, FromJson_00007, Function | SmallTest | Level1)
+{
+    nlohmann::json jsonObject = nlohmann::json{{"status", -1}};
+    auto *ptr = NotificationLiveViewContent::FromJson(jsonObject);
+    ASSERT_NE(ptr, nullptr);
+    EXPECT_EQ(static_cast<int32_t>(ptr->GetLiveViewStatus()), -1);
+    delete ptr;
+}
+
+/**
+ * @tc.name: FromJson_00008
+ * @tc.desc: Test FromJson accepts status within the valid range.
+ * @tc.type: FUNC
+ * @tc.require: issue
+ */
+HWTEST_F(NotificationLiveViewContentTest, FromJson_00008, Function | SmallTest | Level1)
+{
+    nlohmann::json jsonObject = nlohmann::json{
+        {"status", static_cast<int32_t>(NotificationLiveViewContent::LiveViewStatus::LIVE_VIEW_FULL_UPDATE)}};
+    auto *ptr = NotificationLiveViewContent::FromJson(jsonObject);
+    ASSERT_NE(ptr, nullptr);
+    EXPECT_EQ(ptr->GetLiveViewStatus(), NotificationLiveViewContent::LiveViewStatus::LIVE_VIEW_FULL_UPDATE);
+    delete ptr;
+}
+
+/**
+ * @tc.name: FromJson_00009
+ * @tc.desc: Test FromJson logs but truncates version which exceeds uint32_t range.
+ * @tc.type: FUNC
+ * @tc.require: issue
+ */
+HWTEST_F(NotificationLiveViewContentTest, FromJson_00009, Function | SmallTest | Level1)
+{
+    nlohmann::json jsonObject = nlohmann::json{{"version", 4294967296LL}};
+    auto *ptr = NotificationLiveViewContent::FromJson(jsonObject);
+    ASSERT_NE(ptr, nullptr);
+    // Out-of-range version is logged, then narrowed when stored.
+    EXPECT_EQ(ptr->GetVersion(), 0);
+    delete ptr;
+}
+
+/**
+ * @tc.name: FromJson_00010
+ * @tc.desc: Test FromJson accepts version within uint32_t range.
+ * @tc.type: FUNC
+ * @tc.require: issue
+ */
+HWTEST_F(NotificationLiveViewContentTest, FromJson_00010, Function | SmallTest | Level1)
+{
+    nlohmann::json jsonObject = nlohmann::json{{"version", 1}};
+    auto *ptr = NotificationLiveViewContent::FromJson(jsonObject);
+    ASSERT_NE(ptr, nullptr);
+    EXPECT_EQ(ptr->GetVersion(), 1);
+    delete ptr;
 }
 }
 }

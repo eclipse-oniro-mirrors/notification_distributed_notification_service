@@ -16,7 +16,7 @@
 #include "advanced_notification_service.h"
 
 #include "access_token_helper.h"
-#include "ans_inner_errors.h"
+#include "ans_service_errors.h"
 #include "ans_log_wrapper.h"
 #include "ans_trace_wrapper.h"
 #include "ans_permission_def.h"
@@ -26,9 +26,6 @@
 #include "os_account_manager_helper.h"
 #include "system_sound_helper.h"
 
-namespace {
-static const uint64_t DEL_TASK_DELAY = 5 * 1000;
-}
 namespace OHOS {
 namespace Notification {
 ErrCode AdvancedNotificationService::SetRingtoneInfoByBundle(const sptr<NotificationBundleOption> &bundle,
@@ -37,30 +34,42 @@ ErrCode AdvancedNotificationService::SetRingtoneInfoByBundle(const sptr<Notifica
     bool isSubSystem = AccessTokenHelper::VerifyNativeToken(IPCSkeleton::GetCallingTokenID());
     if (!isSubSystem && !AccessTokenHelper::IsSystemApp()) {
         ANS_LOGE("Not system app or SA!");
-        return ERR_ANS_NON_SYSTEM_APP;
+        return ERR_ANS_INNER_NON_SYSTEM_APP;
     }
 
     if (!AccessTokenHelper::CheckPermission(OHOS_PERMISSION_NOTIFICATION_CONTROLLER)) {
         ANS_LOGE("Not have OHOS_PERMISSION_NOTIFICATION_CONTROLLER Permission!");
-        return ERR_ANS_PERMISSION_DENIED;
+        return ERR_ANS_INNER_PERMISSION_DENIED;
     }
 
     if (ringtoneInfo == nullptr ||
         ringtoneInfo->GetRingtoneType() < NotificationConstant::RingtoneType::RINGTONE_TYPE_SYSTEM ||
         ringtoneInfo->GetRingtoneType() >= NotificationConstant::RingtoneType::RINGTONE_TYPE_BUTT) {
         ANS_LOGE("Invalid bundle name.");
-        return ERR_ANS_INVALID_PARAM;
+        return ERR_ANS_INNER_INVALID_PARAM;
     }
 
     if (bundle->GetBundleName().empty()) {
         ANS_LOGE("Invalid bundle name.");
-        return ERR_ANS_INVALID_PARAM;
+        return ERR_ANS_INNER_INVALID_PARAM;
     }
 
     sptr<NotificationBundleOption> bundleOption = GenerateValidBundleOption(bundle);
     if (bundleOption == nullptr) {
         ANS_LOGE("Bundle is null.");
-        return ERR_ANS_INVALID_BUNDLE_OPTION;
+        return ERR_ANS_INNER_INVALID_BUNDLE_OPTION;
+    }
+
+    sptr<NotificationRingtoneInfo> savedRingtoneInfo = new (std::nothrow) NotificationRingtoneInfo();
+    bool hasSaved = savedRingtoneInfo != nullptr && (NotificationPreferences::GetInstance()->GetRingtoneInfoByBundle(
+        bundleOption, savedRingtoneInfo) == ERR_OK);
+    if (hasSaved &&
+        savedRingtoneInfo->GetRingtoneType() == ringtoneInfo->GetRingtoneType() &&
+        savedRingtoneInfo->GetRingtoneTitle() == ringtoneInfo->GetRingtoneTitle() &&
+        savedRingtoneInfo->GetRingtoneFileName() == ringtoneInfo->GetRingtoneFileName() &&
+        savedRingtoneInfo->GetRingtoneUri() == ringtoneInfo->GetRingtoneUri()) {
+        ANS_LOGI("Same ringtone info, skip set. bundle: %{public}s", bundleOption->GetBundleName().c_str());
+        return ERR_OK;
     }
 
     NotificationPreferences::GetInstance()->RemoveRingtoneInfoByBundle(bundleOption);
@@ -68,7 +77,11 @@ ErrCode AdvancedNotificationService::SetRingtoneInfoByBundle(const sptr<Notifica
     ReportRingtoneChanged(
         bundleOption, ringtoneInfo, NotificationConstant::RingtoneReportType::RINGTONE_UPDATE);
 
-    return NotificationPreferences::GetInstance()->SetRingtoneInfoByBundle(bundleOption, ringtoneInfo);
+    ErrCode result = NotificationPreferences::GetInstance()->SetRingtoneInfoByBundle(bundleOption, ringtoneInfo);
+    ANS_LOGI("SetRingtoneInfoByBundle end. ringtoneType: %{public}d, uri: %{public}s, result: %{public}d",
+        static_cast<int32_t>(ringtoneInfo->GetRingtoneType()),
+        StringAnonymous(ringtoneInfo->GetRingtoneUri()).c_str(), result);
+    return result;
 }
 
 ErrCode AdvancedNotificationService::GetRingtoneInfoByBundle(const sptr<NotificationBundleOption> &bundle,
@@ -77,23 +90,23 @@ ErrCode AdvancedNotificationService::GetRingtoneInfoByBundle(const sptr<Notifica
     bool isSubSystem = AccessTokenHelper::VerifyNativeToken(IPCSkeleton::GetCallingTokenID());
     if (!isSubSystem && !AccessTokenHelper::IsSystemApp()) {
         ANS_LOGE("Not system app or SA!");
-        return ERR_ANS_NON_SYSTEM_APP;
+        return ERR_ANS_INNER_NON_SYSTEM_APP;
     }
 
     if (!AccessTokenHelper::CheckPermission(OHOS_PERMISSION_NOTIFICATION_CONTROLLER)) {
         ANS_LOGE("Not have OHOS_PERMISSION_NOTIFICATION_CONTROLLER Permission!");
-        return ERR_ANS_PERMISSION_DENIED;
+        return ERR_ANS_INNER_PERMISSION_DENIED;
     }
 
     if (bundle->GetBundleName().empty()) {
         ANS_LOGE("Invalid bundle name.");
-        return ERR_ANS_INVALID_PARAM;
+        return ERR_ANS_INNER_INVALID_PARAM;
     }
 
     sptr<NotificationBundleOption> bundleOption = GenerateValidBundleOption(bundle);
     if (bundleOption == nullptr) {
         ANS_LOGE("Bundle is null.");
-        return ERR_ANS_INVALID_BUNDLE_OPTION;
+        return ERR_ANS_INNER_INVALID_BUNDLE_OPTION;
     }
 
     ClearOverTimeRingToneInfo();
@@ -108,7 +121,7 @@ void AdvancedNotificationService::ClearRingtoneByApplication(int32_t userId,
         ANS_LOGE("Empty queue %{public}d %{public}zu.", userId, cloneRingtoneInfos.size());
         return;
     }
-    notificationSvrQueue_.Submit(std::bind([&, userId, cloneRingtoneInfos]() {
+    notificationSvrQueue_.Submit([userId, cloneRingtoneInfos]() {
         std::unordered_map<std::string, std::string> bundlesMap;
         if (NotificationPreferences::GetInstance()->InitBundlesInfo(userId, bundlesMap) != ERR_OK) {
             return;
@@ -123,7 +136,7 @@ void AdvancedNotificationService::ClearRingtoneByApplication(int32_t userId,
             if (savedInfo->GetRingtoneType() == NotificationConstant::RingtoneType::RINGTONE_TYPE_LOCAL ||
                 savedInfo->GetRingtoneType() == NotificationConstant::RingtoneType::RINGTONE_TYPE_ONLINE) {
                 ANS_LOGI("Get application %{public}s %{public}s.", item.second.c_str(),
-                    savedInfo->GetRingtoneUri().c_str());
+                    StringAnonymous(savedInfo->GetRingtoneUri()).c_str());
                 uris.insert(savedInfo->GetRingtoneUri());
             }
         }
@@ -144,8 +157,7 @@ void AdvancedNotificationService::ClearRingtoneByApplication(int32_t userId,
             delRingtoneInfos.push_back(item);
         }
         SystemSoundHelper::GetInstance()->RemoveCustomizedTones(delRingtoneInfos);
-    }),
-        DEL_TASK_DELAY, "delRingtone");
+    });
 }
 
 void AdvancedNotificationService::ClearOverTimeRingToneInfo()
@@ -155,10 +167,10 @@ void AdvancedNotificationService::ClearOverTimeRingToneInfo()
     if (cloneTime != 0 && cloneTime < curTime && (curTime - cloneTime) >=
         NotificationConstant::MAX_CLONE_TIME) {
         ANS_LOGI("Start clear overtime ringinfo.");
-        notificationSvrQueue_.Submit(std::bind([&]() {
+        notificationSvrQueue_.Submit([this]() {
             int32_t userId = -1;
             if (OsAccountManagerHelper::GetInstance().GetCurrentActiveUserId(userId) != ERR_OK) {
-                ANS_LOGE("Failed to get active user id!");
+                ANS_LOGE("Failed to get active user id, function: %{public}s", __FUNCTION__);
                 return;
             }
             std::vector<NotificationRingtoneInfo> cloneRingtoneInfos;
@@ -173,8 +185,7 @@ void AdvancedNotificationService::ClearOverTimeRingToneInfo()
             ClearRingtoneByApplication(ZERO_USERID, cloneRingtoneInfos);
             NotificationPreferences::GetInstance()->SetCloneTimeStamp(userId, 0);
             ANS_LOGI("Clear overtime ringinfo %{public}d", userId);
-        }),
-            DEL_TASK_DELAY, "ringtone");
+        });
     }
 }
 }  // namespace Notification

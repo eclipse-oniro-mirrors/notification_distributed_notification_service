@@ -42,6 +42,7 @@ const ERROR_OK = 0;
 const ERROR_PARAM_INVALID = 401;
 const ERROR_INTERNAL_ERROR = 160001;
 const MAX_USER_ID = 10736;
+const MAX_BUNDLE_OPTIONS_NUM = 1000;
 
 const rejectInternalError: BusinessError<string> = {code: ERROR_INTERNAL_ERROR, data: "Internal error."};
 const callbackInternalError: BusinessError = {code: ERROR_INTERNAL_ERROR, data: undefined};
@@ -191,6 +192,11 @@ export default namespace notificationManager {
         ENABLE = 2
     }
 
+    export enum NotificationType {
+        NOTIFICATION = 0,
+        PRIORITY_NOTIFICATION = 1
+    }
+
     export interface DistributedBundleEnableInfo {
         bundleName: string;
         uid: int;
@@ -244,6 +250,7 @@ export default namespace notificationManager {
         callback?: AsyncCallback<Array<NotificationRequest>>): Promise<Array<NotificationRequest>>;
     export native function nativeGetActiveNotificationByFilter(filter: NotificationFilter,
         callback?: AsyncCallback<NotificationRequest|null>): Promise<NotificationRequest|null>;
+    export native function nativeGetActiveNotification(hashCode: string): Promise<NotificationRequest|null>;
     export native function nativeAddDoNotDisturbProfile(templates: Array<DoNotDisturbProfile>,
         callback?: AsyncCallback<void>): Promise<void>;
     export native function nativeAddDoNotDisturbProfileByUserId(templates: Array<DoNotDisturbProfile>, userId : int,
@@ -263,9 +270,13 @@ export default namespace notificationManager {
 
     export native function nativeGetSlotFlagsByBundle(bundle: BundleOption,
         callback?: AsyncCallback<long>): Promise<long>;
+    export native function nativeGetSlotFlagsByBundleWithType(bundle: BundleOption,
+        notificationType: NotificationType, callback?: AsyncCallback<long>): Promise<long>;
 
     export native function nativeSetSlotFlagsByBundle(bundle: BundleOption, slotFlags: long,
         callback?: AsyncCallback<void>): Promise<void>;
+    export native function nativeSetSlotFlagsByBundleWithType(bundle: BundleOption, slotFlags: long,
+        notificationType: NotificationType, callback?: AsyncCallback<void>): Promise<void>;
     export native function nativeGetSlotsByBundle(bundle: BundleOption,
         callback?: AsyncCallback<Array<NotificationSlot>>): Promise<Array<NotificationSlot>>;
     export native function nativeGetSlotByBundle(bundle: BundleOption, type: SlotType,
@@ -273,6 +284,9 @@ export default namespace notificationManager {
 
     export native function nativeIsNotificationSlotEnabled(bundle: BundleOption, type: SlotType,
         callback?: AsyncCallback<boolean>): Promise<boolean>;
+    export native function nativeIsNotificationSlotEnabledByBundles(
+        bundles: Array<BundleOption>, type: SlotType,
+        callback?: AsyncCallback<Map<BundleOption, boolean>>): Promise<Map<BundleOption, boolean>>;
     export native function nativeSetNotificationEnableSlot(bundle: BundleOption, type: SlotType, enable: boolean,
         callback?: AsyncCallback<void>): Promise<void>;
     export native function nativeSetNotificationEnableSlotWithForce(enableSlotParameter: EnableSlotParameter,
@@ -430,6 +444,12 @@ export default namespace notificationManager {
     export native function nativeSetPriorityStrategyByBundles(strategies: Map<BundleOption, long>): Promise<void>;
     export native function nativeGetPriorityStrategyByBundles(bundles: Array<BundleOption>): Promise<Map<BundleOption, long>>;
     export native function nativeGetNotificationStatisticsByBundle(bundles: Array<BundleOption>): Promise<Array<NotificationStatistics>>;
+    export native function nativeSetNotificationSnooze(hashCode: string, delayTime: long): Promise<void>;
+    export native function nativeSetNotificationSwitch(
+        switchName: string, switchState: boolean, userId: int): Promise<void>;
+    export native function nativeGetNotificationSwitch(
+        switchName: string, userId: int): Promise<SwitchState>;
+    export native function nativeGetNotificationSwitchLimitedBundles(userId: int): Promise<Map<string, boolean>>;
 
     function isInvalidParameter(doNotDisturbDate: DoNotDisturbDate): BusinessError
     {
@@ -1043,12 +1063,7 @@ export default namespace notificationManager {
             throw error;
         }
         let result: Promise<void>;
-        try {
-            result = nativeSetNotificationEnable(bundle, enable, undefined);
-        } catch (err) {
-            let error: BusinessError = err as BusinessError;
-            throw error;
-        }
+        result = nativeSetNotificationEnable(bundle, enable, undefined);
         return result;
     }
 
@@ -1061,12 +1076,7 @@ export default namespace notificationManager {
         if (callback == null) {
             throw errorParamInvalid;
         }
-        try {
-            nativeSetNotificationEnable(bundle, enable, callback);
-        } catch (err) {
-            let error: BusinessError = err as BusinessError;
-            throw error;
-        }
+        nativeSetNotificationEnable(bundle, enable, callback);
     }
 
     export function isNotificationEnabled(bundleOption: BundleOption, callback: AsyncCallback<boolean>): void
@@ -1078,12 +1088,7 @@ export default namespace notificationManager {
         if (callback == null) {
             throw errorParamInvalid;
         }
-        try {
-            nativeIsNotificationEnabledWithBundleOption(bundleOption, callback);
-        } catch (err) {
-            let error: BusinessError = err as BusinessError;
-            throw error;
-        }
+        nativeIsNotificationEnabledWithBundleOption(bundleOption, callback);
     }
 
     export function isNotificationEnabled(bundleOption: BundleOption): Promise<boolean>
@@ -1093,12 +1098,7 @@ export default namespace notificationManager {
             throw error;
         }
         let result: Promise<boolean>;
-        try {
-            result = nativeIsNotificationEnabledWithBundleOption(bundleOption, undefined);
-        } catch (err) {
-            let error: BusinessError = err as BusinessError;
-            throw error;
-        }
+        result = nativeIsNotificationEnabledWithBundleOption(bundleOption, undefined);
         return result;
     }
 
@@ -1107,23 +1107,13 @@ export default namespace notificationManager {
         if (callback == null) {
             throw errorParamInvalid;
         }
-        try {
-            nativeIsNotificationEnabledWithId(userId, callback);
-        } catch (err) {
-            let error: BusinessError = err as BusinessError;
-            throw error;
-        }
+        nativeIsNotificationEnabledWithId(userId, callback);
     }
 
     export function isNotificationEnabled(userId: int): Promise<boolean>
     {
         let result: Promise<boolean>;
-        try {
-            result = nativeIsNotificationEnabledWithId(userId, undefined);
-        } catch (err) {
-            let error: BusinessError = err as BusinessError;
-            throw error;
-        }
+        result = nativeIsNotificationEnabledWithId(userId, undefined);
         return result;
     }
 
@@ -1132,23 +1122,13 @@ export default namespace notificationManager {
         if (callback == null) {
             throw errorParamInvalid;
         }
-        try {
-            nativeIsNotificationEnabled(callback);
-        } catch (err) {
-            let error: BusinessError = err as BusinessError;
-            throw error;
-        }
+        nativeIsNotificationEnabled(callback);
     }
 
     export function isNotificationEnabled(): Promise<boolean>
     {
         let result: Promise<boolean>;
-        try {
-            result = nativeIsNotificationEnabled(undefined);
-        } catch (err) {
-            let error: BusinessError = err as BusinessError;
-            throw error;
-        }
+        result = nativeIsNotificationEnabled(undefined);
         return result;
     }
 
@@ -1258,6 +1238,16 @@ export default namespace notificationManager {
         }
     }
 
+    export function isNotificationSlotEnabledByBundles(
+        bundles: Array<BundleOption>, type: SlotType): Promise<Map<BundleOption, boolean>> {
+        if (!bundles || bundles.length == 0 || bundles.length > MAX_BUNDLE_OPTIONS_NUM) {
+            throw errorParamInvalid;
+        }
+        let result: Promise<Map<BundleOption, boolean>>;
+        result = nativeIsNotificationSlotEnabledByBundles(bundles, type, undefined);
+        return result;
+    }
+
     export function getSlotsByBundle(bundle: BundleOption, callback: AsyncCallback<Array<NotificationSlot>>): void
     {
         let error: BusinessError = isInvalidParameter(bundle);
@@ -1306,6 +1296,22 @@ export default namespace notificationManager {
         return result;
     }
 
+    export function setSlotFlagsByBundle(bundle: BundleOption, slotFlags: long,
+        notificationType: NotificationType): Promise<void> {
+        let error: BusinessError = isInvalidParameter(bundle);
+        if (error.code !== ERROR_OK) {
+            throw error;
+        }
+        let result: Promise<void>;
+        try {
+            result = nativeSetSlotFlagsByBundleWithType(bundle, slotFlags, notificationType, undefined);
+        } catch (err) {
+            let error: BusinessError = err as BusinessError;
+            throw error;
+        }
+        return result;
+    }
+
     export function getSlotFlagsByBundle(bundle: BundleOption): Promise<long> {
         let error: BusinessError = isInvalidParameter(bundle);
         if (error.code !== ERROR_OK) {
@@ -1314,6 +1320,22 @@ export default namespace notificationManager {
         let result: Promise<long>;
         try {
             result = nativeGetSlotFlagsByBundle(bundle, undefined);
+        } catch (err) {
+            let error: BusinessError = err as BusinessError;
+            throw error;
+        }
+        return result;
+    }
+
+    export function getSlotFlagsByBundle(bundle: BundleOption,
+        notificationType: NotificationType): Promise<long> {
+        let error: BusinessError = isInvalidParameter(bundle);
+        if (error.code !== ERROR_OK) {
+            throw error;
+        }
+        let result: Promise<long>;
+        try {
+            result = nativeGetSlotFlagsByBundleWithType(bundle, notificationType, undefined);
         } catch (err) {
             let error: BusinessError = err as BusinessError;
             throw error;
@@ -1553,12 +1575,7 @@ export default namespace notificationManager {
         if (callback == null) {
             throw errorParamInvalid;
         }
-        try {
-            nativeDisplayBadge(bundle, enable, callback);
-        } catch (err) {
-            let error: BusinessError = err as BusinessError;
-            throw error;
-        }
+        nativeDisplayBadge(bundle, enable, callback);
     }
 
     export function displayBadge(bundle: BundleOption, enable: boolean): Promise<void> {
@@ -1567,12 +1584,7 @@ export default namespace notificationManager {
             throw error;
         }
         let result: Promise<void>;
-        try {
-            result = nativeDisplayBadge(bundle, enable, undefined);
-        } catch (err) {
-            let error: BusinessError = err as BusinessError;
-            throw error;
-        }
+        result = nativeDisplayBadge(bundle, enable, undefined);
         return result;
     }
 
@@ -1581,12 +1593,7 @@ export default namespace notificationManager {
         if (error.code !== ERROR_OK) {
             throw error;
         }
-        try {
-            nativeIsBadgeDisplayed(bundle, callback);
-        } catch (err) {
-            let error: BusinessError = err as BusinessError;
-            throw error;
-        }
+        nativeIsBadgeDisplayed(bundle, callback);
     }
 
     export function isBadgeDisplayed(bundle: BundleOption): Promise<boolean> {
@@ -1595,12 +1602,7 @@ export default namespace notificationManager {
             throw error;
         }
         let result: Promise<boolean>;
-        try {
-            result = nativeIsBadgeDisplayed(bundle, undefined);
-        } catch (err) {
-            let error: BusinessError = err as BusinessError;
-            throw error;
-        }
+        result = nativeIsBadgeDisplayed(bundle, undefined);
         return result;
     }
 
@@ -1787,20 +1789,20 @@ export default namespace notificationManager {
                     message: 'unknown error'
                 };
                 let p = callback(checkInfo);
-                waitForCompletion(
-                    async () => {
-                        await p.then(
-                            (e: Any): void => {
-                                result = e as notificationManager.NotificationCheckResult;
-                            }, (error: Error): void => {
-                                let err: BusinessError = error as BusinessError;
-                                result = {
-                                    code: err.code as int,
-                                    message: err.message
-                                };
-                            }
-                        );
-                    }
+                waitForCompletion(	 
+                    async () => {	 
+                        await p.then(	 
+                            (e: Any): void => {	 
+                                result = e as notificationManager.NotificationCheckResult;	 
+                            }, (error: Error): void => {	 
+                                let err: BusinessError = error as BusinessError;	 
+                                result = {	 
+                                    code: err.code as int,	 
+                                    message: err.message 
+                                }; 
+                            } 
+                        ); 
+                    } 
                 )
                 return result;
             };
@@ -1850,24 +1852,14 @@ export default namespace notificationManager {
     export function getAllNotificationEnabledBundles(): Promise<Array<BundleOption>>
     {
         let result: Promise<Array<BundleOption>>;
-        try {
-            result = nativeGetAllNotificationEnabledBundles(undefined);
-        } catch (err) {
-            let error: BusinessError = err as BusinessError;
-            throw error;
-        }
+        result = nativeGetAllNotificationEnabledBundles(undefined);
         return result;
     }
 
     export function getAllNotificationEnabledBundles(userId : int): Promise<Array<BundleOption>>
     {
         let result: Promise<Array<BundleOption>>;
-        try {
-            result = nativeGetAllNotificationEnabledBundlesByUserId(userId, undefined);
-        } catch (err) {
-            let error: BusinessError = err as BusinessError;
-            throw error;
-        }
+        result = nativeGetAllNotificationEnabledBundlesByUserId(userId, undefined);
         return result;
     }
 
@@ -1878,12 +1870,7 @@ export default namespace notificationManager {
 
     export function getBadgeNumber(): Promise<long> {
         let result: Promise<long>;
-        try {
-            result = nativeGetBadgeNumber(undefined);
-        } catch (err) {
-            let error: BusinessError = err as BusinessError;
-            throw error;
-        }
+        result = nativeGetBadgeNumber(undefined);
         return result;
     }
 
@@ -1919,22 +1906,12 @@ export default namespace notificationManager {
         if (callback == null) {
            throw errorParamInvalid;
         }
-        try {
-            nativeSetBadgeNumber(badgeNumber, callback);
-        } catch (err) {
-            let error: BusinessError = err as BusinessError;
-            throw error;
-        }
+        nativeSetBadgeNumber(badgeNumber, callback);
     }
 
     export function setBadgeNumber(badgeNumber: int): Promise<void> {
         let result: Promise<void>;
-        try {
-            result = nativeSetBadgeNumber(badgeNumber, undefined);
-        } catch (err) {
-            let error: BusinessError = err as BusinessError;
-            throw error;
-        }
+        result = nativeSetBadgeNumber(badgeNumber, undefined);
         return result;
     }
 
@@ -1945,12 +1922,7 @@ export default namespace notificationManager {
             throw error;
         }
         let result: Promise<void>;
-        try {
-            result = nativeSetBadgeNumberByBundle(bundle, badgeNumber, undefined);
-        } catch (err) {
-            let error: BusinessError = err as BusinessError;
-            throw error;
-        }
+        result = nativeSetBadgeNumberByBundle(bundle, badgeNumber, undefined);
         return result;
     }
 
@@ -1980,6 +1952,21 @@ export default namespace notificationManager {
         let result: Promise<NotificationRequest|null>;
         try {
             result = nativeGetActiveNotificationByFilter(filter, undefined);
+        } catch (err) {
+            let error: BusinessError = err as BusinessError;
+            throw error;
+        }
+        return result;
+    }
+
+    export function getActiveNotification(hashCode: string): Promise<NotificationRequest|null>
+    {
+        if (hashCode === '') {
+            throw errorParamInvalid;
+        }
+        let result: Promise<NotificationRequest|null>;
+        try {
+            result = nativeGetActiveNotification(hashCode);
         } catch (err) {
             let error: BusinessError = err as BusinessError;
             throw error;
@@ -2514,12 +2501,7 @@ export default namespace notificationManager {
             }
         });
         let result: Promise<void>;
-        try {
-            result = nativedisableNotificationFeature(disabled, bundleList, undefined);
-        } catch (err) {
-            let error: BusinessError = err as BusinessError;
-            throw error;
-        }
+        result = nativedisableNotificationFeature(disabled, bundleList, undefined);
         return result;
     }
 
@@ -2664,34 +2646,19 @@ export default namespace notificationManager {
         if (callback == null) {
             throw errorParamInvalid;
         }
-        try {
-            nativeSetSyncNotificationEnabledWithoutApp(userId, enable, callback);
-        } catch (err) {
-            let error: BusinessError = err as BusinessError;
-            callback(error, undefined);
-        }
+        nativeSetSyncNotificationEnabledWithoutApp(userId, enable, callback);
     }
 
     export function setSyncNotificationEnabledWithoutApp(userId: int, enable: boolean): Promise<void>
     {
         let result: Promise<void>;
-        try {
-            result = nativeSetSyncNotificationEnabledWithoutApp(userId, enable, undefined);
-        } catch (err) {
-            let error: BusinessError = err as BusinessError;
-            return Promise.reject(error);
-        }
+        result = nativeSetSyncNotificationEnabledWithoutApp(userId, enable, undefined);
         return result;
     }
 
     export function getSyncNotificationEnabledWithoutApp(userId: int): Promise<boolean> {
         let result: Promise<boolean>;
-        try {
-            result = nativeGetSyncNotificationEnabledWithoutApp(userId, undefined);
-        } catch (err) {
-            let error: BusinessError = err as BusinessError;
-            return Promise.reject(error);
-        }
+        result = nativeGetSyncNotificationEnabledWithoutApp(userId, undefined);
         return result;
     }
 
@@ -2700,12 +2667,7 @@ export default namespace notificationManager {
         if (callback == null) {
             throw errorParamInvalid;
         }
-        try {
-            nativeGetSyncNotificationEnabledWithoutApp(userId, callback);
-        } catch (err) {
-            let error: BusinessError = err as BusinessError;
-            callback(error, undefined);
-        }
+        nativeGetSyncNotificationEnabledWithoutApp(userId, callback);
     }
 
     export function getNotificationSetting(): Promise<NotificationSetting> {
@@ -2870,12 +2832,7 @@ export default namespace notificationManager {
             throw errorParamInvalid;
         }
         let result: Promise<void>;
-        try {
-            result = nativeDisableNotificationFeatureWithId(disabled, bundleList, userId, undefined);
-        } catch (err) {
-            let error: BusinessError = err as BusinessError;
-            throw error;
-        }
+        result = nativeDisableNotificationFeatureWithId(disabled, bundleList, userId, undefined);
         return result;
     }
 
@@ -3049,12 +3006,7 @@ export default namespace notificationManager {
             throw errorParamInvalid;
         }
         let result: Promise<void>;
-        try {
-            result = nativeSetBadgeDisplayStatusByBundles(badges, undefined);
-        } catch (err) {
-            let error: BusinessError = err as BusinessError;
-            throw error;
-        }
+        result = nativeSetBadgeDisplayStatusByBundles(badges, undefined);
         return result;
     }
 
@@ -3063,12 +3015,7 @@ export default namespace notificationManager {
             throw errorParamInvalid;
         }
         let result: Promise<Map<BundleOption, boolean>>;
-        try {
-            result = nativeGetBadgeDisplayStatusByBundles(bundles, undefined);
-        } catch (err) {
-            let error: BusinessError = err as BusinessError;
-            throw error;
-        }
+        result = nativeGetBadgeDisplayStatusByBundles(bundles, undefined);
         return result;
     }
 
@@ -3155,20 +3102,68 @@ export default namespace notificationManager {
         lastTime: long;
         recentCount: int;
     }
-     	 
+
     class NotificationStatisticsInner implements NotificationStatistics {
         public bundle: BundleOption = { bundle: '' };
         public lastTime: long = 0;
         public recentCount: int = 0;
     }
-     	 
+
     export function getNotificationStatisticsByBundle(bundles: BundleOption[]): Promise<NotificationStatistics[]> {
         if (!bundles || bundles.length == 0) {
             throw errorParamInvalid;
         }
         let result: Promise<Array<NotificationStatistics>>;
+        result = nativeGetNotificationStatisticsByBundle(bundles);
+        return result;
+    }
+
+    export function snoozeNotification(hashCode: string, delayTime: long): Promise<void> {
+        if (hashCode == null || hashCode?.length === 0) {
+            throw errorParamInvalid;
+        }
+        if (delayTime <= 0 || delayTime > 24 * 3600) {
+            throw errorParamInvalid;
+        }
+        let result: Promise<void>;
         try {
-            result = nativeGetNotificationStatisticsByBundle(bundles);
+            result = nativeSetNotificationSnooze(hashCode, delayTime);
+        } catch (err) {
+            let error: BusinessError = err as BusinessError;
+            throw error;
+        }
+        return result;
+    }
+
+    export function setNotificationSwitch(switchName: string, switchState: boolean, userId: int): Promise<void>
+    {
+        let result: Promise<void>;
+        try {
+            result = nativeSetNotificationSwitch(switchName, switchState, userId);
+        } catch (err) {
+            let error: BusinessError = err as BusinessError;
+            throw error;
+        }
+        return result;
+    }
+
+    export function getNotificationSwitch(switchName: string, userId: int): Promise<SwitchState>
+    {
+        let result: Promise<SwitchState>;
+        try {
+            result = nativeGetNotificationSwitch(switchName, userId);
+        } catch (err) {
+            let error: BusinessError = err as BusinessError;
+            throw error;
+        }
+        return result;
+    }
+
+    export function getNotificationSwitchLimitedBundles(userId: int): Promise<Map<string, boolean>>
+    {
+        let result: Promise<Map<string, boolean>>;
+        try {
+            result = nativeGetNotificationSwitchLimitedBundles(userId);
         } catch (err) {
             let error: BusinessError = err as BusinessError;
             throw error;

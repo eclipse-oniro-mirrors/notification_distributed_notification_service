@@ -35,13 +35,12 @@ ohos_unittest("advanced_notification_extension_subscription_test") {
     "../mock/include",
     "${services_path}/ans/include",
     "${services_path}/ans/include/utils/",
-    "${services_path}/infrastructure/external_adapter/ffrt/include",
+    "${services_path}/infrastructure/interfaces",
   ]
   version_script = "../libans_test.map"
 
   sources = [
     "${test_path}/mock/mock_tokenid_kit.cpp",
-    "advanced_notification_extension_subscription_test.cpp",
     "../mock/mock_accesstoken_kit.cpp",
     "../mock/mock_bluetooth.cpp",
     "../mock/mock_bundle_mgr.cpp",
@@ -51,6 +50,7 @@ ohos_unittest("advanced_notification_extension_subscription_test") {
     "../mock/mock_os_account_manager.cpp",
     "../mock/mock_push_callback_stub.cpp",
     "../mock/mock_time_service_client.cpp",
+    "advanced_notification_extension_subscription_test.cpp",
   ]
 
   defines = []
@@ -60,7 +60,7 @@ ohos_unittest("advanced_notification_extension_subscription_test") {
 
   deps = [
     "${frameworks_module_ans_path}:ans_innerkits",
-    "${services_path}/ans:ans_service_sources",
+    "${services_path}/ans:ans_service_sources_test",
     "${services_path}/infrastructure:ans_base",
   ]
 
@@ -75,9 +75,11 @@ ohos_unittest("advanced_notification_extension_subscription_test") {
   }
 
   external_deps = [
+    "ability_runtime:dataobs_manager",
     "ability_base:configuration",
     "ability_base:zuri",
     "access_token:libaccesstoken_sdk",
+    "bluetooth:btframework",
     "bundle_framework:appexecfwk_base",
     "bundle_framework:appexecfwk_core",
     "c_utils:utils",
@@ -86,11 +88,12 @@ ohos_unittest("advanced_notification_extension_subscription_test") {
     "ffrt:libffrt",
     "hilog:libhilog",
     "ipc:ipc_core",
+    "image_framework:image_native",
     "kv_store:distributeddata_inner",
     "os_account:os_account_innerkits",
     "relational_store:native_rdb",
     "time_service:time_client",
-    "bluetooth:btframework",
+    "ability_runtime:wantagent_innerkits"
   ]
 
   subsystem_name = "${subsystem_name}"

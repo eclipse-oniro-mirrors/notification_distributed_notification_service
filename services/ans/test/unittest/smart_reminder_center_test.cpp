@@ -15,6 +15,7 @@
 
 #ifdef NOTIFICATION_SMART_REMINDER_SUPPORTED
 #include "gtest/gtest.h"
+#include "singleton.h"
 #define private public
 #define protected public
 #include "notification_preferences.h"
@@ -22,10 +23,17 @@
 #include "distributed_device_data_service.h"
 #include "ans_inner_errors.h"
 #include "ans_ut_constant.h"
+#include "iremote_broker.h"
 #include "notification_subscriber_manager.h"
 #include "mock_bundle_manager_helper.h"
 #undef private
 #undef protected
+#include "notification_live_view_content.h"
+#include "notification_long_text_content.h"
+#include "notification_content.h"
+#include "bool_wrapper.h"
+#include "int_wrapper.h"
+#include "want_params.h"
 
 using namespace testing::ext;
 namespace OHOS {
@@ -38,7 +46,16 @@ public:
     ~SmartReminderCenterTest()
     {}
     static void SetUpTestCas(void) {};
-    static void TearDownTestCase(void) {};
+    static void TearDownTestCase(void)
+    {
+        constexpr int sleepMs = 1000;
+        std::this_thread::sleep_for(std::chrono::milliseconds(sleepMs));
+        BrokerRegistration &registration = BrokerRegistration::Get();
+        std::lock_guard<std::mutex> lockGuard(registration.creatorMutex_);
+        registration.isUnloading = true;
+        registration.objects_.clear();
+        registration.creators_.clear();
+    }
     void SetUp();
     void TearDown() {};
 public:
@@ -111,6 +128,63 @@ HWTEST_F(SmartReminderCenterTest, IsCollaborationAllowed_00001, Function | Small
     ASSERT_TRUE(res);
 
     request->SetForceDistributed(false);
+    res = smartReminderCenter_->IsCollaborationAllowed(request);
+    ASSERT_TRUE(res);
+}
+
+/**
+ * @tc.name: IsCollaborationAllowed_SharedThirdpartyLiveView_00002
+ * @tc.desc: Test IsCollaborationAllowed returns false when request is a shared thirdparty live view.
+ * @tc.type: FUNC
+ */
+HWTEST_F(SmartReminderCenterTest, IsCollaborationAllowed_SharedThirdpartyLiveView_00002, Function | SmallTest | Level1)
+{
+    sptr<NotificationRequest> request(new NotificationRequest(1));
+    request->SetSlotType(NotificationConstant::SlotType::LIVE_VIEW);
+    auto liveContent = std::make_shared<NotificationLiveViewContent>();
+    auto content = std::make_shared<NotificationContent>(liveContent);
+    request->SetContent(content);
+    auto extendInfo = std::make_shared<AAFwk::WantParams>();
+    extendInfo->SetParam("isShared", AAFwk::Integer::Box(1));
+    request->SetExtendInfo(extendInfo);
+    EXPECT_TRUE(request->IsSharedThirdpartyLiveView());
+
+    auto res = smartReminderCenter_->IsCollaborationAllowed(request);
+    ASSERT_FALSE(res);
+}
+
+/**
+ * @tc.name: IsCollaborationAllowed_NotSharedLiveView_00003
+ * @tc.desc: Test IsCollaborationAllowed continues when live view is not shared (non-system-app allowed).
+ * @tc.type: FUNC
+ */
+HWTEST_F(SmartReminderCenterTest, IsCollaborationAllowed_NotSharedLiveView_00003, Function | SmallTest | Level1)
+{
+    sptr<NotificationRequest> request(new NotificationRequest(1));
+    request->SetSlotType(NotificationConstant::SlotType::LIVE_VIEW);
+    auto liveContent = std::make_shared<NotificationLiveViewContent>();
+    auto content = std::make_shared<NotificationContent>(liveContent);
+    request->SetContent(content);
+    EXPECT_FALSE(request->IsSharedThirdpartyLiveView());
+    EXPECT_FALSE(request->IsSystemApp());
+
+    auto res = smartReminderCenter_->IsCollaborationAllowed(request);
+    ASSERT_TRUE(res);
+}
+
+/**
+ * @tc.name: IsCollaborationAllowed_00004
+ * @tc.desc: Test IsCollaborationAllowed returns false when exam mode is on.
+ * @tc.type: FUNC
+ */
+HWTEST_F(SmartReminderCenterTest, IsCollaborationAllowed_00004, Function | SmallTest | Level1)
+{
+    sptr<NotificationRequest> request(new NotificationRequest(1));
+    NotificationPreferences::GetInstance()->SetExamStatus(true);
+    auto res = smartReminderCenter_->IsCollaborationAllowed(request);
+    ASSERT_FALSE(res);
+
+    NotificationPreferences::GetInstance()->SetExamStatus(false);
     res = smartReminderCenter_->IsCollaborationAllowed(request);
     ASSERT_TRUE(res);
 }
@@ -915,6 +989,7 @@ HWTEST_F(SmartReminderCenterTest, CheckHealthWhiteList_200, Function | SmallTest
  */
 HWTEST_F(SmartReminderCenterTest, CheckHealthWhiteList_300, Function | SmallTest | Level1)
 {
+    NotificationPreferences::GetInstance()->SetKvToDb("HEALTH_BUNDLE_WHITE_LIST", "", -1);
     std::string deviceType = NotificationConstant::WEARABLE_DEVICE_TYPE;;
     sptr<NotificationRequest> request = new NotificationRequest();
     request->SetSlotType(NotificationConstant::SlotType::LIVE_VIEW);
@@ -1121,6 +1196,33 @@ HWTEST_F(SmartReminderCenterTest, GetCollaborationBundleInfo_100, Function | Sma
         appInfo, bundleResourceInfo);
     ASSERT_FALSE(result);
     MockBundleManager::MockBundleInterfaceResult(0);
+}
+
+/**
+ * @tc.name: GetReminderAffecteds_900
+ * @tc.desc: Test GetReminderAffecteds with non local live view content
+ * @tc.type: FUNC
+ */
+HWTEST_F(SmartReminderCenterTest, GetReminderAffecteds_900, Function | SmallTest | Level1)
+{
+    map<string, vector<shared_ptr<ReminderAffected>>> reminderFilterDevice{};
+    sptr<NotificationRequest> request(new NotificationRequest(1));
+    auto longTextContent = std::make_shared<NotificationLongTextContent>("longText");
+    auto content = std::make_shared<NotificationContent>(longTextContent);
+    request->SetContent(content);
+    request->SetSlotType(NotificationConstant::SlotType::SOCIAL_COMMUNICATION);
+    auto affected = std::make_shared<ReminderAffected>();
+    affected->status_ = "0111";
+    std::string slotType = to_string(static_cast<int32_t>(NotificationConstant::SlotType::SOCIAL_COMMUNICATION));
+    std::string contentKey = slotType + "#" +
+        to_string(static_cast<int32_t>(NotificationContent::Type::LONG_TEXT));
+    reminderFilterDevice[contentKey] = { affected };
+    vector<shared_ptr<ReminderAffected>> reminderAffecteds;
+
+    smartReminderCenter_->GetReminderAffecteds(reminderFilterDevice, request, reminderAffecteds);
+
+    ASSERT_EQ(reminderAffecteds.size(), 1);
+    ASSERT_EQ(reminderAffecteds[0]->status_, "0111");
 }
 }   //namespace Notification
 }   //namespace OHOS

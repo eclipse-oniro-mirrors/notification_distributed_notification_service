@@ -19,13 +19,13 @@
 
 #include "ans_const_define.h"
 #include "ans_inner_errors.h"
+#include "ans_service_errors.h"
 #include "ans_log_wrapper.h"
 #include "access_token_helper.h"
 #include "ans_permission_def.h"
 #include "bundle_manager_helper.h"
 #include "errors.h"
 #include "ipc_skeleton.h"
-#include "notification_constant.h"
 #include "os_account_manager_helper.h"
 #include "notification_preferences.h"
 #include "notification_analytics_util.h"
@@ -47,14 +47,14 @@ inline std::string GetClientBundleNameByUid(int32_t callingUid)
 
 inline std::string __attribute__((weak)) GetClientBundleName()
 {
-    int32_t callingUid = IPCSkeleton::GetCallingUid();
+    int32_t callingUid = IPCSkeleton::GetCallingAppUid();
     return GetClientBundleNameByUid(callingUid);
 }
 
 inline int32_t CheckUserIdParams(const int userId)
 {
     if (userId != SUBSCRIBE_USER_INIT && !OsAccountManagerHelper::GetInstance().CheckUserExists(userId)) {
-        return ERROR_USER_NOT_EXIST;
+        return ERR_ANS_INNER_USER_NOT_EXIST;
     }
     return ERR_OK;
 }
@@ -92,12 +92,12 @@ inline AnsStatus CheckPictureSize(const sptr<NotificationRequest> &request)
     }
 
     if (request->CheckImageOverSizeForPixelMap(request->GetLittleIcon(), MAX_ICON_SIZE)) {
-        return AnsStatus(ERR_ANS_ICON_OVER_SIZE, "Check little image size failed.",
+        return AnsStatus(ERR_ANS_INNER_ICON_OVER_SIZE, "Check little image size failed.",
             EventSceneId::SCENE_1, EventBranchId::BRANCH_1);
     }
 
     if (request->CheckImageOverSizeForPixelMap(request->GetOverlayIcon(), MAX_ICON_SIZE)) {
-        return AnsStatus(ERR_ANS_ICON_OVER_SIZE, "Check overlay size failed.",
+        return AnsStatus(ERR_ANS_INNER_ICON_OVER_SIZE, "Check overlay size failed.",
             EventSceneId::SCENE_1, EventBranchId::BRANCH_1);
     }
 
@@ -116,7 +116,7 @@ inline OHOS::Notification::HaMetaMessage AddInformationInMessage(
     message += "reason:" + std::to_string(reason) + ".";
 
     std::string bundleName;
-    int32_t callingUid = IPCSkeleton::GetCallingUid();
+    int32_t callingUid = IPCSkeleton::GetCallingAppUid();
     message += "uid:" + std::to_string(callingUid) + ".";
     bundleName = GetClientBundleNameByUid(callingUid);
 

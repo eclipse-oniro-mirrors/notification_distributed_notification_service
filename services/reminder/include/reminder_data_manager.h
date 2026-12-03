@@ -234,7 +234,17 @@ public:
      * @param want Which contains the given reminder.
      */
     void SnoozeReminder(const OHOS::EventFwk::Want &want);
-
+    
+    /**
+    * @brief Refresh the application's forms via the form manager service when a reminder button is clicked.
+    *        Builds a want internally that carries reminderId and buttonType, then asks FMS asynchronously
+    *        (an ffrt task, never blocking the calling thread) to refresh all forms of the bundle via the
+    *        FRS independent render process, without starting the main process.
+    * @param reminder The reminder whose bundle forms should be refreshed.
+    * @param buttonType The action button type (CLOSE / SNOOZE).
+     */
+    void RefreshFormsByReminder(const sptr<ReminderRequest> &reminder,
+        ReminderRequest::ActionButtonType buttonType);
     /**
      * Starts the recent reminder timing.
      */
@@ -348,6 +358,17 @@ private:
         int32_t totalCount {0};
         // Whether to play custom ringtones.
         bool isAlerting {false};
+        bool checkIsShowing {true};
+        // Whether need to play sound.
+        bool isPlaySound {false};
+        // Whether it is triggerred as system time changed by user.
+        bool isSysTimeChanged {false};
+        // Whether need to close default sound.
+        bool isCloseDefaultSound {false};
+        // Whether need to slience show notification.
+        bool isSlienceNotification {false};
+        // Whether need to update delivery time.
+        bool isUpdateDeliveryTime {true};
     };
 
     static std::shared_ptr<ffrt::queue> serviceQueue_;
@@ -474,7 +495,7 @@ private:
     sptr<ReminderRequest> GetRecentReminder();
 
     void HandleImmediatelyShow(std::vector<sptr<ReminderRequest>>& showImmediately, ShowLimit& limits,
-        const bool isSysTimeChanged, const bool isSlienceNotification, size_t index = 0);
+        size_t index = 0);
     void HandleExtensionReminder(std::vector<sptr<ReminderRequest>> &extensionReminders, const int8_t type);
 
     /**
@@ -538,10 +559,13 @@ private:
     void PlaySoundAndVibrationLocked(const sptr<ReminderRequest>& reminder);
     void StopSoundAndVibrationLocked(const sptr<ReminderRequest>& reminder);
     void SetAlertingReminder(const sptr<ReminderRequest>& reminder);
+    bool ParseWhiteListAndMatch(const std::string& listInfo, const int32_t uid, const std::string& bundleName);
+    bool IsInDoNotDisturbMode(const int32_t userId, const int32_t uid, const std::string& bundleName);
     // sound
     std::string GetFullPath(const std::string& path);
     void SetPlayerParam(const sptr<ReminderRequest> reminder);
-    bool CheckSoundConfig(const sptr<ReminderRequest> reminder, const uint32_t slotFlag);
+    bool CheckSoundConfig(const bool isInDoNotDisturbMode, const int32_t isSilentEnabled, const uint32_t slotFlag,
+        const bool isBundleForbidden);
     int32_t ConvertRingChannel(ReminderRequest::RingChannel channel);
 
     /**
@@ -557,7 +581,9 @@ private:
 
     // vibration
     void StartVibration();
-    bool CheckVibrationConfig(const uint32_t slotFlag);
+    bool GetSettingsData(const int32_t userId);
+    bool CheckVibrationConfig(const int32_t userId, const bool isInDoNotDisturbMode,
+        const int32_t isSilentEnabled, const uint32_t slotFlag, const bool isBundleForbidden);
 
     /**
      * Remove from showed reminder vector.
@@ -606,13 +632,11 @@ private:
      * @brief Show the reminder on SystemUI.
      *
      * @param reminder Indicates the reminder to show.
-     * @param isPlaySound Indicates whether need to play sound.
-     * @param isSysTimeChanged Indicates whether it is triggerred as system time changed by user.
-     * @param isCloseDefaultSound Indicates whether need to close default sound.
-     * @param isSlienceNotification Indicates whether need to slience show notification.
+     * @param limits Indicates the show limit and behavior flags, including whether need to play sound,
+     *               whether it is triggerred as system time changed by user, whether need to close
+     *               default sound and whether need to slience show notification.
      */
-    void ShowReminder(const sptr<ReminderRequest>& reminder, const bool isPlaySound,
-        const bool isSysTimeChanged, const bool isCloseDefaultSound, const bool isSlienceNotification);
+    void ShowReminder(const sptr<ReminderRequest>& reminder, const ShowLimit& limits);
     void SlienceNotification(const bool isCloseDefaultSound, const bool isSlienceNotification,
         NotificationRequest& notification);
 
@@ -779,7 +803,7 @@ private:
     /**
      * Max number of reminders limit for one application.
      */
-    static constexpr int16_t MAX_NUM_REMINDER_LIMIT_APP = 30;
+    static constexpr int16_t MAX_NUM_REMINDER_LIMIT_APP = 64;
 
     bool isReminderAgentReady_ = false;
 
@@ -824,7 +848,6 @@ private:
     std::shared_ptr<Media::Player> soundPlayer_;
     std::shared_ptr<Media::SystemSoundManager> systemSoundClient_;
     std::shared_ptr<Global::Resource::ResourceManager> soundResource_;
-    std::shared_ptr<Global::Resource::ResourceManager> vibrationResource_;
     int32_t soundFd_ {-1};
     int32_t vibrationFd_ {-1};
     int64_t vibrationFileSize_ {-1};

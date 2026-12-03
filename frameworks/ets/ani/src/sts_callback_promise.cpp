@@ -26,18 +26,22 @@ void PaddingCallbackPromiseInfo(ani_env *env, ani_ref &callback, CallbackPromise
         info.callback = callback;
         info.isCallback = true;
     } else {
-        ani_resolver resolve = nullptr;
-        env->Promise_New(&resolve, &promise);
-        info.resolve = resolve;
         info.isCallback = false;
+        ani_resolver resolve = nullptr;
+        ani_status status = env->Promise_New(&resolve, &promise);
+        if (status != ANI_OK) {
+            ANS_LOGE("Promise_New failed, status: %{public}d", status);
+            return;
+        }
+        info.resolve = resolve;
     }
 }
 
 void CreateReturnData(ani_env *env, const CallbackPromiseInfo &info)
 {
-    ANS_LOGD("start, errorCode=%{public}d", info.returnCode);
-    int32_t errorCode = info.returnCode == ERR_OK ? ERR_OK : GetExternalCode(info.returnCode);
-    
+    ANS_LOGD("start, errorCode=%{public}u", info.returnCode);
+    int32_t errorCode = info.returnCode;
+
     if (info.isCallback) {
         SetCallback(env, info.callback, errorCode, info.result);
     } else {
@@ -52,9 +56,12 @@ std::vector<ani_ref> GetCallBackData(
     ani_object data = (result == nullptr) ? GetNullObject(env) : result;
     std::vector<ani_ref> args;
     if (errorCode != ERR_OK) {
-        ani_object errorObj = CreateError(env, errorCode, FindAnsErrMsg(errorCode));
+        ani_object errorObj = CreateError(env, errorCode);
         ani_ref undefRef;
-        env->GetUndefined(&undefRef);
+        ani_status status = env->GetUndefined(&undefRef);
+        if (status != ANI_OK) {
+            ANS_LOGE("GetUndefined failed, status: %{public}d", status);
+        }
         args.push_back(errorObj);
         args.push_back(undefRef);
     } else {
@@ -81,19 +88,65 @@ void SetCallback(ani_env *env, const ani_ref &callback, const int32_t &errorCode
 
 void SetPromise(ani_env *env, const ani_resolver &resolver, const int32_t &errorCode, const ani_object &result)
 {
-    ANS_LOGD("start");
+    if (errorCode == ERR_OK) {
+        AniPromiseResolve(env, resolver, result);
+    } else {
+        AniPromiseReject(env, resolver, errorCode);
+    }
+}
+
+void AniPromiseReject(ani_env *env, const ani_resolver &resolver, const int32_t &errorCode)
+{
+    ani_status status = ANI_OK;
+    ani_object errorObj = CreateError(env, errorCode);
+    status = env->PromiseResolver_Reject(resolver, static_cast<ani_error>(errorObj));
+    if (ANI_OK != status) {
+        ANS_LOGE("AniPromiseReject failed,status = %{public}d", status);
+    }
+}
+
+void AniPromiseResolve(ani_env *env, const ani_resolver &resolver, const ani_object &result)
+{
     ani_object data = (result == nullptr) ? GetNullObject(env) : result;
     ani_status status = ANI_OK;
-    if (errorCode == ERR_OK) {
-        status = env->PromiseResolver_Resolve(resolver, data);
-    } else {
-        ani_object errorObj = CreateError(env, errorCode, FindAnsErrMsg(errorCode));
-        status = env->PromiseResolver_Reject(resolver, static_cast<ani_error>(errorObj));
-    }
+    status = env->PromiseResolver_Resolve(resolver, data);
     if (ANI_OK != status) {
-        ANS_LOGE("SetPromise failed,status = %{public}d", status);
+        ANS_LOGE("AniPromiseResolve failed,status = %{public}d", status);
     }
-    ANS_LOGD("end");
+}
+
+ani_object AniGetPromiseWithReject(ani_env *env, const int32_t errorCode)
+{
+    ani_object promise = nullptr;
+    ani_resolver resolve = nullptr;
+    ani_status status = env->Promise_New(&resolve, &promise);
+    if (status != ANI_OK) {
+        ANS_LOGE("Promise_New failed, status: %{public}d", status);
+        return nullptr;
+    }
+    AniPromiseReject(env, resolve, errorCode);
+    return promise;
+}
+
+ani_object AniJumpCbError(ani_env *env, const ani_object &callback, const int32_t errorCode)
+{
+    if (env == nullptr) {
+        ANS_LOGE("AniJumpCbError failed, env is null");
+        return nullptr;
+    }
+    if (callback == nullptr) {
+        return AniGetPromiseWithReject(env, errorCode);
+    }
+    ani_boolean isUndefined;
+    if (env->Reference_IsUndefined(callback, &isUndefined) != ANI_OK) {
+        ANS_LOGE("AniJumpCbError Reference_IsUndefined failed");
+        return nullptr;
+    }
+    if (isUndefined == ANI_TRUE) {
+        return AniGetPromiseWithReject(env, errorCode);
+    }
+    SetCallback(env, callback, errorCode, nullptr);
+    return GetNullObject(env);
 }
 } // namespace NotificationSts
 } // OHOS

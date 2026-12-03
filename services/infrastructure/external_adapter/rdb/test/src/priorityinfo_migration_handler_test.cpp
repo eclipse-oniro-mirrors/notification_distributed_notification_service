@@ -301,4 +301,108 @@ HWTEST_F(PriorityInfoMigrationHandlerTest, GetHandlerName_100, Function | SmallT
     std::string name = handler.GetHandlerName();
     EXPECT_EQ(name, "PriorityInfoMigrationHandler");
 }
+
+/**
+ * @tc.name: OnUpgradeFailure_100
+ * @tc.desc: Verify OnUpgradeFailure returns an error when table enumeration fails (QuerySql null).
+ * @tc.type: FUNC
+ */
+HWTEST_F(PriorityInfoMigrationHandlerTest, OnUpgradeFailure_100, Function | SmallTest | Level1)
+{
+    PriorityInfoMigrationHandler handler;
+    MockRdbStore rdbStore;
+    SetMockQuerySqlResults({nullptr});
+    EXPECT_EQ(handler.OnUpgradeFailure(rdbStore), NativeRdb::E_ERROR);
+}
+
+/**
+ * @tc.name: OnUpgradeFailure_200
+ * @tc.desc: Verify OnUpgradeFailure returns an error when table enumeration fails (GoToFirstRow fails).
+ * @tc.type: FUNC
+ */
+HWTEST_F(PriorityInfoMigrationHandlerTest, OnUpgradeFailure_200, Function | SmallTest | Level1)
+{
+    PriorityInfoMigrationHandler handler;
+    MockRdbStore rdbStore;
+    auto mockResultSet = std::make_shared<MockAbsSharedResultSet>();
+    SetMockQuerySqlResults({mockResultSet});
+    SetMockGoToFirstRowErrCodes({NativeRdb::E_ERROR});
+    EXPECT_EQ(handler.OnUpgradeFailure(rdbStore), NativeRdb::E_ERROR);
+}
+
+/**
+ * @tc.name: OnUpgradeFailure_300
+ * @tc.desc: Verify OnUpgradeFailure deletes KV table rows and returns E_OK on success.
+ * @tc.type: FUNC
+ */
+HWTEST_F(PriorityInfoMigrationHandlerTest, OnUpgradeFailure_300, Function | SmallTest | Level1)
+{
+    PriorityInfoMigrationHandler handler;
+    MockRdbStore rdbStore;
+    auto mockResultSet = std::make_shared<MockAbsSharedResultSet>();
+    SetMockQuerySqlResults({mockResultSet});
+    SetMockGoToFirstRowErrCodes({NativeRdb::E_OK});
+    SetMockGetStringValuesAndErrCodes(
+        {"notification_statistics_100", "notification_table"},
+        {NativeRdb::E_OK, NativeRdb::E_OK});
+    SetMockGoToNextRowErrCodes({NativeRdb::E_OK, NativeRdb::E_ERROR});
+    SetMockDeleteErrCodes({NativeRdb::E_OK});
+    EXPECT_EQ(handler.OnUpgradeFailure(rdbStore), NativeRdb::E_OK);
+    EXPECT_EQ(GetMockDeleteExecuteTimes(), 1);
+}
+
+/**
+ * @tc.name: OnUpgradeFailure_400
+ * @tc.desc: Verify OnUpgradeFailure rolls back and returns the error when Delete fails on a table.
+ * @tc.type: FUNC
+ */
+HWTEST_F(PriorityInfoMigrationHandlerTest, OnUpgradeFailure_400, Function | SmallTest | Level1)
+{
+    PriorityInfoMigrationHandler handler;
+    MockRdbStore rdbStore;
+    auto mockResultSet = std::make_shared<MockAbsSharedResultSet>();
+    SetMockQuerySqlResults({mockResultSet});
+    SetMockGoToFirstRowErrCodes({NativeRdb::E_OK});
+    SetMockGetStringValuesAndErrCodes({"notification_table"}, {NativeRdb::E_OK});
+    SetMockGoToNextRowErrCodes({NativeRdb::E_ERROR});
+    SetMockDeleteErrCodes({NativeRdb::E_ERROR});
+    EXPECT_EQ(handler.OnUpgradeFailure(rdbStore), NativeRdb::E_ERROR);
+}
+
+/**
+ * @tc.name: OnUpgradeFailure_500
+ * @tc.desc: Verify OnUpgradeFailure returns the error when BeginTransaction fails.
+ * @tc.type: FUNC
+ */
+HWTEST_F(PriorityInfoMigrationHandlerTest, OnUpgradeFailure_500, Function | SmallTest | Level1)
+{
+    PriorityInfoMigrationHandler handler;
+    MockRdbStore rdbStore;
+    auto mockResultSet = std::make_shared<MockAbsSharedResultSet>();
+    SetMockQuerySqlResults({mockResultSet});
+    SetMockGoToFirstRowErrCodes({NativeRdb::E_OK});
+    SetMockGetStringValuesAndErrCodes({"notification_table"}, {NativeRdb::E_OK});
+    SetMockGoToNextRowErrCodes({NativeRdb::E_ERROR});
+    SetMockBeginTransactionErrCodes({NativeRdb::E_ERROR});
+    EXPECT_EQ(handler.OnUpgradeFailure(rdbStore), NativeRdb::E_ERROR);
+}
+
+/**
+ * @tc.name: OnUpgradeFailure_600
+ * @tc.desc: Verify OnUpgradeFailure rolls back and returns the error when Commit fails.
+ * @tc.type: FUNC
+ */
+HWTEST_F(PriorityInfoMigrationHandlerTest, OnUpgradeFailure_600, Function | SmallTest | Level1)
+{
+    PriorityInfoMigrationHandler handler;
+    MockRdbStore rdbStore;
+    auto mockResultSet = std::make_shared<MockAbsSharedResultSet>();
+    SetMockQuerySqlResults({mockResultSet});
+    SetMockGoToFirstRowErrCodes({NativeRdb::E_OK});
+    SetMockGetStringValuesAndErrCodes({"notification_table"}, {NativeRdb::E_OK});
+    SetMockGoToNextRowErrCodes({NativeRdb::E_ERROR});
+    SetMockDeleteErrCodes({NativeRdb::E_OK});
+    SetMockCommitErrCodes({NativeRdb::E_ERROR});
+    EXPECT_EQ(handler.OnUpgradeFailure(rdbStore), NativeRdb::E_ERROR);
+}
 } // namespace OHOS::Notification::Infra
