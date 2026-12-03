@@ -262,13 +262,3 @@ group("unittest") {
     ":reminder_test",
   ]
 }
-
-group("unittest") {
-  testonly = true
-  deps = [
-    ":reminder_agent_idl_test",
-    ":reminder_request_branch_test",
-    ":reminder_request_test",
-    ":reminder_test",
-  ]
-}

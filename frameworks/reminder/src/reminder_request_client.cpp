@@ -30,6 +30,9 @@ static constexpr int32_t REMINDER_AGENT_SERVICE_ID = 3204;
 ReminderRequestClient::ReminderRequestClient()
 {
     deathRecipient_ = new (std::nothrow) DeathRecipient(*this);
+    if (deathRecipient_ == nullptr) {
+        ANSR_LOGE("Failed to create DeathRecipient.");
+    }
 }
 
 ReminderRequestClient::~ReminderRequestClient()
@@ -54,7 +57,9 @@ void ReminderRequestClient::OnRemoteDied(const wptr<IRemoteObject>& object)
 void ReminderRequestClient::Disconnect()
 {
     if (proxy_ != nullptr) {
-        proxy_->AsObject()->RemoveDeathRecipient(deathRecipient_);
+        if (deathRecipient_ != nullptr) {
+            proxy_->AsObject()->RemoveDeathRecipient(deathRecipient_);
+        }
         proxy_ = nullptr;
     }
 }
@@ -240,6 +245,13 @@ sptr<IReminderAgentService> ReminderRequestClient::GetReminderServiceProxy()
         auto object = samgrProxy->CheckSystemAbility(REMINDER_AGENT_SERVICE_ID);
         if (object != nullptr) {
             ANSR_LOGD("Get service succeeded.");
+            if (deathRecipient_ == nullptr) {
+                deathRecipient_ = new (std::nothrow) DeathRecipient(*this);
+            }
+            if (deathRecipient_ == nullptr) {
+                ANSR_LOGE("deathRecipient_ is nullptr.");
+                return nullptr;
+            }
             proxy_ = iface_cast<IReminderAgentService>(object);
             if (proxy_ != nullptr) {
                 proxy_->AsObject()->AddDeathRecipient(deathRecipient_);
@@ -270,6 +282,13 @@ bool ReminderRequestClient::LoadReminderService()
     sptr<IRemoteObject> remoteObject = samgrProxy->GetSystemAbility(REMINDER_AGENT_SERVICE_ID);
     if (remoteObject == nullptr) {
         ANSR_LOGE("Failed to Load systemAbility.");
+        return false;
+    }
+    if (deathRecipient_ == nullptr) {
+        deathRecipient_ = new (std::nothrow) DeathRecipient(*this);
+    }
+    if (deathRecipient_ == nullptr) {
+        ANSR_LOGE("deathRecipient_ is nullptr.");
         return false;
     }
     proxy_ = iface_cast<IReminderAgentService>(remoteObject);

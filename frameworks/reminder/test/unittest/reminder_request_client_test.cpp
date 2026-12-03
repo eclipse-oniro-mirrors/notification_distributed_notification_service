@@ -534,5 +534,64 @@ HWTEST_F(ReminderRequestClientTest, StartReminderAgentService_00001, Function | 
     client.StartReminderAgentService();
     EXPECT_EQ(client.proxy_.GetRefPtr(), nullptr);
 }
+
+/**
+ * @tc.name      : GetReminderServiceProxy_00006
+ * @tc.desc      : Test GetReminderServiceProxy recreates deathRecipient_ when it is nullptr
+ * @tc.type      : FUNC
+ * @tc.require   : issueI5WRQ2
+ */
+HWTEST_F(ReminderRequestClientTest, GetReminderServiceProxy_00006, Function | SmallTest | Level1)
+{
+    ReminderRequestClient client;
+    sptr<TestRemoteObject> remote = new (std::nothrow) TestRemoteObject();
+    ON_CALL(*mockSAMgr_, CheckSystemAbility(_)).WillByDefault(Return(sptr<IRemoteObject>(remote)));
+    client.deathRecipient_ = nullptr;
+
+    sptr<IReminderAgentService> proxy = client.GetReminderServiceProxy();
+
+    EXPECT_NE(proxy.GetRefPtr(), nullptr);
+    EXPECT_NE(client.deathRecipient_.GetRefPtr(), nullptr);
+    EXPECT_EQ(remote->addCount_, 1);
+}
+
+/**
+ * @tc.name      : LoadReminderService_00003
+ * @tc.desc      : Test LoadReminderService recreates deathRecipient_ when it is nullptr
+ * @tc.type      : FUNC
+ * @tc.require   : issueI5WRQ2
+ */
+HWTEST_F(ReminderRequestClientTest, LoadReminderService_00003, Function | SmallTest | Level1)
+{
+    ReminderRequestClient client;
+    sptr<TestRemoteObject> remote = new (std::nothrow) TestRemoteObject();
+    ON_CALL(*mockSAMgr_, GetSystemAbility(_)).WillByDefault(Return(sptr<IRemoteObject>(remote)));
+    client.deathRecipient_ = nullptr;
+
+    EXPECT_EQ(client.LoadReminderService(), true);
+
+    EXPECT_NE(client.deathRecipient_.GetRefPtr(), nullptr);
+    EXPECT_EQ(remote->addCount_, 1);
+}
+
+/**
+ * @tc.name      : OnRemoteDied_00003
+ * @tc.desc      : Test OnRemoteDied without deathRecipient_ should not call RemoveDeathRecipient
+ * @tc.type      : FUNC
+ * @tc.require   : issueI5WRQ2
+ */
+HWTEST_F(ReminderRequestClientTest, OnRemoteDied_00003, Function | SmallTest | Level1)
+{
+    ReminderRequestClient client;
+    sptr<TestRemoteObject> remote = new (std::nothrow) TestRemoteObject();
+    client.proxy_ = new ReminderAgentServiceProxy(remote);
+    client.deathRecipient_ = nullptr;
+
+    sptr<IRemoteObject> remoteObj = remote;
+    client.OnRemoteDied(wptr<IRemoteObject>(remoteObj));
+
+    EXPECT_EQ(client.proxy_.GetRefPtr(), nullptr);
+    EXPECT_EQ(remote->removeCount_, 0);
+}
 }  // namespace Notification
 }  // namespace OHOS
