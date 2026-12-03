@@ -93,7 +93,7 @@ HWTEST_F(ReminderAgentServiceTest, ReminderAgentServiceTest_002, Function | Smal
 
     // test AllowUseReminder
     MockNotificationHelper::MockIsAllowUseReminder(false);
-    EXPECT_EQ(reminderAgentService_->PublishReminder(alarm, reminderId), ERR_REMINDER_NUMBER_OVERLOAD);
+    EXPECT_EQ(reminderAgentService_->PublishReminder(alarm, reminderId), ERR_REMINDER_NOT_APPLY_CAPABILITY);
     MockNotificationHelper::MockIsAllowUseReminder(true);
 
     // test InitReminderRequest

@@ -35,12 +35,25 @@ static std::map<uint32_t, std::string> reminderErrCodeMsgMap = {
     { ERR_REMINDER_INVALID_PARAM, "Parameter error." },
     { ERR_REMINDER_NOTIFICATION_NOT_ENABLE, "Notification not enable." },
     { ERR_REMINDER_NUMBER_OVERLOAD, "The number of reminders exceeds the limit." },
+    { ERR_REMINDER_NOT_APPLY_CAPABILITY, "The app has not applied for the agent reminder development "
+        "capability or the signature is incorrect. The number of available reminders is 0." },
     { ERR_REMINDER_NOT_EXIST, "The reminder not exist." },
     { ERR_REMINDER_PACKAGE_NOT_EXIST, "The package name not exist." },
     { ERR_REMINDER_CALLER_TOKEN_INVALID, "The caller token invalid." },
     { ERR_REMINDER_DATA_SHARE_PERMISSION_DENIED, "The data share permission denied." },
     { ERR_REMINDER_PARAM_ERROR, "Parameter error." }
 };
+
+// Internal reminder error codes must not leak to applications. Translate them
+// to the corresponding public reminder error code (1700002) at the boundary,
+// while the message is still looked up with the internal code.
+static int32_t ToExternalReminderErrCode(int32_t errCode)
+{
+    if (errCode == ERR_REMINDER_NOT_APPLY_CAPABILITY) {
+        return ERR_REMINDER_NUMBER_OVERLOAD;
+    }
+    return errCode;
+}
 
 napi_value ReminderCommon::GetReminderRequest(
     const napi_env &env, const napi_value &value, std::shared_ptr<ReminderRequest>& reminder)
@@ -1071,7 +1084,7 @@ void ReminderCommon::HandleErrCode(const napi_env &env, int32_t errCode)
         return;
     }
     std::string errCodeMsg = reminderErrCodeMsgMap[errCode];
-    napi_throw_error(env, std::to_string(errCode).c_str(), errCodeMsg.c_str());
+    napi_throw_error(env, std::to_string(ToExternalReminderErrCode(errCode)).c_str(), errCodeMsg.c_str());
 }
 
 std::string ReminderCommon::FindErrMsg(const napi_env &env, const int32_t errCode)
@@ -1092,7 +1105,8 @@ void ReminderCommon::ReturnCallbackPromise(const napi_env &env, const CallbackPr
         if (isThrow) {
             SetCallback(env, info.callback, info.errorCode, result);
         } else {
-            NotificationNapi::Common::SetCallback(env, info.callback, info.errorCode, result, false);
+            NotificationNapi::Common::SetCallback(env, info.callback,
+                ToExternalReminderErrCode(info.errorCode), result, false);
         }
     } else {
         SetPromise(env, info, result);
@@ -1129,7 +1143,7 @@ napi_value ReminderCommon::GetCallbackErrorValue(napi_env env, const int32_t err
     napi_value error = nullptr;
     napi_value eCode = nullptr;
     napi_value eMsg = nullptr;
-    NAPI_CALL(env, napi_create_int32(env, errCode, &eCode));
+    NAPI_CALL(env, napi_create_int32(env, ToExternalReminderErrCode(errCode), &eCode));
     NAPI_CALL(env, napi_create_string_utf8(env, errMsg.c_str(),
         errMsg.length(), &eMsg));
     NAPI_CALL(env, napi_create_object(env, &error));
@@ -1151,7 +1165,7 @@ napi_value  ReminderCommon::SetPromise(
         napi_value error = nullptr;
         napi_value eCode = nullptr;
         napi_value eMsg = nullptr;
-        NAPI_CALL(env, napi_create_int32(env, info.errorCode, &eCode));
+        NAPI_CALL(env, napi_create_int32(env, ToExternalReminderErrCode(info.errorCode), &eCode));
         NAPI_CALL(env, napi_create_string_utf8(env, errMsg.c_str(),
             errMsg.length(), &eMsg));
         NAPI_CALL(env, napi_create_object(env, &error));

@@ -105,6 +105,9 @@ std::string Common::GetErrCodeMsg(const int32_t errorCode, const std::string& ex
             return "Notification not enable.";
         case ERR_REMINDER_NUMBER_OVERLOAD:
             return "The number of reminders exceeds the limit.";
+        case ERR_REMINDER_NOT_APPLY_CAPABILITY:
+            return "The app has not applied for the agent reminder development capability "
+                "or the signature is incorrect. The number of available reminders is 0.";
         case ERR_REMINDER_NOT_EXIST:
             return "The reminder not exist.";
         case ERR_REMINDER_PACKAGE_NOT_EXIST:

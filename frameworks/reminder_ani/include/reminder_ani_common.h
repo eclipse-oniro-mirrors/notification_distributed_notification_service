@@ -54,6 +54,12 @@ public:
         ERR_REMINDER_CALLER_TOKEN_INVALID,
         ERR_REMINDER_DATA_SHARE_PERMISSION_DENIED,
         ERR_REMINDER_PARAM_ERROR,
+        // Internal error code, which must never be exposed to ArkTS applications
+        // directly. It is translated to ERR_REMINDER_NUMBER_OVERLOAD (1700002)
+        // with a specific message at the boundary. Keep the value in sync with
+        // ERR_REMINDER_NOT_APPLY_CAPABILITY in
+        // frameworks/core/common/include/ans_inner_errors.h.
+        ERR_REMINDER_NOT_APPLY_CAPABILITY = 230001,
     };
     
     enum AniSlotType {
