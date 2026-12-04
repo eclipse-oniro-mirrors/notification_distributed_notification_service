@@ -27,14 +27,6 @@
 namespace OHOS::Notification {
 static constexpr int32_t REMINDER_AGENT_SERVICE_ID = 3204;
 
-ReminderRequestClient::ReminderRequestClient()
-{
-    deathRecipient_ = new (std::nothrow) DeathRecipient(*this);
-    if (deathRecipient_ == nullptr) {
-        ANSR_LOGE("Failed to create DeathRecipient.");
-    }
-}
-
 ReminderRequestClient::~ReminderRequestClient()
 {
     std::lock_guard<ffrt::mutex> lock(serviceLock_);
@@ -64,13 +56,19 @@ void ReminderRequestClient::Disconnect()
     }
 }
 
-ReminderRequestClient::DeathRecipient::DeathRecipient(ReminderRequestClient& client) : client_(client) {}
+ReminderRequestClient::DeathRecipient::DeathRecipient(const std::weak_ptr<ReminderRequestClient>& client)
+    : client_(client) {}
 
 ReminderRequestClient::DeathRecipient::~DeathRecipient() {}
 
 void ReminderRequestClient::DeathRecipient::OnRemoteDied(const wptr<IRemoteObject>& object)
 {
-    client_.OnRemoteDied(object);
+    std::shared_ptr<ReminderRequestClient> client = client_.lock();
+    if (client == nullptr) {
+        ANSR_LOGW("ReminderRequestClient has been destroyed.");
+        return;
+    }
+    client->OnRemoteDied(object);
 }
 
 ErrCode ReminderRequestClient::AddSlotByType(const NotificationConstant::SlotType& slotType)
@@ -246,7 +244,7 @@ sptr<IReminderAgentService> ReminderRequestClient::GetReminderServiceProxy()
         if (object != nullptr) {
             ANSR_LOGD("Get service succeeded.");
             if (deathRecipient_ == nullptr) {
-                deathRecipient_ = new (std::nothrow) DeathRecipient(*this);
+                deathRecipient_ = new (std::nothrow) DeathRecipient(weak_from_this());
             }
             if (deathRecipient_ == nullptr) {
                 ANSR_LOGE("deathRecipient_ is nullptr.");
@@ -285,7 +283,7 @@ bool ReminderRequestClient::LoadReminderService()
         return false;
     }
     if (deathRecipient_ == nullptr) {
-        deathRecipient_ = new (std::nothrow) DeathRecipient(*this);
+        deathRecipient_ = new (std::nothrow) DeathRecipient(weak_from_this());
     }
     if (deathRecipient_ == nullptr) {
         ANSR_LOGE("deathRecipient_ is nullptr.");

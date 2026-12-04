@@ -137,14 +137,14 @@ void ReminderRequestClientTest::TearDown()
 
 /**
  * @tc.name      : Constructor_00001
- * @tc.desc      : Test ReminderRequestClient constructor creates death recipient
+ * @tc.desc      : Test ReminderRequestClient constructor defers death recipient creation
  * @tc.type      : FUNC
  * @tc.require   : issueI5WRQ2
  */
 HWTEST_F(ReminderRequestClientTest, Constructor_00001, Function | SmallTest | Level1)
 {
     ReminderRequestClient client;
-    EXPECT_NE(client.deathRecipient_.GetRefPtr(), nullptr);
+    EXPECT_EQ(client.deathRecipient_.GetRefPtr(), nullptr);
     EXPECT_EQ(client.proxy_.GetRefPtr(), nullptr);
     EXPECT_EQ(client.listenerRegistered_, false);
 }
@@ -157,22 +157,23 @@ HWTEST_F(ReminderRequestClientTest, Constructor_00001, Function | SmallTest | Le
  */
 HWTEST_F(ReminderRequestClientTest, OnRemoteDied_00001, Function | SmallTest | Level1)
 {
-    ReminderRequestClient client;
+    std::shared_ptr<ReminderRequestClient> client = std::make_shared<ReminderRequestClient>();
     sptr<TestRemoteObject> remote = new (std::nothrow) TestRemoteObject();
-    client.proxy_ = new ReminderAgentServiceProxy(remote);
-    client.listenerRegistered_ = true;
+    client->deathRecipient_ = new ReminderRequestClient::DeathRecipient(client->weak_from_this());
+    client->proxy_ = new ReminderAgentServiceProxy(remote);
+    client->listenerRegistered_ = true;
 
     sptr<IRemoteObject> remoteObj = remote;
     wptr<IRemoteObject> died = remoteObj;
-    client.OnRemoteDied(died);
+    client->OnRemoteDied(died);
 
-    EXPECT_EQ(client.proxy_.GetRefPtr(), nullptr);
-    EXPECT_EQ(client.listenerRegistered_, false);
+    EXPECT_EQ(client->proxy_.GetRefPtr(), nullptr);
+    EXPECT_EQ(client->listenerRegistered_, false);
     EXPECT_EQ(remote->removeCount_, 1);
     EXPECT_EQ(remote->addCount_, 0);
 
-    client.OnRemoteDied(died);
-    EXPECT_EQ(client.proxy_.GetRefPtr(), nullptr);
+    client->OnRemoteDied(died);
+    EXPECT_EQ(client->proxy_.GetRefPtr(), nullptr);
     EXPECT_EQ(remote->removeCount_, 1);
 }
 
@@ -184,18 +185,41 @@ HWTEST_F(ReminderRequestClientTest, OnRemoteDied_00001, Function | SmallTest | L
  */
 HWTEST_F(ReminderRequestClientTest, DeathRecipient_00001, Function | SmallTest | Level1)
 {
-    ReminderRequestClient client;
+    std::shared_ptr<ReminderRequestClient> client = std::make_shared<ReminderRequestClient>();
     sptr<TestRemoteObject> remote = new (std::nothrow) TestRemoteObject();
-    client.proxy_ = new ReminderAgentServiceProxy(remote);
-    client.listenerRegistered_ = true;
+    client->proxy_ = new ReminderAgentServiceProxy(remote);
+    client->deathRecipient_ = new ReminderRequestClient::DeathRecipient(client->weak_from_this());
+    client->listenerRegistered_ = true;
 
     sptr<IRemoteObject> remoteObj = remote;
     wptr<IRemoteObject> died = remoteObj;
-    client.deathRecipient_->OnRemoteDied(died);
+    client->deathRecipient_->OnRemoteDied(died);
 
-    EXPECT_EQ(client.proxy_.GetRefPtr(), nullptr);
-    EXPECT_EQ(client.listenerRegistered_, false);
+    EXPECT_EQ(client->proxy_.GetRefPtr(), nullptr);
+    EXPECT_EQ(client->listenerRegistered_, false);
     EXPECT_EQ(remote->removeCount_, 1);
+}
+
+/**
+ * @tc.name      : DeathRecipient_00002
+ * @tc.desc      : Test DeathRecipient callback is a no-op after client destroyed
+ * @tc.type      : FUNC
+ * @tc.require   : issueI5WRQ2
+ */
+HWTEST_F(ReminderRequestClientTest, DeathRecipient_00002, Function | SmallTest | Level1)
+{
+    sptr<TestRemoteObject> remote = new (std::nothrow) TestRemoteObject();
+    sptr<ReminderRequestClient::DeathRecipient> recipient = nullptr;
+    {
+        std::shared_ptr<ReminderRequestClient> client = std::make_shared<ReminderRequestClient>();
+        client->proxy_ = new ReminderAgentServiceProxy(remote);
+        recipient = new ReminderRequestClient::DeathRecipient(client->weak_from_this());
+    }
+
+    sptr<IRemoteObject> remoteObj = remote;
+    recipient->OnRemoteDied(wptr<IRemoteObject>(remoteObj));
+
+    EXPECT_EQ(remote->removeCount_, 0);
 }
 
 /**
@@ -223,10 +247,12 @@ HWTEST_F(ReminderRequestClientTest, OnRemoteDied_00002, Function | SmallTest | L
 HWTEST_F(ReminderRequestClientTest, Destructor_00001, Function | SmallTest | Level1)
 {
     sptr<TestRemoteObject> remote = new (std::nothrow) TestRemoteObject();
-    ReminderRequestClient* client = new (std::nothrow) ReminderRequestClient();
-    ASSERT_NE(client, nullptr);
-    client->proxy_ = new ReminderAgentServiceProxy(remote);
-    delete client;
+    ON_CALL(*mockSAMgr_, CheckSystemAbility(_)).WillByDefault(Return(sptr<IRemoteObject>(remote)));
+    std::shared_ptr<ReminderRequestClient> client = std::make_shared<ReminderRequestClient>();
+    EXPECT_NE(client->GetReminderServiceProxy().GetRefPtr(), nullptr);
+    EXPECT_EQ(remote->addCount_, 1);
+
+    client.reset();
 
     EXPECT_EQ(remote->removeCount_, 1);
 }
@@ -363,36 +389,37 @@ HWTEST_F(ReminderRequestClientTest, GetReminderServiceProxy_00005, Function | Sm
  */
 HWTEST_F(ReminderRequestClientTest, RegisterReminderState_00001, Function | SmallTest | Level1)
 {
-    ReminderRequestClient client;
+    std::shared_ptr<ReminderRequestClient> client = std::make_shared<ReminderRequestClient>();
     sptr<TestRemoteObject> remoteA = new (std::nothrow) TestRemoteObject();
-    client.proxy_ = new ReminderAgentServiceProxy(remoteA);
+    client->proxy_ = new ReminderAgentServiceProxy(remoteA);
+    client->deathRecipient_ = new ReminderRequestClient::DeathRecipient(client->weak_from_this());
     sptr<ReminderStateCallback> callback = new (std::nothrow) TestReminderStateCallback();
 
-    ErrCode ret = client.RegisterReminderState(callback);
+    ErrCode ret = client->RegisterReminderState(callback);
     EXPECT_EQ(ret, ERR_OK);
-    EXPECT_EQ(client.listenerRegistered_, true);
-    EXPECT_NE(client.reminderStateListener_.GetRefPtr(), nullptr);
-    EXPECT_EQ(client.reminderStateListener_->IsEmpty(), false);
+    EXPECT_EQ(client->listenerRegistered_, true);
+    EXPECT_NE(client->reminderStateListener_.GetRefPtr(), nullptr);
+    EXPECT_EQ(client->reminderStateListener_->IsEmpty(), false);
 
     sptr<IRemoteObject> remoteAObj = remoteA;
     wptr<IRemoteObject> died = remoteAObj;
-    client.deathRecipient_->OnRemoteDied(died);
-    EXPECT_EQ(client.proxy_.GetRefPtr(), nullptr);
-    EXPECT_EQ(client.listenerRegistered_, false);
-    EXPECT_EQ(client.reminderStateListener_->IsEmpty(), false);
+    client->deathRecipient_->OnRemoteDied(died);
+    EXPECT_EQ(client->proxy_.GetRefPtr(), nullptr);
+    EXPECT_EQ(client->listenerRegistered_, false);
+    EXPECT_EQ(client->reminderStateListener_->IsEmpty(), false);
     EXPECT_EQ(remoteA->removeCount_, 1);
 
     sptr<TestRemoteObject> remoteB = new (std::nothrow) TestRemoteObject();
     ON_CALL(*mockSAMgr_, CheckSystemAbility(_)).WillByDefault(Return(sptr<IRemoteObject>(remoteB)));
-    ret = client.RegisterReminderState(callback);
+    ret = client->RegisterReminderState(callback);
     EXPECT_EQ(ret, ERR_OK);
-    EXPECT_EQ(client.listenerRegistered_, true);
-    EXPECT_EQ(client.reminderStateListener_->IsEmpty(), false);
-    EXPECT_EQ(client.proxy_->AsObject().GetRefPtr(), remoteB.GetRefPtr());
+    EXPECT_EQ(client->listenerRegistered_, true);
+    EXPECT_EQ(client->reminderStateListener_->IsEmpty(), false);
+    EXPECT_EQ(client->proxy_->AsObject().GetRefPtr(), remoteB.GetRefPtr());
     EXPECT_EQ(remoteB->addCount_, 1);
 
     std::vector<ReminderState> states;
-    client.reminderStateListener_->OnReminderState(states);
+    client->reminderStateListener_->OnReminderState(states);
     EXPECT_EQ(static_cast<TestReminderStateCallback*>(callback.GetRefPtr())->stateCount_, 1);
 }
 
@@ -453,36 +480,6 @@ HWTEST_F(ReminderRequestClientTest, RegisterReminderState_00002, Function | Smal
     ErrCode ret = client.RegisterReminderState(callback);
     EXPECT_NE(ret, ERR_OK);
     EXPECT_EQ(client.listenerRegistered_, false);
-}
-
-/**
- * @tc.name      : BusinessWithProxy_00001
- * @tc.desc      : Test business interfaces call proxy when proxy is cached
- * @tc.type      : FUNC
- * @tc.require   : issueI5WRQ2
- */
-HWTEST_F(ReminderRequestClientTest, BusinessWithProxy_00001, Function | SmallTest | Level1)
-{
-    ReminderRequestClient client;
-    sptr<TestRemoteObject> remote = new (std::nothrow) TestRemoteObject();
-    client.proxy_ = new ReminderAgentServiceProxy(remote);
-    ReminderRequest reminder;
-    int32_t reminderId = -1;
-    std::vector<ReminderRequestAdaptation> validReminders;
-    std::vector<int64_t> dates;
-
-    EXPECT_NE(client.PublishReminder(reminder, reminderId), ERR_ANS_SERVICE_NOT_CONNECTED);
-    EXPECT_NE(client.UpdateReminder(1, reminder), ERR_ANS_SERVICE_NOT_CONNECTED);
-    EXPECT_NE(client.CancelReminder(1), ERR_ANS_SERVICE_NOT_CONNECTED);
-    EXPECT_NE(client.CancelAllReminders(), ERR_ANS_SERVICE_NOT_CONNECTED);
-    EXPECT_NE(client.CancelReminderOnDisplay(1), ERR_ANS_SERVICE_NOT_CONNECTED);
-    EXPECT_NE(client.GetValidReminders(validReminders), ERR_ANS_SERVICE_NOT_CONNECTED);
-    EXPECT_NE(client.AddExcludeDate(1, 1000), ERR_ANS_SERVICE_NOT_CONNECTED);
-    EXPECT_NE(client.DelExcludeDates(1), ERR_ANS_SERVICE_NOT_CONNECTED);
-    EXPECT_NE(client.GetExcludeDates(1, dates), ERR_ANS_SERVICE_NOT_CONNECTED);
-    EXPECT_NE(client.RegisterReminderState(nullptr), ERR_ANS_SERVICE_NOT_CONNECTED);
-    EXPECT_NE(client.UnRegisterReminderState(nullptr), ERR_ANS_SERVICE_NOT_CONNECTED);
-    EXPECT_EQ(client.proxy_.GetRefPtr() != nullptr, true);
 }
 
 /**

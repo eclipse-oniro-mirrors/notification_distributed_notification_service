@@ -21,15 +21,17 @@
 #include "reminder_request_adaptation.h"
 #include "reminder_state_callback_stub.h"
 
+#include <memory>
+
 #include "ffrt.h"
 #include "iremote_object.h"
 #include "notification_slot.h"
 #include "notification_constant.h"
 
 namespace OHOS::Notification {
-class ReminderRequestClient {
+class ReminderRequestClient : public std::enable_shared_from_this<ReminderRequestClient> {
 public:
-    ReminderRequestClient();
+    ReminderRequestClient() = default;
     ~ReminderRequestClient();
 
     /**
@@ -187,14 +189,14 @@ private:
 private:
     class DeathRecipient final : public IRemoteObject::DeathRecipient {
     public:
-        explicit DeathRecipient(ReminderRequestClient &client);
+        explicit DeathRecipient(const std::weak_ptr<ReminderRequestClient> &client);
 
         ~DeathRecipient();
 
         void OnRemoteDied(const wptr<IRemoteObject> &object) override;
 
     private:
-        ReminderRequestClient &client_;
+        std::weak_ptr<ReminderRequestClient> client_;
     };
 
 private:
