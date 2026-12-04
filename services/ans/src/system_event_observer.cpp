@@ -254,9 +254,6 @@ void SystemEventObserver::OnReceiveEvent(const EventFwk::CommonEventData &data)
         if (callbacks_.onResourceRemove != nullptr) {
             callbacks_.onResourceRemove(userId);
         }
-#ifdef ANS_FEATURE_NOTIFICATION_STATISTICS
-        NotificationPreferences::GetInstance()->DropStatisticsTable(userId);
-#endif
     } else if (action == EventFwk::CommonEventSupport::COMMON_EVENT_USER_STOPPED) {
         int32_t userId = data.GetCode();
         if (userId <= SUBSCRIBE_USER_INIT) {

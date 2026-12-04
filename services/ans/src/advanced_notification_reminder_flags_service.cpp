@@ -32,6 +32,10 @@
 #ifdef NOTIFICATION_SMART_REMINDER_SUPPORTED
 #include "smart_reminder_center.h"
 #endif
+#ifdef ENABLE_ANS_PRIVILEGED_MESSAGE_EXT_WRAPPER
+#include "ans_status.h"
+#include "notification_extension_wrapper.h"
+#endif
 
 namespace OHOS {
 namespace Notification {
@@ -68,6 +72,34 @@ static void SetReminderFlagBit(const sptr<NotificationRequest> &request, uint32_
 }
 
 // publish flow: flags initialization and control flags handling
+
+#ifdef ENABLE_ANS_PRIVILEGED_MESSAGE_EXT_WRAPPER
+AnsStatus AdvancedNotificationReminderFlagsService::HandlePrivilegeMessage(
+    const sptr<NotificationRequest> &request, const sptr<NotificationBundleOption> &bundleOption,
+    const bool isAgentController)
+{
+    ANS_LOGD("Called.");
+    if (request == nullptr) {
+        ANS_LOGE("request is null.");
+        return AnsStatus(ERR_ANS_INNER_INVALID_PARAM, "request is null");
+    }
+    if (request->GetFlags() == nullptr) {
+        ANS_LOGE("request flags is null.");
+        return AnsStatus(ERR_ANS_INNER_INVALID_PARAM, "request flags is null");
+    }
+    NotificationConstant::SWITCH_STATE enableStatus = NotificationConstant::SWITCH_STATE::SYSTEM_DEFAULT_OFF;
+    ErrCode queryResult = NotificationPreferences::GetInstance()->IsSilentReminderEnabled(bundleOption, enableStatus);
+    if (queryResult != ERR_OK) {
+        return AnsStatus(queryResult, "IsSilentReminderEnabled fail");
+    }
+    bool isSilent = enableStatus == NotificationConstant::SWITCH_STATE::USER_MODIFIED_ON ||
+        enableStatus == NotificationConstant::SWITCH_STATE::SYSTEM_DEFAULT_ON;
+    EXTENTION_WRAPPER->HandlePrivilegeMessage(bundleOption, request, isAgentController, isSilent);
+    ANS_LOGI("handlePriv key=%{public}s flags=%{public}d priorityFlags=%{public}d", request->GetBaseKey("").c_str(),
+        request->GetFlags()->GetReminderFlags(), request->GetPriorityCurrentReminderFlags());
+    return AnsStatus();
+}
+#endif
 
 void AdvancedNotificationReminderFlagsService::SetRequestBySlotType(const sptr<NotificationRequest> &request,
     const sptr<NotificationBundleOption> &bundleOption, const sptr<NotificationSlot> &slot)

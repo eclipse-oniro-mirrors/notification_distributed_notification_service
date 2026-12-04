@@ -497,17 +497,6 @@ static bool ParseSetSlotFlagsNotificationTypeOrCallback(const napi_env &env, nap
                 result = nullptr;
                 return false;
             }
-            if (notificationType <
-                static_cast<int32_t>(NotificationConstant::SlotFlagsNotificationType::NOTIFICATION) ||
-                notificationType >
-                static_cast<int32_t>(NotificationConstant::SlotFlagsNotificationType::PRIORITY_NOTIFICATION)) {
-                ANS_LOGE("NotificationType is invalid.");
-                std::string msg = "Incorrect parameter types."
-                    "The type of param must be enum SlotFlagsNotificationType.";
-                Common::NapiThrowLegacy(env, ERROR_PARAM_INVALID, msg);
-                result = nullptr;
-                return false;
-            }
             params.hasNotificationType = true;
             params.notificationType = notificationType;
 
@@ -570,6 +559,13 @@ napi_value ParseParametersSetSlotFlagsByBundle(
         // argv[1]:slotFlags
         ANS_LOGD("ParseParametersSetSlotByBundle enter1");
         int32_t slotFlags = 0;
+        NAPI_CALL(env, napi_typeof(env, argv[PARAM1], &valuetype));
+        if (valuetype != napi_number) {
+            ANS_LOGE("Wrong argument type. Number expected.");
+            std::string msg = "Incorrect parameter types. The type of slotFlags must be number.";
+            Common::NapiThrowLegacy(env, ERROR_PARAM_INVALID, msg);
+            return nullptr;
+        }
         NAPI_CALL(env, napi_get_value_int32(env, argv[PARAM1], &slotFlags));
         params.slotFlags = slotFlags;
         ANS_LOGD("enter2");
@@ -599,17 +595,6 @@ static bool ParseGetSlotFlagsNotificationTypeOrCallback(const napi_env &env, nap
             int32_t notificationType = 0;
             status = napi_get_value_int32(env, argv[PARAM1], &notificationType);
             if (status != napi_ok) {
-                result = nullptr;
-                return false;
-            }
-            if (notificationType <
-                static_cast<int32_t>(NotificationConstant::SlotFlagsNotificationType::NOTIFICATION) ||
-                notificationType >
-                static_cast<int32_t>(NotificationConstant::SlotFlagsNotificationType::PRIORITY_NOTIFICATION)) {
-                ANS_LOGE("NotificationType is invalid.");
-                std::string msg = "Incorrect parameter types."
-                    "The type of param must be enum SlotFlagsNotificationType.";
-                Common::NapiThrowLegacy(env, ERROR_PARAM_INVALID, msg);
                 result = nullptr;
                 return false;
             }

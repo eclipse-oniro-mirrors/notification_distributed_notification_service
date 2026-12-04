@@ -27,6 +27,7 @@ namespace Notification {
 constexpr const char *BUNDLE_INFO_NAME = "name";
 constexpr const char *BUNDLE_INFO_APP_INDEX = "index";
 constexpr const char *BUNDLE_INFO_SLOT_FLAGS = "slotFlags";
+constexpr const char *BUNDLE_INFO_PRIORITY_SLOT_FLAGS = "prioritySlotFlags";
 constexpr const char *BUNDLE_INFO_SHOW_BADGE = "badge";
 constexpr const char *BUNDLE_INFO_ENABLE_NOTIFICATION = "enable";
 constexpr const char *BUNDLE_INFO_ENABLEDSTATE_NOTIFICATION = "enabledState";
@@ -103,6 +104,22 @@ HWTEST_F(NotificationCloneBundleInfoTest, SetSlotFlags_00001, Function | SmallTe
     auto rrc = std::make_shared<NotificationCloneBundleInfo>();
     rrc->SetSlotFlags(slotFlags);
     EXPECT_EQ(rrc->GetSlotFlags(), slotFlags);
+}
+
+/**
+ * @tc.name: SetPrioritySlotFlags_00001
+ * @tc.desc: Test SetPrioritySlotFlags marks priority slot flags as present in clone payload.
+ * @tc.type: FUNC
+ * @tc.require: issue
+ */
+HWTEST_F(NotificationCloneBundleInfoTest, SetPrioritySlotFlags_00001, Function | SmallTest | Level1)
+{
+    uint32_t prioritySlotFlags = 40;
+    auto rrc = std::make_shared<NotificationCloneBundleInfo>();
+    EXPECT_FALSE(rrc->GetIshasPrioritySlotFlagsClone());
+    rrc->SetPrioritySlotFlags(prioritySlotFlags);
+    EXPECT_EQ(rrc->GetPrioritySlotFlags(), prioritySlotFlags);
+    EXPECT_TRUE(rrc->GetIshasPrioritySlotFlagsClone());
 }
 
 /**
@@ -935,6 +952,71 @@ HWTEST_F(NotificationCloneBundleInfoTest, CloneInfoJson_00006, Function | SmallT
     ASSERT_TRUE(jsonObject[BUNDLE_INFO_SUBSCRIPTION_BUNDLES].is_array());
     ASSERT_EQ(jsonObject[BUNDLE_INFO_SUBSCRIPTION_BUNDLES].size(), 1);
     EXPECT_EQ(jsonObject[BUNDLE_INFO_SUBSCRIPTION_BUNDLES][0]["bundleName"].get<std::string>(), grantedBundle);
+}
+
+/**
+ * @tc.name: CloneInfoJson_00007
+ * @tc.desc: Test FromJson marks priority slot flags as present when source json contains them.
+ * @tc.type: FUNC
+ * @tc.require: issue
+ */
+HWTEST_F(NotificationCloneBundleInfoTest, CloneInfoJson_00007, Function | SmallTest | Level1) {
+    nlohmann::json jsonObject = {
+        {"name", "com.example.app"},
+        {"prioritySlotFlags", 40}
+    };
+
+    NotificationCloneBundleInfo bundleInfo;
+    EXPECT_FALSE(bundleInfo.GetIshasPrioritySlotFlagsClone());
+    bundleInfo.FromJson(jsonObject);
+    EXPECT_EQ(bundleInfo.prioritySlotFlags_, 40);
+    EXPECT_TRUE(bundleInfo.GetIshasPrioritySlotFlagsClone());
+}
+
+/**
+ * @tc.name: CloneInfoJson_00008
+ * @tc.desc: Test FromJson keeps priority slot flags absent when source json does not contain them,
+ *           so clone restore will not modify local priority reminder data.
+ * @tc.type: FUNC
+ * @tc.require: issue
+ */
+HWTEST_F(NotificationCloneBundleInfoTest, CloneInfoJson_00008, Function | SmallTest | Level1) {
+    nlohmann::json jsonObject = {
+        {"name", "com.example.app"},
+        {"index", 1},
+        {"slotFlags", 2}
+    };
+
+    NotificationCloneBundleInfo bundleInfo;
+    bundleInfo.FromJson(jsonObject);
+    EXPECT_EQ(bundleInfo.prioritySlotFlags_, 63);
+    EXPECT_FALSE(bundleInfo.GetIshasPrioritySlotFlagsClone());
+}
+
+/**
+ * @tc.name: CloneInfoJson_00009
+ * @tc.desc: Test ToJson only writes prioritySlotFlags when the clone source actually has them,
+ *           so the absence survives intermediate clone persistence.
+ * @tc.type: FUNC
+ * @tc.require: issue
+ */
+HWTEST_F(NotificationCloneBundleInfoTest, CloneInfoJson_00009, Function | SmallTest | Level1) {
+    NotificationCloneBundleInfo withoutPriorityFlags;
+    withoutPriorityFlags.SetBundleName("com.example.app");
+    nlohmann::json jsonObject;
+    withoutPriorityFlags.ToJson(jsonObject);
+    EXPECT_FALSE(jsonObject.contains(BUNDLE_INFO_PRIORITY_SLOT_FLAGS));
+
+    NotificationCloneBundleInfo withPriorityFlags;
+    nlohmann::json sourceJson = {
+        {"name", "com.example.app"},
+        {"prioritySlotFlags", 40}
+    };
+    withPriorityFlags.FromJson(sourceJson);
+    nlohmann::json targetJson;
+    withPriorityFlags.ToJson(targetJson);
+    ASSERT_TRUE(targetJson.contains(BUNDLE_INFO_PRIORITY_SLOT_FLAGS));
+    EXPECT_EQ(targetJson[BUNDLE_INFO_PRIORITY_SLOT_FLAGS], 40);
 }
 
 /**
