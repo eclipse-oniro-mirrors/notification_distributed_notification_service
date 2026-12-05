@@ -1468,6 +1468,85 @@ HWTEST_F(AnsUtilsTest, UpdateCloneBundleInfo_00009, Function | SmallTest | Level
     EXPECT_TRUE(resultBundles.empty());
 }
 
+#ifdef ANS_FEATURE_PRIORITY_NOTIFICATION
+/**
+ * @tc.name: UpdateCloneBundleInfo_00010
+ * @tc.desc: Clone restore keeps local priority slot flags (bundlePriorityReminderFlagsType and
+ *           priorityReminderMode) when clone source has no priority slot flags
+ * @tc.type: FUNC
+ * @tc.require: issue
+ */
+HWTEST_F(AnsUtilsTest, UpdateCloneBundleInfo_00010, Function | SmallTest | Level1)
+{
+    const std::string bundleName = "UpdateCloneBundleInfo_00010";
+    sptr<NotificationBundleOption> bundle = new NotificationBundleOption(bundleName, 1);
+    const int32_t priorityType =
+        static_cast<int32_t>(NotificationConstant::SlotFlagsNotificationType::PRIORITY_NOTIFICATION);
+    const uint32_t localPriorityFlags = 40;
+    ASSERT_EQ(NotificationPreferences::GetInstance()->SetNotificationSlotFlagsForBundle(
+        bundle, localPriorityFlags, priorityType), ERR_OK);
+
+    NotificationCloneBundleInfo cloneBundleInfo;
+    cloneBundleInfo.SetBundleName(bundleName);
+    cloneBundleInfo.SetUid(1);
+    cloneBundleInfo.SetIsShowBadge(true);
+    cloneBundleInfo.SetEnableNotification(NotificationConstant::SWITCH_STATE::USER_MODIFIED_ON);
+    cloneBundleInfo.SetSlotFlags(63);
+    NotificationCloneBundleInfo::SlotInfo info;
+    info.slotType_ = NotificationConstant::SlotType::SOCIAL_COMMUNICATION;
+    info.enable_ = true;
+    cloneBundleInfo.AddSlotInfo(info);
+    EXPECT_FALSE(cloneBundleInfo.GetIshasPrioritySlotFlagsClone());
+
+    advancedNotificationService_->UpdateCloneBundleInfo(cloneBundleInfo, 0);
+    SleepForFC();
+
+    uint32_t savedFlags = 0;
+    EXPECT_EQ(NotificationPreferences::GetInstance()->GetNotificationSlotFlagsForBundle(
+        bundle, savedFlags, priorityType), ERR_OK);
+    EXPECT_EQ(savedFlags, localPriorityFlags);
+}
+
+/**
+ * @tc.name: UpdateCloneBundleInfo_00011
+ * @tc.desc: Clone restore overwrites local priority slot flags when clone source has priority
+ *           slot flags
+ * @tc.type: FUNC
+ * @tc.require: issue
+ */
+HWTEST_F(AnsUtilsTest, UpdateCloneBundleInfo_00011, Function | SmallTest | Level1)
+{
+    const std::string bundleName = "UpdateCloneBundleInfo_00011";
+    sptr<NotificationBundleOption> bundle = new NotificationBundleOption(bundleName, 1);
+    const int32_t priorityType =
+        static_cast<int32_t>(NotificationConstant::SlotFlagsNotificationType::PRIORITY_NOTIFICATION);
+    const uint32_t localPriorityFlags = 40;
+    ASSERT_EQ(NotificationPreferences::GetInstance()->SetNotificationSlotFlagsForBundle(
+        bundle, localPriorityFlags, priorityType), ERR_OK);
+
+    NotificationCloneBundleInfo cloneBundleInfo;
+    cloneBundleInfo.SetBundleName(bundleName);
+    cloneBundleInfo.SetUid(1);
+    cloneBundleInfo.SetIsShowBadge(true);
+    cloneBundleInfo.SetEnableNotification(NotificationConstant::SWITCH_STATE::USER_MODIFIED_ON);
+    cloneBundleInfo.SetSlotFlags(63);
+    cloneBundleInfo.SetPrioritySlotFlags(8);
+    NotificationCloneBundleInfo::SlotInfo info;
+    info.slotType_ = NotificationConstant::SlotType::SOCIAL_COMMUNICATION;
+    info.enable_ = true;
+    cloneBundleInfo.AddSlotInfo(info);
+    EXPECT_TRUE(cloneBundleInfo.GetIshasPrioritySlotFlagsClone());
+
+    advancedNotificationService_->UpdateCloneBundleInfo(cloneBundleInfo, 0);
+    SleepForFC();
+
+    uint32_t savedFlags = 0;
+    EXPECT_EQ(NotificationPreferences::GetInstance()->GetNotificationSlotFlagsForBundle(
+        bundle, savedFlags, priorityType), ERR_OK);
+    EXPECT_EQ(savedFlags, 8);
+}
+#endif
+
 /**
  * @tc.name: GetSystemSubscriptionStrategy_00001
  * @tc.desc: Test GetSystemSubscriptionStrategy with non-SYSTEM type info, priorityStrategy stays 0

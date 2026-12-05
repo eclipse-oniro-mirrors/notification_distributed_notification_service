@@ -3469,6 +3469,37 @@ HWTEST_F(AdvancedNotificationServiceUnitTest, SystemEventObserver_Constructor_00
 }
 
 /**
+ * @tc.name: SystemEventObserver_OnReceiveEvent_UserRemoved_001
+ * @tc.desc: Verify OnReceiveEvent routes USER_REMOVED cleanup solely through the
+ *           onResourceRemove callback: the statistics table drop now runs inside that
+ *           callback's serial-queue task instead of on the observer event thread.
+ * @tc.type: FUNC
+ * @tc.require: issue
+ */
+HWTEST_F(AdvancedNotificationServiceUnitTest, SystemEventObserver_OnReceiveEvent_UserRemoved_001,
+    Function | SmallTest | Level1)
+{
+    ISystemEvent callbacks = {};
+    bool spyFired = false;
+    int32_t spyUserId = -1; // sentinel: must be overwritten with the event's user id
+    callbacks.onResourceRemove = [&spyFired, &spyUserId](int32_t userId) {
+        spyFired = true;
+        spyUserId = userId;
+    };
+    SystemEventObserver observer(callbacks);
+
+    EventFwk::CommonEventData data;
+    AAFwk::Want want;
+    want.SetAction(EventFwk::CommonEventSupport::COMMON_EVENT_USER_REMOVED);
+    data.SetWant(want);
+    data.SetCode(100);
+
+    observer.OnReceiveEvent(data);
+    EXPECT_TRUE(spyFired);
+    EXPECT_EQ(spyUserId, 100);
+}
+
+/**
  * @tc.name: RemoveFromNotificationList_2000
  * @tc.desc: Test RemoveFromNotificationList when id/label/instanceKey all match the record.
  * @tc.type: FUNC

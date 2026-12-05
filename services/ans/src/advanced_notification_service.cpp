@@ -900,16 +900,11 @@ AnsStatus __attribute__((weak)) AdvancedNotificationService::PublishPreparedNoti
     bool isAgentController = AccessTokenHelper::VerifyCallerPermission(tokenCaller,
         OHOS_PERMISSION_NOTIFICATION_AGENT_CONTROLLER);
 #ifdef ENABLE_ANS_PRIVILEGED_MESSAGE_EXT_WRAPPER
-    NotificationConstant::SWITCH_STATE enableStatus = NotificationConstant::SWITCH_STATE::SYSTEM_DEFAULT_OFF;
-    ErrCode queryResult = NotificationPreferences::GetInstance()->IsSilentReminderEnabled(bundleOption, enableStatus);
-    if (queryResult != ERR_OK) {
-        return AnsStatus(queryResult, "IsSilentReminderEnabled fail");
+    AnsStatus privilegeResult = AdvancedNotificationReminderFlagsService::GetInstance()->HandlePrivilegeMessage(
+        request, bundleOption, isAgentController);
+    if (!privilegeResult.Ok()) {
+        return privilegeResult;
     }
-    bool isSilent = enableStatus == NotificationConstant::SWITCH_STATE::USER_MODIFIED_ON ||
-        enableStatus == NotificationConstant::SWITCH_STATE::SYSTEM_DEFAULT_ON;
-    EXTENTION_WRAPPER->HandlePrivilegeMessage(bundleOption, request, isAgentController, isSilent);
-    ANS_LOGI("handlePriv key=%{public}s flags=%{public}d",
-        request->GetBaseKey("").c_str(), request->GetFlags()->GetReminderFlags());
 #endif
     HaMetaMessage message = HaMetaMessage(EventSceneId::SCENE_5, EventBranchId::BRANCH_1);
 #ifdef ENABLE_ANS_ADDITIONAL_CONTROL

@@ -86,11 +86,17 @@ uint32_t NotificationCloneBundleInfo::GetSlotFlags() const
 void NotificationCloneBundleInfo::SetPrioritySlotFlags(const uint32_t &slotFlags)
 {
     prioritySlotFlags_ = slotFlags;
+    ishasPrioritySlotFlagsClone_ = true;
 }
 
 uint32_t NotificationCloneBundleInfo::GetPrioritySlotFlags() const
 {
     return prioritySlotFlags_;
+}
+
+bool NotificationCloneBundleInfo::GetIshasPrioritySlotFlagsClone() const
+{
+    return ishasPrioritySlotFlagsClone_;
 }
 
 void NotificationCloneBundleInfo::SetIsShowBadge(const bool &isShowBadge)
@@ -297,7 +303,9 @@ void NotificationCloneBundleInfo::ToJson(nlohmann::json &jsonObject) const
     jsonObject[BUNDLE_INFO_NAME] = bundleName_;
     jsonObject[BUNDLE_INFO_APP_INDEX] = appIndex_;
     jsonObject[BUNDLE_INFO_SLOT_FLAGS] = slotFlags_;
-    jsonObject[BUNDLE_INFO_PRIORITY_SLOT_FLAGS] = prioritySlotFlags_;
+    if (ishasPrioritySlotFlagsClone_) {
+        jsonObject[BUNDLE_INFO_PRIORITY_SLOT_FLAGS] = prioritySlotFlags_;
+    }
     jsonObject[BUNDLE_INFO_SHOW_BADGE] = isShowBadge_ ? 1 : 0;
     jsonObject[BUNDLE_INFO_POP_DIALOG] = hasPoppedDialog_ ? 1 : 0;
     int32_t state = static_cast<int32_t>(isEnabledNotification_);
@@ -403,6 +411,7 @@ void NotificationCloneBundleInfo::FromJson(const nlohmann::json &jsonObject)
     if (jsonObject.contains(BUNDLE_INFO_PRIORITY_SLOT_FLAGS) &&
         jsonObject[BUNDLE_INFO_PRIORITY_SLOT_FLAGS].is_number()) {
         prioritySlotFlags_ = jsonObject.at(BUNDLE_INFO_PRIORITY_SLOT_FLAGS).get<uint32_t>();
+        ishasPrioritySlotFlagsClone_ = true;
     }
     if (jsonObject.contains(BUNDLE_INFO_SHOW_BADGE) && jsonObject[BUNDLE_INFO_SHOW_BADGE].is_number()) {
         int32_t showBadge = jsonObject.at(BUNDLE_INFO_SHOW_BADGE).get<int32_t>();

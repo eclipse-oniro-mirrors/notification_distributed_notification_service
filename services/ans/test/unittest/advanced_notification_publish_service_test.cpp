@@ -28,6 +28,7 @@
 #define private public
 #include "advanced_notification_priority_helper.h"
 #include "advanced_notification_service.h"
+#include "advanced_notification_reminder_flags_service.h"
 #include "advanced_datashare_helper.h"
 #include "ability_manager_errors.h"
 #include "ans_inner_errors.h"
@@ -51,6 +52,7 @@
 #include "os_account_manager.h"
 #include "os_account_manager_helper.h"
 #include "notification_extension_wrapper.h"
+#include "notification_flags.h"
 #include "notification_classification_mgr.h"
 #include "all_scenarios_extension_wrapper.h"
 #include "notification_live_view_content.h"
@@ -2070,6 +2072,87 @@ HWTEST_F(AnsPublishServiceTest, SetDialogPoppedUnEnableTime_00003, Function | Sm
     // SetUp leaves wrapper symbols null; valid userId path calls wrapper which safely returns false
     advancedNotificationService_->SetDialogPoppedUnEnableTime(bundle);
     EXPECT_NE(bundle, nullptr);
+}
+
+/**
+ * @tc.name: HandlePrivilegeMessage_00001
+ * @tc.desc: Test HandlePrivilegeMessage returns error when silent reminder query fails
+ * @tc.type: FUNC
+ * @tc.require: issue
+ */
+HWTEST_F(AnsPublishServiceTest, HandlePrivilegeMessage_00001, Function | SmallTest | Level1)
+{
+    sptr<NotificationRequest> request = new NotificationRequest();
+    request->SetFlags(std::make_shared<NotificationFlags>());
+    AnsStatus result = AdvancedNotificationReminderFlagsService::GetInstance()->HandlePrivilegeMessage(
+        request, nullptr, false);
+    EXPECT_FALSE(result.Ok());
+    EXPECT_EQ(result.GetErrCode(), (int)ERR_ANS_INNER_INVALID_PARAM);
+}
+
+/**
+ * @tc.name: HandlePrivilegeMessage_00002
+ * @tc.desc: Test HandlePrivilegeMessage succeeds when silent reminder is off
+ * @tc.type: FUNC
+ * @tc.require: issue
+ */
+HWTEST_F(AnsPublishServiceTest, HandlePrivilegeMessage_00002, Function | SmallTest | Level1)
+{
+    sptr<NotificationBundleOption> bundle = new NotificationBundleOption(TEST_DEFUALT_BUNDLE, NON_SYSTEM_APP_UID);
+    sptr<NotificationRequest> request = new NotificationRequest();
+    request->SetFlags(std::make_shared<NotificationFlags>());
+    // SetUp leaves wrapper symbols null; extension call returns safely
+    AnsStatus result = AdvancedNotificationReminderFlagsService::GetInstance()->HandlePrivilegeMessage(
+        request, bundle, false);
+    EXPECT_TRUE(result.Ok());
+}
+
+/**
+ * @tc.name: HandlePrivilegeMessage_00003
+ * @tc.desc: Test HandlePrivilegeMessage succeeds when silent reminder is on
+ * @tc.type: FUNC
+ * @tc.require: issue
+ */
+HWTEST_F(AnsPublishServiceTest, HandlePrivilegeMessage_00003, Function | SmallTest | Level1)
+{
+    sptr<NotificationBundleOption> bundle = new NotificationBundleOption(TEST_DEFUALT_BUNDLE, NON_SYSTEM_APP_UID);
+    NotificationPreferences::GetInstance()->SetSilentReminderEnabled(bundle, true);
+    sptr<NotificationRequest> request = new NotificationRequest();
+    request->SetFlags(std::make_shared<NotificationFlags>());
+    AnsStatus result = AdvancedNotificationReminderFlagsService::GetInstance()->HandlePrivilegeMessage(
+        request, bundle, true);
+    EXPECT_TRUE(result.Ok());
+}
+
+/**
+ * @tc.name: HandlePrivilegeMessage_00004
+ * @tc.desc: Test HandlePrivilegeMessage returns error when request is null
+ * @tc.type: FUNC
+ * @tc.require: issue
+ */
+HWTEST_F(AnsPublishServiceTest, HandlePrivilegeMessage_00004, Function | SmallTest | Level1)
+{
+    AnsStatus result = AdvancedNotificationReminderFlagsService::GetInstance()->HandlePrivilegeMessage(
+        nullptr, nullptr, false);
+    EXPECT_FALSE(result.Ok());
+    EXPECT_EQ(result.GetErrCode(), (int)ERR_ANS_INNER_INVALID_PARAM);
+}
+
+/**
+ * @tc.name: HandlePrivilegeMessage_00005
+ * @tc.desc: Test HandlePrivilegeMessage returns error when request flags is not initialized
+ * @tc.type: FUNC
+ * @tc.require: issue
+ */
+HWTEST_F(AnsPublishServiceTest, HandlePrivilegeMessage_00005, Function | SmallTest | Level1)
+{
+    sptr<NotificationBundleOption> bundle = new NotificationBundleOption(TEST_DEFUALT_BUNDLE, NON_SYSTEM_APP_UID);
+    sptr<NotificationRequest> request = new NotificationRequest();
+    // flags not set, GetFlags() returns nullptr
+    AnsStatus result = AdvancedNotificationReminderFlagsService::GetInstance()->HandlePrivilegeMessage(
+        request, bundle, false);
+    EXPECT_FALSE(result.Ok());
+    EXPECT_EQ(result.GetErrCode(), (int)ERR_ANS_INNER_INVALID_PARAM);
 }
 #endif
 

@@ -20,6 +20,9 @@
 #include "notification_record.h"
 #include "nocopyable.h"
 #include "singleton.h"
+#ifdef ENABLE_ANS_PRIVILEGED_MESSAGE_EXT_WRAPPER
+#include "ans_status.h"
+#endif
 
 namespace OHOS {
 namespace Notification {
@@ -30,6 +33,10 @@ public:
     DISALLOW_COPY_AND_MOVE(AdvancedNotificationReminderFlagsService);
 
     // publish flow: flags initialization and control flags handling
+#ifdef ENABLE_ANS_PRIVILEGED_MESSAGE_EXT_WRAPPER
+    AnsStatus HandlePrivilegeMessage(const sptr<NotificationRequest> &request,
+        const sptr<NotificationBundleOption> &bundleOption, const bool isAgentController);
+#endif
     void SetRequestBySlotType(const sptr<NotificationRequest> &request,
         const sptr<NotificationBundleOption> &bundleOption, const sptr<NotificationSlot> &slot);
     void ChangeNotificationByControlFlags(const std::shared_ptr<NotificationRecord> &record,

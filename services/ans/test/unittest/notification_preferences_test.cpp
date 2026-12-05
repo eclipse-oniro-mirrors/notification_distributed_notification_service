@@ -1152,6 +1152,22 @@ HWTEST_F(NotificationPreferencesTest, PutNotificationStatistics_00300, Function 
 }
 
 /**
+ * @tc.number    : PutNotificationStatistics_00400
+ * @tc.name      : PutNotificationStatistics
+ * @tc.desc      : user removed before insert, reject writing to avoid recreating dropped table
+ */
+HWTEST_F(NotificationPreferencesTest, PutNotificationStatistics_00400, Function | SmallTest | Level1)
+{
+    NotificationPreferences notificationPreferences;
+    notificationPreferences.preferencesInfo_ = NotificationPreferencesInfo();
+    sptr<NotificationBundleOption> bundle = new NotificationBundleOption("testBundle", 100);
+    MockIsOsAccountExists(false); // user already removed
+    auto ret = notificationPreferences.PutNotificationStatistics(100, bundle);
+    EXPECT_EQ(ret, ERR_ANS_INNER_INVALID_PARAM);
+    MockIsOsAccountExists(true); // reset to default
+}
+
+/**
  * @tc.number    : TimerCleanExperData_00101
  * @tc.name      : TimerCleanExperData
  * @tc.desc      : clean exper data in statistics table
@@ -4882,8 +4898,9 @@ HWTEST_F(NotificationPreferencesTest, DeleteStatisticsByBundle_DBFail_001, Funct
 
 /**
  * @tc.name: UpdateStatisticsAll_DBFail_001
- * @tc.desc: Verify UpdateStatisticsAll returns early (line 307) when QueryStatisticsByBundle fails, leaving the
- *           cached entry intact (not removed/updated).
+ * @tc.desc: Verify UpdateStatisticsAll evicts the stale cache entry and continues when
+ *           QueryStatisticsByBundle fails (e.g. table dropped after user removal), so no
+ *           dirty statistics entry is kept in memory.
  * @tc.type: FUNC
  * @tc.require: issue
  */
@@ -4893,7 +4910,7 @@ HWTEST_F(NotificationPreferencesTest, UpdateStatisticsAll_DBFail_001, Function |
     notificationPreferences.preferncesDB_ = std::make_shared<NotificationPreferencesDatabase>();
     notificationPreferences.preferncesDB_->rdbDataManager_ = nullptr; // DB query will fail
 
-    // Seed the in-memory cache so the loop runs and reaches the DB query at line 307.
+    // Seed the in-memory cache so the loop runs and reaches the DB query.
     sptr<NotificationBundleOption> bundle = new NotificationBundleOption("testBundle", 20010044);
     NotificationStatistics statistics;
     statistics.SetBundleOption(*bundle);
@@ -4902,14 +4919,12 @@ HWTEST_F(NotificationPreferencesTest, UpdateStatisticsAll_DBFail_001, Function |
     notificationPreferences.preferencesInfo_.UpdateNotificationStatisticsByBundle(bundle->GetUid(), statistics);
 
     MockGetOsAccountLocalIdFromUid(true, 0); // valid userId so ResolveStatisticsTableUserId proceeds to the DB query
-    notificationPreferences.UpdateStatisticsAll(); // query fails -> line 307 early return
+    notificationPreferences.UpdateStatisticsAll(); // query fails -> stale entry must be evicted
 
-    // Cache entry must still be present (recentCount unchanged) because the early return skipped the
-    // remove/update step. If the guard were broken, recentCount would be reset to 0 and the entry removed.
+    // Cache entry must be evicted: keeping it would leave dirty data for a removed user in memory.
     NotificationStatistics after;
     bool found = notificationPreferences.preferencesInfo_.GetNotificationStatisticsByBundle(bundle->GetUid(), after);
-    EXPECT_TRUE(found);
-    EXPECT_EQ(after.GetRecentCount(), 5);
+    EXPECT_FALSE(found);
 
     MockGetOsAccountLocalIdFromUid(true, 0); // reset to default
 }

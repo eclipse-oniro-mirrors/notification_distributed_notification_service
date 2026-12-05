@@ -1292,6 +1292,11 @@ void AdvancedNotificationService::OnResourceRemove(int32_t userId)
 #endif
         }
     }));
+#ifdef ANS_FEATURE_NOTIFICATION_STATISTICS
+    notificationSvrQueue_.Submit(std::bind([=]() {
+        NotificationPreferences::GetInstance()->DropStatisticsTable(userId);
+    }));
+#endif
 }
 
 void AdvancedNotificationService::OnBundleDataCleared(const sptr<NotificationBundleOption> &bundleOption)
@@ -2753,8 +2758,9 @@ void AdvancedNotificationService::UpdateCloneBundleInfoFoSlot(
         return;
     }
 #ifdef ANS_FEATURE_PRIORITY_NOTIFICATION
-    if (SetSlotFlagsAndUpdateReminderMode(bundle, cloneBundleInfo.GetPrioritySlotFlags(),
-        static_cast<int32_t>(NotificationConstant::SlotFlagsNotificationType::PRIORITY_NOTIFICATION)) != ERR_OK) {
+    if (cloneBundleInfo.GetIshasPrioritySlotFlagsClone() &&
+        (SetSlotFlagsAndUpdateReminderMode(bundle, cloneBundleInfo.GetPrioritySlotFlags(),
+        static_cast<int32_t>(NotificationConstant::SlotFlagsNotificationType::PRIORITY_NOTIFICATION))) != ERR_OK) {
         return;
     }
 #endif

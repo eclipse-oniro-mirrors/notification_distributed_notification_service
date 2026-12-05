@@ -310,8 +310,10 @@ void NotificationPreferences::UpdateStatisticsAll()
         int32_t tableUserId = ResolveStatisticsTableUserId(statistics.GetBundleOption());
         if (!preferncesDB_->QueryStatisticsByBundle(statistics.GetBundleOption().GetUid(),
             tableUserId, recentCount, lastTime)) {
-            ANS_LOGE("NotificationPreferences::QueryStatisticsByBundle failed.");
-            return;
+            ANS_LOGW("QueryStatisticsByBundle failed, evict stale cache, uid: %{public}d",
+                statistics.GetBundleOption().GetUid());
+            preferencesInfo_.RemoveNotificationStatisticsByBundle(statistics.GetBundleOption().GetUid());
+            continue;
         }
         statistics.SetLastTime(lastTime);
         statistics.SetRecentCount(recentCount);
@@ -334,6 +336,11 @@ ErrCode NotificationPreferences::PutNotificationStatistics(const int32_t userId,
 
     std::lock_guard<ffrt::mutex> lock(preferenceMutex_);
     ErrCode result = ERR_OK;
+
+    if (!OsAccountManagerHelper::GetInstance().CheckUserExists(userId)) {
+        ANS_LOGW("User %{public}d does not exist, skip statistics insert.", userId);
+        return ERR_ANS_INNER_INVALID_PARAM;
+    }
 
     int64_t curTime = NotificationAnalyticsUtil::GetCurrentTime();
     if (!preferncesDB_->PutNotificationStatistics(userId, curTime, bundleOption)) {
