@@ -15,5 +15,5 @@
 
 sequenceable OHOS.Notification.DialogStatusData;
 interface OHOS.Notification.IAnsDialogCallback {
-    void OnDialogStatusChanged([in] DialogStatusData statusData);
+    [oneway] void OnDialogStatusChanged([in] DialogStatusData statusData);
 }
