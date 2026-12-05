@@ -20,6 +20,7 @@
 #include "distributed_liveview_all_scenarios_extension_wrapper.h"
 #include "distributed_local_config.h"
 #include "notification_constant.h"
+#include "utf8_utils.h"
 
 static int32_t MAX_LINES_NUM = 7;
 
@@ -101,12 +102,12 @@ bool NotificationRequestBox::SetNotificationTitle(const std::string& title)
         return false;
     }
     uint32_t maxLength = static_cast<uint32_t>(DistributedLocalConfig::GetInstance().GetTitleLength());
-    if (title.size() > maxLength) {
-        ANS_LOGI("SetNotificationTitle truncate %{public}zu %{public}u", title.size(), maxLength);
-        std::string subTitle =  title.substr(0, maxLength);
-        return box_->PutValue(std::make_shared<TlvItem>(NOTIFICATION_TITLE, subTitle));
+    std::string subTitle = Utf8Utils::TruncateByBytes(title, maxLength);
+    if (subTitle.size() != title.size()) {
+        ANS_LOGI("SetNotificationTitle truncate %{public}zu to %{public}zu, max bytes %{public}u.",
+            title.size(), subTitle.size(), maxLength);
     }
-    return box_->PutValue(std::make_shared<TlvItem>(NOTIFICATION_TITLE, title));
+    return box_->PutValue(std::make_shared<TlvItem>(NOTIFICATION_TITLE, subTitle));
 }
 
 bool NotificationRequestBox::SetNotificationText(const std::string& text)
@@ -115,12 +116,12 @@ bool NotificationRequestBox::SetNotificationText(const std::string& text)
         return false;
     }
     uint32_t maxLength = static_cast<uint32_t>(DistributedLocalConfig::GetInstance().GetContentLength());
-    if (text.size() > maxLength) {
-        ANS_LOGI("SetNotificationText truncate %{public}zu %{public}u", text.size(), maxLength);
-        std::string subText =  text.substr(0, maxLength);
-        return box_->PutValue(std::make_shared<TlvItem>(NOTIFICATION_CONTENT, subText));
+    std::string subText = Utf8Utils::TruncateByBytes(text, maxLength);
+    if (subText.size() != text.size()) {
+        ANS_LOGI("SetNotificationText truncate %{public}zu to %{public}zu, max bytes %{public}u.",
+            text.size(), subText.size(), maxLength);
     }
-    return box_->PutValue(std::make_shared<TlvItem>(NOTIFICATION_CONTENT, text));
+    return box_->PutValue(std::make_shared<TlvItem>(NOTIFICATION_CONTENT, subText));
 }
 
 bool NotificationRequestBox::SetNotificationAdditionalText(const std::string& text)
