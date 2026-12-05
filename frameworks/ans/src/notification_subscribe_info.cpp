@@ -35,13 +35,20 @@ NotificationSubscribeInfo::~NotificationSubscribeInfo()
 
 NotificationSubscribeInfo::NotificationSubscribeInfo(const NotificationSubscribeInfo &subscribeInfo)
 {
+    // Keep this list in the same order as the member declaration in notification_subscribe_info.h,
+    // and extend it whenever a new field is added, otherwise the copy silently drops the field.
     appNames_ = subscribeInfo.GetAppNames();
     appUids_ = subscribeInfo.GetAppUids();
-    deviceType_ = subscribeInfo.GetDeviceType();
     userId_ = subscribeInfo.GetAppUserId();
+    deviceType_ = subscribeInfo.GetDeviceType();
     subscriberUid_ = subscribeInfo.GetSubscriberUid();
-    slotTypes_ = subscribeInfo.GetSlotTypes();
+    subscriberBundleName_ = subscribeInfo.GetSubscriberBundleName();
     filterType_ = subscribeInfo.GetFilterType();
+    subscribedFlags_ = subscribeInfo.GetSubscribedFlags();
+    slotTypes_ = subscribeInfo.GetSlotTypes();
+    needNotifyApplicationChanged_ = subscribeInfo.GetNeedNotifyApplication();
+    needNotifyResponse_ = subscribeInfo.GetNeedNotifyResponse();
+    isSubscribeSelf_ = subscribeInfo.GetIsSubscribeSelf();
     voiceContentOption_ = subscribeInfo.GetVoiceContentOption();
     pictureOption_ = subscribeInfo.GetPictureOption();
     enableClassification_ = subscribeInfo.GetEnableClassification();
@@ -59,6 +66,11 @@ void NotificationSubscribeInfo::AddAppNames(const std::vector<std::string> &appN
     appNames_.insert(appNames_.end(), appNames.begin(), appNames.end());
 }
 
+void NotificationSubscribeInfo::SetAppNames(const std::vector<std::string> &appNames)
+{
+    appNames_ = appNames;
+}
+
 std::vector<std::string> NotificationSubscribeInfo::GetAppNames() const
 {
     return appNames_;
@@ -72,6 +84,11 @@ void NotificationSubscribeInfo::AddAppUid(const int32_t appUid)
 void NotificationSubscribeInfo::AddAppUids(const std::vector<int32_t> &appUids)
 {
     appUids_.insert(appUids_.end(), appUids.begin(), appUids.end());
+}
+
+void NotificationSubscribeInfo::SetAppUids(const std::vector<int32_t> &appUids)
+{
+    appUids_ = appUids;
 }
 
 std::vector<int32_t> NotificationSubscribeInfo::GetAppUids() const

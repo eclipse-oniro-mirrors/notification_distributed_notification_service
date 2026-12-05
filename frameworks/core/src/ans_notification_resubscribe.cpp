@@ -15,6 +15,8 @@
 
 #include "ans_notification.h"
 
+#include <unistd.h>
+
 #include <algorithm>
 #include <chrono>
 #include <iterator>
@@ -23,6 +25,7 @@
 
 #include "ans_log_wrapper.h"
 #include "ans_manager_death_recipient.h"
+#include "bundle_mgr_client.h"
 #include "ffrt.h"
 
 namespace OHOS {
@@ -69,24 +72,14 @@ std::pair<size_t, size_t> GetSubscribeFilterSize(const sptr<NotificationSubscrib
 sptr<NotificationSubscribeInfo> CopySubscribeInfo(const sptr<NotificationSubscribeInfo> &source,
     const std::vector<std::string> &appNames, const std::vector<int32_t> &appUids)
 {
-    sptr<NotificationSubscribeInfo> info = new (std::nothrow) NotificationSubscribeInfo();
+    // Carry every field over through the copy constructor and only replace the filter criteria, so
+    // that this difference-set path does not maintain a second field list of its own.
+    sptr<NotificationSubscribeInfo> info(new (std::nothrow) NotificationSubscribeInfo(*source));
     if (info == nullptr) {
         return nullptr;
     }
-    info->AddAppNames(appNames);
-    info->AddAppUids(appUids);
-    info->AddAppUserId(source->GetAppUserId());
-    info->AddDeviceType(source->GetDeviceType());
-    info->SetSlotTypes(source->GetSlotTypes());
-    info->SetFilterType(source->GetFilterType());
-    info->SetNeedNotifyApplication(source->GetNeedNotifyApplication());
-    info->SetNeedNotifyResponse(source->GetNeedNotifyResponse());
-    info->SetIsSubscribeSelf(source->GetIsSubscribeSelf());
-    info->SetVoiceContentOption(source->GetVoiceContentOption());
-    info->SetPictureOption(source->GetPictureOption());
-    info->SetEnableClassification(source->GetEnableClassification());
-    info->SetNeedSilentReplayOnSubscribe(source->GetNeedSilentReplayOnSubscribe());
-    info->SetPriorityStrategy(source->GetPriorityStrategy());
+    info->SetAppNames(appNames);
+    info->SetAppUids(appUids);
     return info;
 }
 
@@ -126,6 +119,28 @@ ffrt::queue &GetResubscribeRetryQueue()
     return queue;
 }
 }  // namespace
+
+sptr<NotificationSubscribeInfo> AnsNotification::BuildSelfSubscribeInfo()
+{
+    std::string bundleName;
+    AppExecFwk::BundleMgrClient bundleMgrClient;
+    ErrCode ret = bundleMgrClient.GetNameForUid(static_cast<int32_t>(getuid()), bundleName);
+    if (ret != ERR_OK) {
+        // Keep the legacy behaviour (record without filter) instead of guessing the filter.
+        ANS_LOGW("Failed to resolve own bundle name, self replay record downgraded, ret=%{public}d", ret);
+        return nullptr;
+    }
+    sptr<NotificationSubscribeInfo> info(new (std::nothrow) NotificationSubscribeInfo());
+    if (info == nullptr) {
+        ANS_LOGE("Failed to create self subscribe info");
+        return nullptr;
+    }
+    // Mirror AdvancedNotificationService::SubscribeSelf: the effective filter is the caller's own
+    // bundle. The server accepts an empty name for native callers, so it is recorded as is.
+    info->AddAppName(bundleName);
+    info->SetIsSubscribeSelf(true);
+    return info;
+}
 
 void AnsNotification::AddSubscriptionRecord(const sptr<IAnsSubscriber> &stub,
     const sptr<NotificationSubscribeInfo> &subscribeInfo, bool isSelf, bool isV26, uint32_t subscribedFlags)
@@ -226,7 +241,7 @@ AnsNotification::ReplayRecordUpdateResult AnsNotification::UpdateSubscriptionRec
             return ReplayRecordUpdateResult::REMOVED;
         }
         if (it->second.subscribeInfo == nullptr) {
-            ANS_LOGW("Partial unsubscribe ignored for subscribe-all replay record");
+            ANS_LOGW("Partial unsubscribe ignored: replay record carries no filter (subscribe-all or unresolved self)");
             return ReplayRecordUpdateResult::KEPT;
         }
         sptr<NotificationSubscribeInfo> remaining;

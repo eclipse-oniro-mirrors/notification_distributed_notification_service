@@ -1247,5 +1247,166 @@ HWTEST_F(AnsNotificationResubscribeUnitTest, SubscribeLocalLiveView_RecordOnlyOn
         ASSERT_EQ(ans_->localLiveViewSubscriptionRecords_.size(), 1);
     }
 }
+
+/*
+ * @tc.name: SubscriptionRecord_SelfOwnBundlePartial_4900
+ * @tc.desc: A self subscription records its own bundle as the effective filter, so a partial
+ *           unsubscribe of that bundle drops the replay record exactly like the server does.
+ * @tc.type: FUNC
+ */
+HWTEST_F(AnsNotificationResubscribeUnitTest, SubscriptionRecord_SelfOwnBundlePartial_4900,
+    Function | MediumTest | Level1)
+{
+    sptr<SubscriberListener> listener(
+        new (std::nothrow) SubscriberListener(std::make_shared<ResubscribeTestSubscriber>()));
+    ASSERT_NE(listener, nullptr);
+    sptr<NotificationSubscribeInfo> selfInfo(new (std::nothrow) NotificationSubscribeInfo());
+    ASSERT_NE(selfInfo, nullptr);
+    selfInfo->AddAppName("com.example.self");
+    selfInfo->SetIsSubscribeSelf(true);
+    ans_->AddSubscriptionRecord(listener, selfInfo, true, false, 0);
+
+    sptr<NotificationSubscribeInfo> removedInfo(new (std::nothrow) NotificationSubscribeInfo());
+    ASSERT_NE(removedInfo, nullptr);
+    removedInfo->AddAppName("com.example.self");
+    EXPECT_EQ(ans_->UpdateSubscriptionRecordAfterUnsubscribe(listener, removedInfo),
+        AnsNotification::ReplayRecordUpdateResult::REMOVED);
+    std::lock_guard<std::mutex> lock(ans_->subscriberMutex_);
+    EXPECT_TRUE(ans_->subscriptionRecords_.empty());
+}
+
+/*
+ * @tc.name: SubscriptionRecord_SelfOtherBundlePartial_5000
+ * @tc.desc: A partial unsubscribe of an unrelated bundle keeps the self replay record with its
+ *           self flag and own-bundle filter, matching the server record that is left untouched.
+ * @tc.type: FUNC
+ */
+HWTEST_F(AnsNotificationResubscribeUnitTest, SubscriptionRecord_SelfOtherBundlePartial_5000,
+    Function | MediumTest | Level1)
+{
+    sptr<SubscriberListener> listener(
+        new (std::nothrow) SubscriberListener(std::make_shared<ResubscribeTestSubscriber>()));
+    ASSERT_NE(listener, nullptr);
+    sptr<NotificationSubscribeInfo> selfInfo(new (std::nothrow) NotificationSubscribeInfo());
+    ASSERT_NE(selfInfo, nullptr);
+    selfInfo->AddAppName("com.example.self");
+    selfInfo->SetIsSubscribeSelf(true);
+    ans_->AddSubscriptionRecord(listener, selfInfo, true, false, 0);
+
+    sptr<NotificationSubscribeInfo> removedInfo(new (std::nothrow) NotificationSubscribeInfo());
+    ASSERT_NE(removedInfo, nullptr);
+    removedInfo->AddAppName("com.example.other");
+    EXPECT_EQ(ans_->UpdateSubscriptionRecordAfterUnsubscribe(listener, removedInfo),
+        AnsNotification::ReplayRecordUpdateResult::KEPT);
+    std::lock_guard<std::mutex> lock(ans_->subscriberMutex_);
+    ASSERT_EQ(ans_->subscriptionRecords_.size(), 1);
+    const auto &record = ans_->subscriptionRecords_[0].second;
+    EXPECT_TRUE(record.isSelf);
+    ASSERT_NE(record.subscribeInfo, nullptr);
+    EXPECT_EQ(record.subscribeInfo->GetAppNames(), std::vector<std::string>({"com.example.self"}));
+    EXPECT_TRUE(record.subscribeInfo->GetIsSubscribeSelf());
+}
+
+/*
+ * @tc.name: ReSubscribeNotifications_SelfUnsubscribed_5100
+ * @tc.desc: After the app unsubscribes a self subscription by its own bundle, an ANS restart
+ *           must not resurrect it: the replay performs no SubscribeSelf call.
+ * @tc.type: FUNC
+ */
+HWTEST_F(AnsNotificationResubscribeUnitTest, ReSubscribeNotifications_SelfUnsubscribed_5100,
+    Function | MediumTest | Level1)
+{
+    {
+        std::lock_guard<std::mutex> lock(ans_->subscriberMutex_);
+        ans_->subscriptionRecords_.clear();
+        ans_->subscribers_.clear();
+    }
+    SetMockProxy();
+    sptr<SubscriberListener> listener(
+        new (std::nothrow) SubscriberListener(std::make_shared<ResubscribeTestSubscriber>()));
+    ASSERT_NE(listener, nullptr);
+    sptr<NotificationSubscribeInfo> selfInfo(new (std::nothrow) NotificationSubscribeInfo());
+    ASSERT_NE(selfInfo, nullptr);
+    selfInfo->AddAppName("com.example.self");
+    selfInfo->SetIsSubscribeSelf(true);
+    ans_->AddSubscriptionRecord(listener, selfInfo, true, false, 0);
+
+    sptr<NotificationSubscribeInfo> removedInfo(new (std::nothrow) NotificationSubscribeInfo());
+    ASSERT_NE(removedInfo, nullptr);
+    removedInfo->AddAppName("com.example.self");
+    ASSERT_EQ(ans_->UpdateSubscriptionRecordAfterUnsubscribe(listener, removedInfo),
+        AnsNotification::ReplayRecordUpdateResult::REMOVED);
+
+    EXPECT_CALL(*mockProxy_, SubscribeSelf(_, _)).Times(0);
+    ans_->ReSubscribeNotifications();
+    EXPECT_FALSE(ans_->ReSubscribeNotificationsInternal());
+}
+
+/*
+ * @tc.name: SubscriptionRecord_PartialKeepsAllFields_5200
+ * @tc.desc: Rebuilding the remaining filter on a partial unsubscribe carries over every other
+ *           field, guarding against the manual field list drifting behind NotificationSubscribeInfo.
+ * @tc.type: FUNC
+ */
+HWTEST_F(AnsNotificationResubscribeUnitTest, SubscriptionRecord_PartialKeepsAllFields_5200,
+    Function | MediumTest | Level1)
+{
+    sptr<NotificationSubscribeInfo> source(new (std::nothrow) NotificationSubscribeInfo());
+    ASSERT_NE(source, nullptr);
+    source->AddAppNames({"com.example.a", "com.example.b"});
+    source->AddAppUids({1001});
+    source->AddAppUserId(100);
+    source->AddDeviceType("phone");
+    source->SetSlotTypes({NotificationConstant::SlotType::SOCIAL_COMMUNICATION});
+    source->SetFilterType(1);
+    source->SetNeedNotifyApplication(true);
+    source->SetNeedNotifyResponse(true);
+    source->SetIsSubscribeSelf(false);
+    sptr<VoiceContentOption> voiceOption(new (std::nothrow) VoiceContentOption(true));
+    ASSERT_NE(voiceOption, nullptr);
+    source->SetVoiceContentOption(voiceOption);
+    sptr<PictureOption> pictureOption(
+        new (std::nothrow) PictureOption(std::vector<std::string>({"pic"})));
+    ASSERT_NE(pictureOption, nullptr);
+    source->SetPictureOption(pictureOption);
+    source->SetEnableClassification(true);
+    source->SetNeedSilentReplayOnSubscribe(true);
+    source->SetPriorityStrategy(2);
+    source->SetSubscriberBundleName("com.example.subscriber");
+    source->SetSubscriberUid(1001);
+    source->SetSubscribedFlags(1);
+
+    sptr<SubscriberListener> listener(
+        new (std::nothrow) SubscriberListener(std::make_shared<ResubscribeTestSubscriber>()));
+    ASSERT_NE(listener, nullptr);
+    ans_->AddSubscriptionRecord(listener, source, false, false, 0);
+
+    sptr<NotificationSubscribeInfo> removedInfo(new (std::nothrow) NotificationSubscribeInfo());
+    ASSERT_NE(removedInfo, nullptr);
+    removedInfo->AddAppName("com.example.b");
+    EXPECT_EQ(ans_->UpdateSubscriptionRecordAfterUnsubscribe(listener, removedInfo),
+        AnsNotification::ReplayRecordUpdateResult::KEPT);
+    std::lock_guard<std::mutex> lock(ans_->subscriberMutex_);
+    ASSERT_EQ(ans_->subscriptionRecords_.size(), 1);
+    sptr<NotificationSubscribeInfo> kept = ans_->subscriptionRecords_[0].second.subscribeInfo;
+    ASSERT_NE(kept, nullptr);
+    EXPECT_EQ(kept->GetAppNames(), std::vector<std::string>({"com.example.a"}));
+    EXPECT_EQ(kept->GetAppUids(), source->GetAppUids());
+    EXPECT_EQ(kept->GetAppUserId(), source->GetAppUserId());
+    EXPECT_EQ(kept->GetDeviceType(), source->GetDeviceType());
+    EXPECT_EQ(kept->GetSlotTypes(), source->GetSlotTypes());
+    EXPECT_EQ(kept->GetFilterType(), source->GetFilterType());
+    EXPECT_EQ(kept->GetNeedNotifyApplication(), source->GetNeedNotifyApplication());
+    EXPECT_EQ(kept->GetNeedNotifyResponse(), source->GetNeedNotifyResponse());
+    EXPECT_EQ(kept->GetIsSubscribeSelf(), source->GetIsSubscribeSelf());
+    EXPECT_TRUE(kept->GetVoiceContentOption() == voiceOption);
+    EXPECT_TRUE(kept->GetPictureOption() == pictureOption);
+    EXPECT_EQ(kept->GetEnableClassification(), source->GetEnableClassification());
+    EXPECT_EQ(kept->GetNeedSilentReplayOnSubscribe(), source->GetNeedSilentReplayOnSubscribe());
+    EXPECT_EQ(kept->GetPriorityStrategy(), source->GetPriorityStrategy());
+    EXPECT_EQ(kept->GetSubscriberBundleName(), source->GetSubscriberBundleName());
+    EXPECT_EQ(kept->GetSubscriberUid(), source->GetSubscriberUid());
+    EXPECT_EQ(kept->GetSubscribedFlags(), source->GetSubscribedFlags());
+}
 }  // namespace Notification
 }  // namespace OHOS

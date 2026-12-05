@@ -971,5 +971,89 @@ HWTEST_F(NotificationSubscribeInfoTest, SetSubscriberBundleName_Valid_001, Funct
     subscribeInfo.SetSubscriberBundleName("com.test.bundle");
     EXPECT_EQ(subscribeInfo.GetSubscriberBundleName(), "com.test.bundle");
 }
+
+/**
+ * @tc.name: SetAppNames_Replace_001
+ * @tc.desc: Test SetAppNames replaces the application names added before.
+ * @tc.type: FUNC
+ * @tc.require: issue4532
+ */
+HWTEST_F(NotificationSubscribeInfoTest, SetAppNames_Replace_001, Function | SmallTest | Level1)
+{
+    NotificationSubscribeInfo subscribeInfo;
+    subscribeInfo.AddAppNames({"com.test.a", "com.test.b"});
+    subscribeInfo.SetAppNames({"com.test.c"});
+    EXPECT_EQ(subscribeInfo.GetAppNames(), std::vector<std::string>({"com.test.c"}));
+    subscribeInfo.SetAppNames({});
+    EXPECT_TRUE(subscribeInfo.GetAppNames().empty());
+}
+
+/**
+ * @tc.name: SetAppUids_Replace_001
+ * @tc.desc: Test SetAppUids replaces the application uids added before.
+ * @tc.type: FUNC
+ * @tc.require: issue4532
+ */
+HWTEST_F(NotificationSubscribeInfoTest, SetAppUids_Replace_001, Function | SmallTest | Level1)
+{
+    NotificationSubscribeInfo subscribeInfo;
+    subscribeInfo.AddAppUids({1001, 1002});
+    subscribeInfo.SetAppUids({2001});
+    EXPECT_EQ(subscribeInfo.GetAppUids(), std::vector<int32_t>({2001}));
+    subscribeInfo.SetAppUids({});
+    EXPECT_TRUE(subscribeInfo.GetAppUids().empty());
+}
+
+/**
+ * @tc.name: CopyConstructor_CopiesAllFields_001
+ * @tc.desc: Test the copy constructor carries over every field, so that a copied
+ *           NotificationSubscribeInfo never silently drops filter criteria or flags.
+ * @tc.type: FUNC
+ * @tc.require: issue4532
+ */
+HWTEST_F(NotificationSubscribeInfoTest, CopyConstructor_CopiesAllFields_001, Function | SmallTest | Level1)
+{
+    NotificationSubscribeInfo source;
+    source.AddAppNames({"com.test.a"});
+    source.AddAppUids({1001});
+    source.AddAppUserId(100);
+    source.AddDeviceType("phone");
+    source.SetSlotTypes({NotificationConstant::SlotType::SOCIAL_COMMUNICATION});
+    source.SetFilterType(1);
+    source.SetNeedNotifyApplication(true);
+    source.SetNeedNotifyResponse(true);
+    source.SetIsSubscribeSelf(true);
+    sptr<VoiceContentOption> voiceOption(new (std::nothrow) VoiceContentOption(true));
+    ASSERT_NE(voiceOption, nullptr);
+    source.SetVoiceContentOption(voiceOption);
+    sptr<PictureOption> pictureOption(new (std::nothrow) PictureOption(std::vector<std::string>({"pic"})));
+    ASSERT_NE(pictureOption, nullptr);
+    source.SetPictureOption(pictureOption);
+    source.SetEnableClassification(true);
+    source.SetNeedSilentReplayOnSubscribe(true);
+    source.SetPriorityStrategy(2);
+    source.SetSubscriberBundleName("com.test.subscriber");
+    source.SetSubscriberUid(1001);
+    source.SetSubscribedFlags(1);
+
+    NotificationSubscribeInfo copy(source);
+    EXPECT_EQ(copy.GetAppNames(), source.GetAppNames());
+    EXPECT_EQ(copy.GetAppUids(), source.GetAppUids());
+    EXPECT_EQ(copy.GetAppUserId(), source.GetAppUserId());
+    EXPECT_EQ(copy.GetDeviceType(), source.GetDeviceType());
+    EXPECT_EQ(copy.GetSlotTypes(), source.GetSlotTypes());
+    EXPECT_EQ(copy.GetFilterType(), source.GetFilterType());
+    EXPECT_EQ(copy.GetNeedNotifyApplication(), source.GetNeedNotifyApplication());
+    EXPECT_EQ(copy.GetNeedNotifyResponse(), source.GetNeedNotifyResponse());
+    EXPECT_EQ(copy.GetIsSubscribeSelf(), source.GetIsSubscribeSelf());
+    EXPECT_TRUE(copy.GetVoiceContentOption() == voiceOption);
+    EXPECT_TRUE(copy.GetPictureOption() == pictureOption);
+    EXPECT_EQ(copy.GetEnableClassification(), source.GetEnableClassification());
+    EXPECT_EQ(copy.GetNeedSilentReplayOnSubscribe(), source.GetNeedSilentReplayOnSubscribe());
+    EXPECT_EQ(copy.GetPriorityStrategy(), source.GetPriorityStrategy());
+    EXPECT_EQ(copy.GetSubscriberBundleName(), source.GetSubscriberBundleName());
+    EXPECT_EQ(copy.GetSubscriberUid(), source.GetSubscriberUid());
+    EXPECT_EQ(copy.GetSubscribedFlags(), source.GetSubscribedFlags());
+}
 }
 }
