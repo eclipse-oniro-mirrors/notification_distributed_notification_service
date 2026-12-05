@@ -145,15 +145,15 @@ struct PermissionDialog {
               }
               Row() {
                 Flex({ justifyContent: FlexAlign.SpaceBetween, alignItems: ItemAlign.Center }) {
-                  Button($r('app.string.BAN'))
-                    .onClick(async (): Promise<void> => {
-                      await this.enableNotification(false);
-                    })
-                    .customizeButton()
-                    .margin({right: 8})
                   Button($r('app.string.ALLOW'))
                     .onClick(async (): Promise<void> => {
                       await this.enableNotification(true);
+                    })
+                    .customizeButton()
+                    .margin({right: 8})
+                  Button($r('app.string.BAN'))
+                    .onClick(async (): Promise<void> => {
+                      await this.enableNotification(false);
                     })
                     .customizeButton()
                     .margin({left: 8})
