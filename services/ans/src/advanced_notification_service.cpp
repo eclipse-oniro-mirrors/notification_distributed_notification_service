@@ -523,15 +523,19 @@ void AdvancedNotificationService::SelfClean(bool resetQueues)
     }
 }
 
-bool AdvancedNotificationService::IsTransientLiveView(const sptr<NotificationRequest> &request)
+bool AdvancedNotificationService::IsTransientLiveView(const std::shared_ptr<NotificationRecord> &record)
 {
-    return request != nullptr && request->IsSystemLiveView();
+    return record != nullptr && record->isRecovered &&
+        record->request != nullptr && record->request->IsSystemLiveView();
 }
 
 ErrCode AdvancedNotificationService::AssignToNotificationList(
     const std::shared_ptr<NotificationRecord> &record, bool isRecover)
 {
     ErrCode result = ERR_OK;
+    if (record != nullptr) {
+        record->isRecovered = isRecover;
+    }
     if (!IsNotificationExists(record->notification->GetKey())) {
         if (record->request->IsUpdateOnly() && !IsSetSnooze(record->notification->GetKey())) {
             ANS_LOGW("Notification not exists when update");
