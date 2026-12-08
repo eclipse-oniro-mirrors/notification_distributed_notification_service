@@ -102,8 +102,8 @@ namespace Notification {
         std::string groupName2 = fuzzData->ConsumeRandomLengthString();
         std::string instanceKey2 = fuzzData->ConsumeRandomLengthString();
         service->CancelGroup(groupName2, instanceKey2);
-        service->EnableDistributed(!enableFlag);
-        service->IsDistributedEnabled(distributedEnabled);
+        // Restore the initial distributed switch state to keep fuzz cases isolated.
+        service->EnableDistributed(distributedEnabled);
         return true;
     }
 }
