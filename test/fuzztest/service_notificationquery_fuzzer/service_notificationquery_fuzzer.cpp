@@ -31,17 +31,9 @@ namespace {
 
 namespace OHOS {
 namespace Notification {
-    bool DoSomethingInterestingWithMyAPI(FuzzedDataProvider *fuzzData)
+    void FuzzPrimaryNotificationQueries(const sptr<AdvancedNotificationService> &service,
+        const sptr<NotificationBundleOption> &bundleOption, FuzzedDataProvider *fuzzData)
     {
-        auto service = AdvancedNotificationService::GetInstance();
-        if (service == nullptr) {
-            return false;
-        }
-
-        sptr<NotificationBundleOption> bundleOption = ObjectBuilder<NotificationBundleOption>::Build(fuzzData);
-        if (bundleOption == nullptr) {
-            return false;
-        }
         int32_t notificationId = fuzzData->ConsumeIntegral<int32_t>();
         int32_t userId = fuzzData->ConsumeIntegral<int32_t>();
 
@@ -65,15 +57,13 @@ namespace Notification {
         uint64_t activeNums = 0;
         service->GetActiveNotificationNums(activeNums);
 
-        // GetAllActiveNotifications: retrieve all active notifications in the system (requires system permission)
+        // GetAllActiveNotifications: retrieve all active notifications in the system
         std::vector<sptr<Notification>> allNotifications;
         service->GetAllActiveNotifications(allNotifications);
 
-        // IsAllowedNotify: whether this device is currently allowed to publish notifications
+        // IsAllowedNotify / IsAllowedNotifySelf: device and application notification switch status
         bool allowed = false;
         service->IsAllowedNotify(allowed);
-
-        // IsAllowedNotifySelf: whether the calling application is allowed to publish notifications
         service->IsAllowedNotifySelf(allowed);
 
         // HasNotificationPolicyAccessPermission: whether caller has permission to modify DND policy
@@ -93,11 +83,15 @@ namespace Notification {
         // GetSlotNumAsBundle: count notification slots for a specific bundle
         uint64_t slotNum = 0;
         service->GetSlotNumAsBundle(bundleOption, slotNum);
+    }
 
+    void FuzzSecondaryNotificationQueries(const sptr<AdvancedNotificationService> &service,
+        FuzzedDataProvider *fuzzData)
+    {
         // Second round with fresh fuzzed inputs to exercise different code paths
         sptr<NotificationBundleOption> bundleOption2 = ObjectBuilder<NotificationBundleOption>::Build(fuzzData);
         if (bundleOption2 == nullptr) {
-            return false;
+            return;
         }
         int32_t notificationId2 = fuzzData->ConsumeIntegral<int32_t>();
         int32_t userId2 = fuzzData->ConsumeIntegral<int32_t>();
@@ -115,9 +109,24 @@ namespace Notification {
         sptr<NotificationParameters> parameters2;
         service->GetNotificationParameters(notificationId2, label2, parameters2);
 
+        bool allowed = false;
         service->IsSpecialBundleAllowedNotify(bundleOption2, allowed);
         service->IsSpecialUserAllowedNotify(userId2, allowed);
+    }
 
+    bool DoSomethingInterestingWithMyAPI(FuzzedDataProvider *fuzzData)
+    {
+        auto service = AdvancedNotificationService::GetInstance();
+        if (service == nullptr) {
+            return false;
+        }
+
+        sptr<NotificationBundleOption> bundleOption = ObjectBuilder<NotificationBundleOption>::Build(fuzzData);
+        if (bundleOption == nullptr) {
+            return false;
+        }
+        FuzzPrimaryNotificationQueries(service, bundleOption, fuzzData);
+        FuzzSecondaryNotificationQueries(service, fuzzData);
         return true;
     }
 }

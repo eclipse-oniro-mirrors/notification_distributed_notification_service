@@ -35,6 +35,18 @@ namespace {
 
 namespace OHOS {
 namespace Notification {
+    std::vector<sptr<NotificationSlot>> BuildSlots(FuzzedDataProvider *fuzzData, int32_t slotCount)
+    {
+        std::vector<sptr<NotificationSlot>> slots;
+        for (int32_t i = LOOP_INDEX_START; i < slotCount; ++i) {
+            sptr<NotificationSlot> slot = ObjectBuilder<NotificationSlot>::Build(fuzzData);
+            if (slot != nullptr) {
+                slots.emplace_back(slot);
+            }
+        }
+        return slots;
+    }
+
     bool DoSomethingInterestingWithMyAPI(FuzzedDataProvider *fuzzData)
     {
         auto service = AdvancedNotificationService::GetInstance();
@@ -49,14 +61,8 @@ namespace Notification {
         service->AddSlotByType(slotTypeInt);
 
         // AddSlots: create multiple slots at once using fuzzed slot objects
-        std::vector<sptr<NotificationSlot>> slots;
         int32_t slotCount = fuzzData->ConsumeIntegralInRange<int32_t>(MIN_SLOTS_COUNT, MAX_SLOTS_TO_ADD);
-        for (int32_t i = LOOP_INDEX_START; i < slotCount; ++i) {
-            sptr<NotificationSlot> slot = ObjectBuilder<NotificationSlot>::Build(fuzzData);
-            if (slot != nullptr) {
-                slots.emplace_back(slot);
-            }
-        }
+        std::vector<sptr<NotificationSlot>> slots = BuildSlots(fuzzData, slotCount);
         service->AddSlots(slots);
 
         // GetSlotByType: retrieve a specific slot by type for the calling app
@@ -102,14 +108,8 @@ namespace Notification {
         service->RemoveSlotByType(slotTypeInt2);
 
         // UpdateSlots: update slots for a bundle (exercises slot mutation path)
-        std::vector<sptr<NotificationSlot>> updateSlots;
         int32_t updateSlotCount = fuzzData->ConsumeIntegralInRange<int32_t>(MIN_SLOTS_COUNT, MAX_SLOTS_TO_UPDATE);
-        for (int32_t i = LOOP_INDEX_START; i < updateSlotCount; ++i) {
-            sptr<NotificationSlot> uSlot = ObjectBuilder<NotificationSlot>::Build(fuzzData);
-            if (uSlot != nullptr) {
-                updateSlots.emplace_back(uSlot);
-            }
-        }
+        std::vector<sptr<NotificationSlot>> updateSlots = BuildSlots(fuzzData, updateSlotCount);
         service->UpdateSlots(bundleOption, updateSlots);
 
         // RemoveAllSlots: clear all slots for the calling application
