@@ -2083,6 +2083,10 @@ private:
         sptr<SubscriberListener> &listener);
     void CreateBadgeQueryListener(const std::shared_ptr<IBadgeQueryCallback> &badgeQueryCallback,
         sptr<BadgeQueryListener> &listener);
+    // Builds the effective filter of a self subscription (the caller's own bundle) so that the
+    // replay record can mirror a following partial unsubscribe. Returns nullptr when the own
+    // bundle name cannot be resolved; callers then fall back to the legacy record without filter.
+    sptr<NotificationSubscribeInfo> BuildSelfSubscribeInfo();
 
 public:
     static std::shared_ptr<AnsNotification> GetInstance();

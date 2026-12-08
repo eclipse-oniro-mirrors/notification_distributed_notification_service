@@ -708,7 +708,7 @@ InnerErrorCode AnsNotification::SubscribeNotificationSelf(const NotificationSubs
         ANS_LOGE("null subscriberSptr");
         return ERR_ANS_INNER_INVALID_PARAM;
     }
-    AddSubscriptionRecord(subscriberSptr, nullptr, true, false, subscriber.GetSubscribedFlags());
+    AddSubscriptionRecord(subscriberSptr, BuildSelfSubscribeInfo(), true, false, subscriber.GetSubscribedFlags());
     return static_cast<InnerErrorCode>(proxy->SubscribeSelf(subscriberSptr, subscriber.GetSubscribedFlags()));
 }
 
@@ -849,7 +849,7 @@ InnerErrorCode AnsNotification::SubscribeNotificationSelf(const std::shared_ptr<
         ANS_LOGE("null listener");
         return ERR_ANS_INNER_NO_MEMORY;
     }
-    AddSubscriptionRecord(listener, nullptr, true, false, subscriber->GetSubscribedFlags());
+    AddSubscriptionRecord(listener, BuildSelfSubscribeInfo(), true, false, subscriber->GetSubscribedFlags());
     return static_cast<InnerErrorCode>(proxy->SubscribeSelf(listener, subscriber->GetSubscribedFlags()));
 }
 

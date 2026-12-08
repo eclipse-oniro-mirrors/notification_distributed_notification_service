@@ -55,8 +55,16 @@ public:
     void AddAppNames(const std::vector<std::string> &appNames);
 
     /**
+     * @brief Replaces the application names that are used as the filter criteria.
+     * This is the replacement counterpart of AddAppNames.
+     *
+     * @param appNames Indicates the set of application names to replace the current criteria.
+     **/
+    void SetAppNames(const std::vector<std::string> &appNames);
+
+    /**
      * @brief Obtains the application names in the current NotificationSubscribeInfo object.
-     * The application names can be set by calling AddAppNames.
+     * The application names can be set by calling AddAppNames or SetAppNames.
      *
      * @return Returns the set of application names.
      **/
@@ -79,8 +87,16 @@ public:
     void AddAppUids(const std::vector<int32_t> &appUids);
 
     /**
+     * @brief Replaces the application uids that are used as the filter criteria.
+     * This is the replacement counterpart of AddAppUids.
+     *
+     * @param appUids Indicates the set of application uids to replace the current criteria.
+     **/
+    void SetAppUids(const std::vector<int32_t> &appUids);
+
+    /**
      * @brief Obtains the application uids in the current NotificationSubscribeInfo object.
-     * The application uids can be set by calling AddAppUids.
+     * The application uids can be set by calling AddAppUids or SetAppUids.
      *
      * @return Returns the set of application uids.
      **/
