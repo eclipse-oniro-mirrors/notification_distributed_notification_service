@@ -243,7 +243,10 @@
         "//base/notification/distributed_notification_service/test/fuzztest/notificationslotparcelHXF_fuzzer:fuzztest",
         "//base/notification/distributed_notification_service/test/fuzztest/notificationgeofencetriggerHXF_fuzzer:fuzztest",
         "//base/notification/distributed_notification_service/test/fuzztest/notificationdndprofileHXF_fuzzer:fuzztest",
-        "//base/notification/distributed_notification_service/test/fuzztest/notificationliveviewsubcomponentsHXF_fuzzer:fuzztest"
+        "//base/notification/distributed_notification_service/test/fuzztest/notificationliveviewsubcomponentsHXF_fuzzer:fuzztest",
+        "//base/notification/distributed_notification_service/test/fuzztest/service_notificationquery_fuzzer:fuzztest",
+        "//base/notification/distributed_notification_service/test/fuzztest/service_slotlifecycle_fuzzer:fuzztest",
+        "//base/notification/distributed_notification_service/test/fuzztest/service_distributedops_fuzzer:fuzztest"
       ]
     }
   }
