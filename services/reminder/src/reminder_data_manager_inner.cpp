@@ -838,8 +838,7 @@ void ReminderDataManager::NotifyReminderState(const int32_t uid)
     store_->DeleteState(uid);
 }
 
-void ReminderDataManager::RefreshFormsByReminder(const sptr<ReminderRequest> &reminder,
-    ReminderRequest::ActionButtonType buttonType)
+void ReminderDataManager::RefreshFormsByReminder(const sptr<ReminderRequest> &reminder)
 {
     if (reminder == nullptr) {
         ANSR_LOGE("RefreshFormsByReminder: null reminder");
@@ -849,17 +848,14 @@ void ReminderDataManager::RefreshFormsByReminder(const sptr<ReminderRequest> &re
     int32_t userId = reminder->GetUserId();
     int32_t reminderId = reminder->GetReminderId();
     ANSR_LOGD("RefreshFormsByReminder: bundle=%{public}s, userId=%{public}d, "
-        "reminderId=%{public}d, buttonType=%{public}d",
-        bundleName.c_str(), userId, reminderId, static_cast<int32_t>(buttonType));
+        "reminderId=%{public}d", bundleName.c_str(), userId, reminderId);
     if (bundleName.empty()) {
         ANSR_LOGE("RefreshFormsByReminder: empty bundleName, skip.");
         return;
     }
 
-    auto refreshTask = [bundleName, userId, reminderId, buttonType]() {
+    auto refreshTask = [bundleName, userId]() {
         OHOS::AAFwk::Want refreshWant;
-        refreshWant.SetParam("reminderId", reminderId);
-        refreshWant.SetParam("reminderButtonType", static_cast<int32_t>(buttonType));
         sptr<ISystemAbilityManager> systemAbilityManager =
             SystemAbilityManagerClient::GetInstance().GetSystemAbilityManager();
         if (systemAbilityManager == nullptr) {

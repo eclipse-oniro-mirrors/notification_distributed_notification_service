@@ -530,7 +530,7 @@ void ReminderDataManager::CloseReminder(const OHOS::EventFwk::Want &want, bool c
         UpdateAppDatabase(reminder, ReminderRequest::ActionButtonType::CLOSE);
         CheckNeedNotifyStatus(reminder, ReminderRequest::ActionButtonType::CLOSE);
         CheckAndCloseShareReminder(reminder);
-        RefreshFormsByReminder(reminder, ReminderRequest::ActionButtonType::CLOSE);
+        RefreshFormsByReminder(reminder);
     }
     StartRecentReminder();
 }
@@ -1089,7 +1089,7 @@ void ReminderDataManager::SnoozeReminder(const OHOS::EventFwk::Want &want)
     SnoozeReminderImpl(reminder);
     UpdateAppDatabase(reminder, ReminderRequest::ActionButtonType::SNOOZE);
     CheckNeedNotifyStatus(reminder, ReminderRequest::ActionButtonType::SNOOZE);
-    RefreshFormsByReminder(reminder, ReminderRequest::ActionButtonType::SNOOZE);
+    RefreshFormsByReminder(reminder);
 }
 
 void ReminderDataManager::SnoozeReminderImpl(sptr<ReminderRequest> &reminder)
