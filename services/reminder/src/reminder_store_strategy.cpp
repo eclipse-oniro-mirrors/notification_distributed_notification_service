@@ -28,25 +28,11 @@ namespace Notification {
 void ReminderStrategy::AppendValuesBucket(const sptr<ReminderRequest>& reminder,
     NativeRdb::ValuesBucket &values, const bool oldVersion)
 {
-    values.PutInt(ReminderBaseTable::REMINDER_ID, reminder->GetReminderId());
-    values.PutString(ReminderBaseTable::PACKAGE_NAME, reminder->GetBundleName());
-    values.PutInt(ReminderBaseTable::USER_ID, reminder->GetUserId());
-    values.PutInt(ReminderBaseTable::UID, reminder->GetUid());
-    values.PutString(ReminderBaseTable::SYSTEM_APP, reminder->IsSystemApp() ? "true" : "false");
-    values.PutInt(ReminderBaseTable::REMINDER_TYPE, static_cast<int32_t>(reminder->GetReminderType()));
-    values.PutLong(ReminderBaseTable::REMINDER_TIME, reminder->GetReminderTimeInMilli());
-    values.PutLong(ReminderBaseTable::TRIGGER_TIME, reminder->GetTriggerTimeInMilli());
-    values.PutLong(ReminderBaseTable::TIME_INTERVAL, reminder->GetTimeInterval());
-    values.PutInt(ReminderBaseTable::SNOOZE_TIMES, reminder->GetSnoozeTimes());
-    values.PutInt(ReminderBaseTable::DYNAMIC_SNOOZE_TIMES, reminder->GetSnoozeTimesDynamic());
-    values.PutLong(ReminderBaseTable::RING_DURATION, reminder->GetRingDuration());
-    values.PutString(ReminderBaseTable::IS_EXPIRED, reminder->IsExpired() ? "true" : "false");
-    values.PutInt(ReminderBaseTable::STATE, reminder->GetState());
-    values.PutString(ReminderBaseTable::ACTION_BUTTON_INFO, reminder->SerializeButtonInfo());
-    values.PutString(ReminderBaseTable::CUSTOM_BUTTON_URI, reminder->GetCustomButtonUri());
-    values.PutInt(ReminderBaseTable::SLOT_ID, reminder->GetSlotType());
-    values.PutInt(ReminderBaseTable::SNOOZE_SLOT_ID, reminder->GetSnoozeSlotType());
-    values.PutInt(ReminderBaseTable::NOTIFICATION_ID, reminder->GetNotificationId());
+    if (reminder == nullptr) {
+        ANSR_LOGE("Reminder is null");
+        return;
+    }
+    ReminderStrategy::AppendBaseInfo(reminder, values);
     values.PutString(ReminderBaseTable::TITLE, reminder->GetTitle());
     values.PutInt(ReminderBaseTable::TITLE_RESOURCE_ID, reminder->GetTitleResourceId());
     values.PutString(ReminderBaseTable::CONTENT, reminder->GetContent());
@@ -66,7 +52,7 @@ void ReminderStrategy::AppendValuesBucket(const sptr<ReminderRequest>& reminder,
         values.PutString(ReminderBaseTable::WANT_AGENT, wantInfoStr);
         values.PutString(ReminderBaseTable::MAX_SCREEN_WANT_AGENT, maxWantInfoStr);
     }
-    
+
     values.PutString(ReminderBaseTable::TAP_DISMISSED, reminder->IsTapDismissed() ? "true" : "false");
     values.PutLong(ReminderBaseTable::AUTO_DELETED_TIME, reminder->GetAutoDeletedTime());
     values.PutString(ReminderBaseTable::GROUP_ID, reminder->GetGroupId());
@@ -78,6 +64,30 @@ void ReminderStrategy::AppendValuesBucket(const sptr<ReminderRequest>& reminder,
     values.PutInt(ReminderBaseTable::CREATOR_UID, reminder->GetCreatorUid());
     values.PutInt(ReminderBaseTable::TIME_ZONE_TYPE, static_cast<int32_t>(reminder->GetTimeZoneType()));
     values.PutString(ReminderBaseTable::NOTIFICATION_REQUEST_PROXY, reminder->SerializeNotificationRequestProxy());
+}
+
+void ReminderStrategy::AppendBaseInfo(const sptr<ReminderRequest>& reminder,
+    NativeRdb::ValuesBucket &values)
+{
+    values.PutInt(ReminderBaseTable::REMINDER_ID, reminder->GetReminderId());
+    values.PutString(ReminderBaseTable::PACKAGE_NAME, reminder->GetBundleName());
+    values.PutInt(ReminderBaseTable::USER_ID, reminder->GetUserId());
+    values.PutInt(ReminderBaseTable::UID, reminder->GetUid());
+    values.PutString(ReminderBaseTable::SYSTEM_APP, reminder->IsSystemApp() ? "true" : "false");
+    values.PutInt(ReminderBaseTable::REMINDER_TYPE, static_cast<int32_t>(reminder->GetReminderType()));
+    values.PutLong(ReminderBaseTable::REMINDER_TIME, reminder->GetReminderTimeInMilli());
+    values.PutLong(ReminderBaseTable::TRIGGER_TIME, reminder->GetTriggerTimeInMilli());
+    values.PutLong(ReminderBaseTable::TIME_INTERVAL, reminder->GetTimeInterval());
+    values.PutInt(ReminderBaseTable::SNOOZE_TIMES, reminder->GetSnoozeTimes());
+    values.PutInt(ReminderBaseTable::DYNAMIC_SNOOZE_TIMES, reminder->GetSnoozeTimesDynamic());
+    values.PutLong(ReminderBaseTable::RING_DURATION, reminder->GetRingDuration());
+    values.PutString(ReminderBaseTable::IS_EXPIRED, reminder->IsExpired() ? "true" : "false");
+    values.PutInt(ReminderBaseTable::STATE, reminder->GetState());
+    values.PutString(ReminderBaseTable::ACTION_BUTTON_INFO, reminder->SerializeButtonInfo());
+    values.PutString(ReminderBaseTable::CUSTOM_BUTTON_URI, reminder->GetCustomButtonUri());
+    values.PutInt(ReminderBaseTable::SLOT_ID, reminder->GetSlotType());
+    values.PutInt(ReminderBaseTable::SNOOZE_SLOT_ID, reminder->GetSnoozeSlotType());
+    values.PutInt(ReminderBaseTable::NOTIFICATION_ID, reminder->GetNotificationId());
 }
 
 void ReminderStrategy::RecoverTimeFromOldVersion(sptr<ReminderRequest>& reminder,
@@ -419,6 +429,10 @@ void ReminderStrategy::RecoverFromDb(sptr<ReminderRequest>& reminder,
 void ReminderTimerStrategy::AppendValuesBucket(const sptr<ReminderRequest>& reminder,
     NativeRdb::ValuesBucket& values)
 {
+    if (reminder == nullptr) {
+        ANSR_LOGE("Reminder is null");
+        return;
+    }
     uint64_t seconds = 0;
     uint64_t repeatInterval = 0;
     int32_t repeatCount = 0;
@@ -476,6 +490,10 @@ void ReminderTimerStrategy::RecoverFromDb(sptr<ReminderRequest>& reminder,
 void ReminderAlarmStrategy::AppendValuesBucket(const sptr<ReminderRequest>& reminder,
     NativeRdb::ValuesBucket& values)
 {
+    if (reminder == nullptr) {
+        ANSR_LOGE("Reminder is null");
+        return;
+    }
     uint8_t hour = 0;
     uint8_t minute = 0;
     uint8_t repeatDaysOfWeek = 0;
@@ -539,6 +557,10 @@ void ReminderAlarmStrategy::RecoverFromDb(sptr<ReminderRequest>& reminder,
 void ReminderCalendarStrategy::AppendValuesBucket(const sptr<ReminderRequest>& reminder,
     NativeRdb::ValuesBucket& values)
 {
+    if (reminder == nullptr) {
+        ANSR_LOGE("Reminder is null");
+        return;
+    }
     uint16_t firstDesignateYear = 0;
     uint8_t firstDesignateMonth = 0;
     uint8_t firstDesignateDay = 0;

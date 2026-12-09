@@ -1059,6 +1059,100 @@ HWTEST_F(ReminderStoreTest, ReminderStrategyAppend_00001_MismatchedType, Functio
 }
 
 /**
+ * @tc.name: ReminderStrategyAppend_00002_NullReminder
+ * @tc.desc: Test ReminderStrategy::AppendValuesBucket writes nothing when reminder is null.
+ * @tc.type: FUNC
+ * @tc.require: issueI92BU9
+ */
+HWTEST_F(ReminderStoreTest, ReminderStrategyAppend_00002_NullReminder, Function | SmallTest | Level1)
+{
+    // Before the fix the null reminder was dereferenced on the first reminder-> call
+    // and crashed; after the fix the branch logs and returns before writing any column.
+    sptr<ReminderRequest> reminder = nullptr;
+    NativeRdb::ValuesBucket values;
+    ReminderStrategy::AppendValuesBucket(reminder, values, false);
+    EXPECT_TRUE(values.values_.empty());
+    // The old version entry point hits the same null branch.
+    NativeRdb::ValuesBucket oldVersionValues;
+    ReminderStrategy::AppendValuesBucket(reminder, oldVersionValues, true);
+    EXPECT_TRUE(oldVersionValues.values_.empty());
+
+    // Positive control: a valid reminder still fills the bucket.
+    sptr<ReminderRequest> timer = new ReminderRequestTimer();
+    timer->SetReminderId(603);
+    timer->reminderType_ = ReminderRequest::ReminderType::TIMER;
+    NativeRdb::ValuesBucket validValues;
+    ReminderStrategy::AppendValuesBucket(timer, validValues);
+    EXPECT_FALSE(validValues.values_.empty());
+}
+
+/**
+ * @tc.name: ReminderTimerStrategyAppend_00001_NullReminder
+ * @tc.desc: Test ReminderTimerStrategy::AppendValuesBucket writes nothing when reminder is null.
+ * @tc.type: FUNC
+ * @tc.require: issueI92BU9
+ */
+HWTEST_F(ReminderStoreTest, ReminderTimerStrategyAppend_00001_NullReminder, Function | SmallTest | Level1)
+{
+    sptr<ReminderRequest> reminder = nullptr;
+    NativeRdb::ValuesBucket values;
+    ReminderTimerStrategy::AppendValuesBucket(reminder, values);
+    EXPECT_TRUE(values.values_.empty());
+
+    // Positive control: a valid timer reminder still fills the bucket.
+    sptr<ReminderRequest> timer = new ReminderRequestTimer();
+    timer->SetReminderId(604);
+    timer->reminderType_ = ReminderRequest::ReminderType::TIMER;
+    NativeRdb::ValuesBucket validValues;
+    ReminderTimerStrategy::AppendValuesBucket(timer, validValues);
+    EXPECT_FALSE(validValues.values_.empty());
+}
+
+/**
+ * @tc.name: ReminderAlarmStrategyAppend_00001_NullReminder
+ * @tc.desc: Test ReminderAlarmStrategy::AppendValuesBucket writes nothing when reminder is null.
+ * @tc.type: FUNC
+ * @tc.require: issueI92BU9
+ */
+HWTEST_F(ReminderStoreTest, ReminderAlarmStrategyAppend_00001_NullReminder, Function | SmallTest | Level1)
+{
+    sptr<ReminderRequest> reminder = nullptr;
+    NativeRdb::ValuesBucket values;
+    ReminderAlarmStrategy::AppendValuesBucket(reminder, values);
+    EXPECT_TRUE(values.values_.empty());
+
+    // Positive control: a valid alarm reminder still fills the bucket.
+    sptr<ReminderRequest> alarm = new ReminderRequestAlarm();
+    alarm->SetReminderId(605);
+    alarm->reminderType_ = ReminderRequest::ReminderType::ALARM;
+    NativeRdb::ValuesBucket validValues;
+    ReminderAlarmStrategy::AppendValuesBucket(alarm, validValues);
+    EXPECT_FALSE(validValues.values_.empty());
+}
+
+/**
+ * @tc.name: ReminderCalendarStrategyAppend_00001_NullReminder
+ * @tc.desc: Test ReminderCalendarStrategy::AppendValuesBucket writes nothing when reminder is null.
+ * @tc.type: FUNC
+ * @tc.require: issueI92BU9
+ */
+HWTEST_F(ReminderStoreTest, ReminderCalendarStrategyAppend_00001_NullReminder, Function | SmallTest | Level1)
+{
+    sptr<ReminderRequest> reminder = nullptr;
+    NativeRdb::ValuesBucket values;
+    ReminderCalendarStrategy::AppendValuesBucket(reminder, values);
+    EXPECT_TRUE(values.values_.empty());
+
+    // Positive control: a valid calendar reminder still fills the bucket.
+    sptr<ReminderRequest> calendar = new ReminderRequestCalendar();
+    calendar->SetReminderId(606);
+    calendar->reminderType_ = ReminderRequest::ReminderType::CALENDAR;
+    NativeRdb::ValuesBucket validValues;
+    ReminderCalendarStrategy::AppendValuesBucket(calendar, validValues);
+    EXPECT_FALSE(validValues.values_.empty());
+}
+
+/**
  * @tc.name: ReminderCalendarStrategyTest_00005_EndBeforeStart
  * @tc.desc: Test RecoverTime falls back to the start time when the stored end time is earlier.
  * @tc.type: FUNC
