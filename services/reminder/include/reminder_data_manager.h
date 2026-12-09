@@ -736,6 +736,19 @@ private:
     uint64_t CreateTimer(const sptr<MiscServices::TimeServiceClient>& timer);
 
     /**
+     * @brief Check whether current local time is in the night skip period [00:00, 06:00).
+     *
+     * During this period the periodic 8h reminder load check skips only the
+     * calendar data extension, which starts the calendar extension ability and
+     * is heavy work at night; the implicit share query (no calendar process
+     * pull-up) and the local reminder recovery still run. The extension will
+     * naturally be retried in [08:00, 14:00) by the 8h rhythm.
+     *
+     * @return true if current local time is in the night skip period.
+     */
+    bool IsInNightSkipPeriod() const;
+
+    /**
      * @brief Load reminder from datashare.
      */
     void LoadShareReminders();

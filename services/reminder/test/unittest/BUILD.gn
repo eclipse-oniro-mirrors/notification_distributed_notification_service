@@ -550,6 +550,7 @@ ohos_unittest("reminder_data_manager_test") {
     "${services_path}/reminder/src/reminder_table.cpp",
     "${services_path}/reminder/src/reminder_table_old.cpp",
     "${services_path}/reminder/src/reminder_timer_info.cpp",
+    "mock/mock_localtime.cpp",
     "mock/mock_notification_helper.cpp",
     "mock/mock_reminder_datashare_helper.cpp",
     "reminder_data_manager_new_test.cpp",
@@ -606,6 +607,7 @@ ohos_unittest("reminder_data_manager_test") {
   cflags = [
     "-Dprivate=public",
     "-Dprotected=public",
+    "-Dlocaltime_r=LocaltimeRMock",
   ]
   subsystem_name = "${subsystem_name}"
   part_name = "${component_name}"
