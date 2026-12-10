@@ -16,6 +16,8 @@
 #include <memory>
 #include <set>
 #include <string>
+#include <unordered_map>
+#include <vector>
 
 #include "gtest/gtest.h"
 
@@ -290,5 +292,100 @@ HWTEST_F(NtfRdbWrapperIdleTest, IdleRelease_800, Function | SmallTest | Level1)
     SetMockGoToFirstRowErrCodes({NativeRdb::E_EMPTY_VALUES_BUCKET});
     EXPECT_EQ(rdbWrapper.InsertData("key", "value", -1), NativeRdb::E_OK);
     EXPECT_TRUE(rdbWrapper.IsStoreOpen());
+}
+
+/**
+ * @tc.name: IdleRelease_900
+ * @tc.desc: Verify the first multi-table query after an idle release still covers the per-user table
+ *           instead of only querying the default table.
+ * @tc.type: FUNC
+ * @tc.require: issue
+ */
+HWTEST_F(NtfRdbWrapperIdleTest, IdleRelease_900, Function | SmallTest | Level1)
+{
+    NotificationRdbConfig config;
+    config.idleReleaseTimeoutMs = 0;
+    const NtfRdbHook hooks;
+    const std::set<RdbEventHandlerType> eventHandlerTypes;
+    NtfRdbStoreWrapper rdbWrapper(config, hooks, eventHandlerTypes);
+
+    auto firstStore = std::make_shared<MockRdbStore>();
+    SetMockRdbStoreResults({firstStore});
+    SetMockGetRdbHelperErrCodes({NativeRdb::E_OK});
+    SetMockQuerySqlResults({std::make_shared<MockAbsSharedResultSet>()});
+    SetMockGoToFirstRowErrCodes({NativeRdb::E_OK});
+    SetMockGetStringValuesAndErrCodes(
+        {"notification_table", "notification_table_100"}, {NativeRdb::E_OK, NativeRdb::E_OK});
+    SetMockGoToNextRowErrCodes({NativeRdb::E_OK, NativeRdb::E_ERROR});
+    ASSERT_EQ(rdbWrapper.Init(), NativeRdb::E_OK);
+    ASSERT_EQ(rdbWrapper.ReleaseIfIdle(0), NativeRdb::E_OK);
+    ASSERT_FALSE(rdbWrapper.IsStoreOpen());
+
+    // Reopen: sqlite_master still reports the per-user table, so the first query must read it.
+    auto secondStore = std::make_shared<MockRdbStore>();
+    SetMockRdbStoreResults({secondStore});
+    SetMockGetRdbHelperErrCodes({NativeRdb::E_OK});
+    SetMockQuerySqlResults({std::make_shared<MockAbsSharedResultSet>()});
+    SetMockQueryResults({std::make_shared<MockAbsSharedResultSet>(),
+        std::make_shared<MockAbsSharedResultSet>()});
+    // GoToFirstRow order: table-list reload, per-user table, default table.
+    SetMockGoToFirstRowErrCodes({NativeRdb::E_OK, NativeRdb::E_OK, NativeRdb::E_OK});
+    // GetString order: two table names, then key/value of the per-user row, then of the default row.
+    SetMockGetStringValuesAndErrCodes(
+        {"notification_table", "notification_table_100", "user_key", "user_value", "base_key", "base_value"},
+        std::vector<int>(6, NativeRdb::E_OK));
+    // GoToNextRow order: table-list row 1 continues, row 2 ends, then both queried tables end.
+    SetMockGoToNextRowErrCodes(
+        {NativeRdb::E_OK, NativeRdb::E_ERROR, NativeRdb::E_ERROR, NativeRdb::E_ERROR});
+
+    std::unordered_map<std::string, std::string> datas;
+    int32_t ret = rdbWrapper.QueryAllData(datas, 100);
+
+    EXPECT_EQ(ret, NativeRdb::E_OK);
+    // Rows from the per-user table must not be dropped by the first query after the release.
+    EXPECT_EQ(datas.size(), 2);
+    EXPECT_EQ(datas.count("user_key"), 1);
+    EXPECT_EQ(datas.count("base_key"), 1);
+}
+
+/**
+ * @tc.name: IdleRelease_1000
+ * @tc.desc: Verify the first delete after an idle release also deletes from the per-user table.
+ * @tc.type: FUNC
+ * @tc.require: issue
+ */
+HWTEST_F(NtfRdbWrapperIdleTest, IdleRelease_1000, Function | SmallTest | Level1)
+{
+    NotificationRdbConfig config;
+    config.idleReleaseTimeoutMs = 0;
+    const NtfRdbHook hooks;
+    const std::set<RdbEventHandlerType> eventHandlerTypes;
+    NtfRdbStoreWrapper rdbWrapper(config, hooks, eventHandlerTypes);
+
+    auto firstStore = std::make_shared<MockRdbStore>();
+    SetMockRdbStoreResults({firstStore});
+    SetMockGetRdbHelperErrCodes({NativeRdb::E_OK});
+    SetMockQuerySqlResults({std::make_shared<MockAbsSharedResultSet>()});
+    SetMockGoToFirstRowErrCodes({NativeRdb::E_OK});
+    SetMockGetStringValuesAndErrCodes(
+        {"notification_table", "notification_table_100"}, {NativeRdb::E_OK, NativeRdb::E_OK});
+    SetMockGoToNextRowErrCodes({NativeRdb::E_OK, NativeRdb::E_ERROR});
+    ASSERT_EQ(rdbWrapper.Init(), NativeRdb::E_OK);
+    ASSERT_EQ(rdbWrapper.ReleaseIfIdle(0), NativeRdb::E_OK);
+    ASSERT_FALSE(rdbWrapper.IsStoreOpen());
+
+    auto secondStore = std::make_shared<MockRdbStore>();
+    SetMockRdbStoreResults({secondStore});
+    SetMockGetRdbHelperErrCodes({NativeRdb::E_OK});
+    SetMockQuerySqlResults({std::make_shared<MockAbsSharedResultSet>()});
+    SetMockGoToFirstRowErrCodes({NativeRdb::E_OK});
+    SetMockGetStringValuesAndErrCodes(
+        {"notification_table", "notification_table_100"}, {NativeRdb::E_OK, NativeRdb::E_OK});
+    SetMockGoToNextRowErrCodes({NativeRdb::E_OK, NativeRdb::E_ERROR});
+    SetMockDeleteErrCodes({NativeRdb::E_OK, NativeRdb::E_OK});
+
+    EXPECT_EQ(rdbWrapper.DeleteData("key", 100), NativeRdb::E_OK);
+    // Both the default table and the per-user table must be visited.
+    EXPECT_EQ(GetMockDeleteExecuteTimes(), 2);
 }
 } // OHOS::Notification::Infra

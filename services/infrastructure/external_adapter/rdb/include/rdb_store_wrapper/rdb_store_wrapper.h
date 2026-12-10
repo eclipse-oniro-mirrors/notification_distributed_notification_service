@@ -205,7 +205,11 @@ private:
     /** @brief Drop legacy per-user statistics tables whose userId is in (0, 100). */
     void CleanLegacyStatisticsTables(std::set<std::string> &tableNames);
 
-    /** @brief Build the list of tables that should be operated for the given user id. */
+    /**
+     * @brief Build the list of tables that should be operated for the given user id.
+     * Callers must reopen the store (so that createdTables_ is populated) before calling this,
+     * otherwise the per-user table is missing from the returned list.
+     */
     std::vector<std::string> GenerateOperatedTables(const int32_t &userId);
 
     /** @brief Resolve the actual table name for a user (create it if needed). */

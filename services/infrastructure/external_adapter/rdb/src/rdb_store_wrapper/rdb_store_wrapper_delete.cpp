@@ -37,7 +37,19 @@ int32_t NtfRdbStoreWrapper::DeleteDataWithErrorHandling(const int32_t userId, Fu
         return NativeRdb::E_ERROR;
     }
 
-    auto operatedTables = GenerateOperatedTables(userId);
+    // The created-table cache is cleared when the store is released while idle, so the store must
+    // be reopened and the table list must be built under the same lock. Otherwise a concurrent idle
+    // release could clear the cache in between, and the first delete after a release would silently
+    // skip the per-user table.
+    std::vector<std::string> operatedTables;
+    {
+        std::lock_guard<ffrt::mutex> lock(rdbStorePtrMutex_);
+        if (!EnsureRdbStoreLocked()) {
+            ANS_LOGE("notification rdb is null");
+            return NativeRdb::E_ERROR;
+        }
+        operatedTables = GenerateOperatedTables(userId);
+    }
     int32_t deleteRet = NativeRdb::E_OK;
     bool needRecover = false;
 
