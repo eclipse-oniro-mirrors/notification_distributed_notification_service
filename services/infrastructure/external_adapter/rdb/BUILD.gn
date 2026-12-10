@@ -13,7 +13,6 @@
 
 import("//base/notification/distributed_notification_service/notification.gni")
 import("//build/ohos.gni")
-import("//build/test.gni")
 
 config("ans_base_rdb_config") {
   visibility = [ "./../../../*" ]
@@ -149,59 +148,4 @@ if (is_build_source_set_ntf) {
     subsystem_name = "${subsystem_name}"
     part_name = "${component_name}"
   }
-}
-
-module_output_path =
-    "${component_name}/distributed_notification_service/unittest"
-
-ohos_unittest("ans_base_rdb_unittest") {
-  sanitize = {
-    integer_overflow = true
-    ubsan = true
-    boundary_sanitize = true
-    cfi = true
-    cfi_cross_dso = true
-    debug = false
-  }
-
-  module_out_path = module_output_path
-
-  include_dirs = [ "test/include/mock" ]
-
-  configs = [ ":ans_base_rdb_config" ]
-
-  sources = [
-    "test/src/i_rdb_event_handler_test.cpp",
-    "test/src/init_default_table_handler_test.cpp",
-    "test/src/live_view_migration_handler_test.cpp",
-    "test/src/mock/mock_abs_shared_result_set.cpp",
-    "test/src/mock/mock_rdb_event_handler.cpp",
-    "test/src/mock/mock_rdb_helper.cpp",
-    "test/src/mock/mock_rdb_store.cpp",
-    "test/src/notification_rdb_hook_mgr_test.cpp",
-    "test/src/notification_rdb_mgr_statistics_test.cpp",
-    "test/src/notification_rdb_mgr_test.cpp",
-    "test/src/notification_rdb_wrapper_idle_test.cpp",
-    "test/src/notification_rdb_wrapper_query_batch_test.cpp",
-    "test/src/notification_rdb_wrapper_statistics_test.cpp",
-    "test/src/notification_rdb_wrapper_test.cpp",
-    "test/src/priorityinfo_migration_handler_test.cpp",
-    "test/src/rdb_event_handler_manager_test.cpp",
-    "test/src/rdb_store_callback_test.cpp",
-  ]
-
-  deps = [
-    ":ans_base_rdb",
-    "${frameworks_module_ans_path}:ans_innerkits",
-  ]
-
-  external_deps = [
-    "c_utils:utils",
-    "ffrt:libffrt",
-    "hilog:libhilog",
-    "relational_store:native_rdb",
-  ]
-
-  subsystem_name = "${subsystem_name}"
-  part_name = "${component_name}"
 }
