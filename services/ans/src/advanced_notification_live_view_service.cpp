@@ -647,7 +647,7 @@ ErrCode AdvancedNotificationService::OnSubscriberAdd(
     for (auto notificationRecord : notificationList_) {
         if (notificationRecord != nullptr &&
             notificationRecord->notification != nullptr) {
-            if (IsTransientLiveView(notificationRecord->notification->GetNotificationRequestPoint())) {
+            if (IsTransientLiveView(notificationRecord)) {
                 continue;
             }
             sptr<NotificationRequest> request =
@@ -680,7 +680,7 @@ ErrCode AdvancedNotificationService::OnSubscriberAddWithSilentReplay(
                 notificationRecord->notification->GetNotificationRequestPoint() == nullptr) {
                 continue;
             }
-            if (IsTransientLiveView(notificationRecord->notification->GetNotificationRequestPoint())) {
+            if (IsTransientLiveView(notificationRecord)) {
                 continue;
             }
             MessageParcel parcel;

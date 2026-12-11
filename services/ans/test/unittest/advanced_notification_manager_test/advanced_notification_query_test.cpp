@@ -84,8 +84,8 @@ static std::shared_ptr<NotificationRecord> CreateActiveNotificationRecord(
     return record;
 }
 
-// Turns an existing record into a transient system live view (LIVE_VIEW slot + LOCAL_LIVE_VIEW
-// content). The notification shares the request pointer, so the type change is visible to both.
+// Turns an existing record into a system live view (LIVE_VIEW slot + LOCAL_LIVE_VIEW content).
+// The notification shares the request pointer, so the type change is visible to both.
 static void MakeRecordSystemLiveView(const std::shared_ptr<NotificationRecord> &record)
 {
     record->request->SetSlotType(NotificationConstant::SlotType::LIVE_VIEW);
@@ -581,6 +581,7 @@ HWTEST_F(AdvancedNotificationQueryTest, GetAllActiveNotifications_SkipTransientL
     ASSERT_NE(matched, nullptr);
     flagged->request->SetNotificationId(1);
     MakeRecordSystemLiveView(flagged);
+    flagged->isRecovered = true;
     matched->request->SetNotificationId(2);
     service->notificationList_.push_back(flagged);
     service->notificationList_.push_back(matched);
@@ -592,7 +593,7 @@ HWTEST_F(AdvancedNotificationQueryTest, GetAllActiveNotifications_SkipTransientL
     sptr<NotificationRequest> request = notifications[0]->GetNotificationRequestPoint();
     ASSERT_NE(request, nullptr);
     EXPECT_EQ(request->GetNotificationId(), 2);
-    EXPECT_FALSE(AdvancedNotificationService::IsTransientLiveView(request));
+    EXPECT_FALSE(AdvancedNotificationService::IsTransientLiveView(matched));
 }
 
 /**
@@ -613,6 +614,7 @@ HWTEST_F(AdvancedNotificationQueryTest, GetActiveNotifications_SkipTransientLive
     ASSERT_NE(matched, nullptr);
     flagged->request->SetNotificationId(1);
     MakeRecordSystemLiveView(flagged);
+    flagged->isRecovered = true;
     matched->request->SetNotificationId(2);
     service->notificationList_.push_back(flagged);
     service->notificationList_.push_back(matched);
@@ -622,7 +624,7 @@ HWTEST_F(AdvancedNotificationQueryTest, GetActiveNotifications_SkipTransientLive
     EXPECT_EQ(result, ERR_OK);
     ASSERT_EQ(notifications.size(), 1);
     EXPECT_EQ(notifications[0]->GetNotificationId(), 2);
-    EXPECT_FALSE(AdvancedNotificationService::IsTransientLiveView(notifications[0]));
+    EXPECT_FALSE(AdvancedNotificationService::IsTransientLiveView(matched));
 
     IPCSkeleton::SetCallingUid(1);
 }
@@ -644,6 +646,7 @@ HWTEST_F(AdvancedNotificationQueryTest, GetActiveNotificationNums_SkipTransientL
     ASSERT_NE(flagged, nullptr);
     ASSERT_NE(matched, nullptr);
     MakeRecordSystemLiveView(flagged);
+    flagged->isRecovered = true;
     service->notificationList_.push_back(flagged);
     service->notificationList_.push_back(matched);
 
@@ -688,6 +691,7 @@ HWTEST_F(AdvancedNotificationQueryTest, GetAllNotificationsBySlotType_SkipTransi
     ASSERT_NE(matched, nullptr);
     ASSERT_TRUE(flagged->request->IsSystemLiveView());
     ASSERT_FALSE(matched->request->IsSystemLiveView());
+    flagged->isRecovered = true;
     service->notificationList_.push_back(flagged);
     service->notificationList_.push_back(matched);
 
@@ -699,6 +703,80 @@ HWTEST_F(AdvancedNotificationQueryTest, GetAllNotificationsBySlotType_SkipTransi
     sptr<NotificationRequest> replayedRequest = notifications[0]->GetNotificationRequestPoint();
     ASSERT_NE(replayedRequest, nullptr);
     EXPECT_EQ(replayedRequest->GetNotificationId(), 2);
+}
+
+/**
+ * @tc.name: GetActiveNotifications_KeepPublishedSystemLiveView_00003
+ * @tc.desc: Test GetActiveNotifications returns a newly published system live view while still
+ *           skipping a db-recovered one (issue #4574).
+ * @tc.type: FUNC
+ */
+HWTEST_F(AdvancedNotificationQueryTest, GetActiveNotifications_KeepPublishedSystemLiveView_00003,
+    Function | SmallTest | Level1)
+{
+    auto service = GetService();
+    const int32_t callingUid = 100;
+    IPCSkeleton::SetCallingUid(callingUid);
+
+    auto recovered = CreateActiveNotificationRecord(service, "", callingUid, "", true);
+    auto published = CreateActiveNotificationRecord(service, "", callingUid, "", true);
+    auto normal = CreateActiveNotificationRecord(service, "", callingUid, "", true);
+    ASSERT_NE(recovered, nullptr);
+    ASSERT_NE(published, nullptr);
+    ASSERT_NE(normal, nullptr);
+    recovered->request->SetNotificationId(1);
+    MakeRecordSystemLiveView(recovered);
+    recovered->isRecovered = true;
+    published->request->SetNotificationId(2);
+    MakeRecordSystemLiveView(published);
+    published->isRecovered = false;
+    normal->request->SetNotificationId(3);
+    service->notificationList_.push_back(recovered);
+    service->notificationList_.push_back(published);
+    service->notificationList_.push_back(normal);
+
+    std::vector<sptr<NotificationRequest>> notifications;
+    auto result = service->GetActiveNotifications(notifications, "");
+    EXPECT_EQ(result, ERR_OK);
+    ASSERT_EQ(notifications.size(), 2);
+    EXPECT_EQ(notifications[0]->GetNotificationId(), 2);
+    EXPECT_TRUE(notifications[0]->IsSystemLiveView());
+    EXPECT_EQ(notifications[1]->GetNotificationId(), 3);
+
+    IPCSkeleton::SetCallingUid(1);
+}
+
+/**
+ * @tc.name: GetAllActiveNotifications_KeepPublishedSystemLiveView_00003
+ * @tc.desc: Test GetAllActiveNotifications returns a newly published system live view while still
+ *           skipping a db-recovered one (issue #4574).
+ * @tc.type: FUNC
+ */
+HWTEST_F(AdvancedNotificationQueryTest, GetAllActiveNotifications_KeepPublishedSystemLiveView_00003,
+    Function | SmallTest | Level1)
+{
+    auto service = GetService();
+    auto recovered = CreateActiveNotificationRecord(service, "testRecovered", 1, "", true);
+    auto published = CreateActiveNotificationRecord(service, "testPublished", 1, "", true);
+    ASSERT_NE(recovered, nullptr);
+    ASSERT_NE(published, nullptr);
+    recovered->request->SetNotificationId(1);
+    MakeRecordSystemLiveView(recovered);
+    recovered->isRecovered = true;
+    published->request->SetNotificationId(2);
+    MakeRecordSystemLiveView(published);
+    published->isRecovered = false;
+    service->notificationList_.push_back(recovered);
+    service->notificationList_.push_back(published);
+
+    std::vector<sptr<Notification>> notifications;
+    auto result = service->GetAllActiveNotifications(notifications);
+    EXPECT_EQ(result, ERR_OK);
+    ASSERT_EQ(notifications.size(), 1);
+    sptr<NotificationRequest> request = notifications[0]->GetNotificationRequestPoint();
+    ASSERT_NE(request, nullptr);
+    EXPECT_EQ(request->GetNotificationId(), 2);
+    EXPECT_TRUE(request->IsSystemLiveView());
 }
 
 /**

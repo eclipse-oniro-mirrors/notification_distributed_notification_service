@@ -2462,10 +2462,9 @@ private:
         const std::shared_ptr<NotificationSubscriberManager::SubscriberRecord> &record);
     bool IsLiveViewCanRecover(const sptr<NotificationRequest> request);
     bool IsCanRecoverCommon(const sptr<NotificationRequest> request);
-    // Server-derived predicate: system live views are transient. They must not be replayed to
-    // subscribers on recovery/reconnect and must not be returned by app-facing batch queries.
-    // Derived from the request type only; it is never a client-writable or persisted field.
-    static bool IsTransientLiveView(const sptr<NotificationRequest> &request);
+    // Only db-recovered system live views are transient: hidden from subscriber replay and
+    // app-facing batch queries. App-published system live views are not transient (issue #4574).
+    static bool IsTransientLiveView(const std::shared_ptr<NotificationRecord> &record);
     AnsStatus FillNotificationRecord(const NotificationRequestDb &requestdbObj,
         std::shared_ptr<NotificationRecord> record);
     static int32_t SetNotificationRequestToDb(const NotificationRequestDb &requestDb);

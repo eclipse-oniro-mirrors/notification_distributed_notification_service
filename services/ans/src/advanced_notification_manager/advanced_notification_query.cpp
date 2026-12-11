@@ -62,7 +62,7 @@ ErrCode AdvancedNotificationService::GetActiveNotifications(
         ANS_LOGD("called");
         notifications.clear();
         for (auto record : notificationList_) {
-            if (record->request == nullptr || IsTransientLiveView(record->request)) {
+            if (record->request == nullptr || IsTransientLiveView(record)) {
                 continue;
             }
             if ((record->bundleOption->GetBundleName() != bundleOption->GetBundleName()) ||
@@ -94,7 +94,7 @@ ErrCode AdvancedNotificationService::GetActiveNotificationNums(uint64_t &num)
         ANS_LOGD("called");
         size_t count = 0;
         for (auto record : notificationList_) {
-            if (IsTransientLiveView(record->request)) {
+            if (IsTransientLiveView(record)) {
                 continue;
             }
             if ((record->bundleOption->GetBundleName() == bundleOption->GetBundleName()) &&
@@ -130,7 +130,7 @@ ErrCode AdvancedNotificationService::GetAllActiveNotifications(std::vector<sptr<
             if (record->notification == nullptr || record->notification->request_ == nullptr) {
                 continue;
             }
-            if (IsTransientLiveView(record->notification->request_)) {
+            if (IsTransientLiveView(record)) {
                 continue;
             }
             notifications.push_back(record->notification);
@@ -163,7 +163,7 @@ ErrCode AdvancedNotificationService::GetAllNotificationsBySlotTypeInner(std::vec
             if (record->notification == nullptr || record->notification->request_ == nullptr) {
                 continue;
             }
-            if (IsTransientLiveView(record->notification->request_)) {
+            if (IsTransientLiveView(record)) {
                 continue;
             }
             if (record->notification->request_->GetSlotType() != slotType) {

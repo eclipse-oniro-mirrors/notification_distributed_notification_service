@@ -668,6 +668,7 @@ HWTEST_F(AnsLiveViewServiceTest, OnSubscriberAdd_TransientLiveView_500, Function
     sptr<NotificationBundleOption> bundle = new NotificationBundleOption("test_not_replay", 1);
     auto notificationRecord = advancedNotificationService_->MakeNotificationRecord(request, bundle);
     ASSERT_NE(notificationRecord, nullptr);
+    notificationRecord->isRecovered = true;
     advancedNotificationService_->AddToNotificationList(notificationRecord);
 
     auto record = NotificationSubscriberManager::GetInstance()->CreateSubscriberRecord(nullptr);
@@ -1691,7 +1692,8 @@ HWTEST_F(AnsLiveViewServiceTest, RecoverSystemLiveViewFromDb_00001, Function | S
     ASSERT_NE(record->request, nullptr);
     EXPECT_TRUE(record->request->IsSystemLiveView());
     EXPECT_EQ(record->request->GetNotificationId(), 1);
-    EXPECT_TRUE(AdvancedNotificationService::IsTransientLiveView(record->request));
+    EXPECT_TRUE(record->isRecovered);
+    EXPECT_TRUE(AdvancedNotificationService::IsTransientLiveView(record));
 
     advancedNotificationService_->notificationList_.clear();
     advancedNotificationService_->DoubleDeleteNotificationFromDb(

@@ -151,12 +151,20 @@ void AnsUtilsTest::TestAddNotification(int notificationId, const sptr<Notificati
 
 /**
  * @tc.name: IsTransientLiveView_00001
- * @tc.desc: Test the server-derived transient predicate: only system live views are transient;
- *           regular notifications, common live views and null requests are not.
+ * @tc.desc: Test the server-derived transient predicate: only db-recovered system live views are
+ *           transient; a newly published system live view, regular notifications, common live
+ *           views and null records are not (issue #4574).
  * @tc.type: FUNC
  */
 HWTEST_F(AnsUtilsTest, IsTransientLiveView_00001, Function | SmallTest | Level1)
 {
+    auto makeRecord = [](const sptr<NotificationRequest> &request, bool isRecovered) {
+        auto record = std::make_shared<NotificationRecord>();
+        record->request = request;
+        record->isRecovered = isRecovered;
+        return record;
+    };
+
     sptr<NotificationRequest> liveRequest = new (std::nothrow) NotificationRequest();
     ASSERT_NE(liveRequest, nullptr);
     liveRequest->SetNotificationId(1);
@@ -164,12 +172,13 @@ HWTEST_F(AnsUtilsTest, IsTransientLiveView_00001, Function | SmallTest | Level1)
     auto localLiveViewContent = std::make_shared<NotificationLocalLiveViewContent>();
     liveRequest->SetContent(std::make_shared<NotificationContent>(localLiveViewContent));
     ASSERT_TRUE(liveRequest->IsSystemLiveView());
-    EXPECT_TRUE(AdvancedNotificationService::IsTransientLiveView(liveRequest));
+    EXPECT_TRUE(AdvancedNotificationService::IsTransientLiveView(makeRecord(liveRequest, true)));
+    EXPECT_FALSE(AdvancedNotificationService::IsTransientLiveView(makeRecord(liveRequest, false)));
 
     sptr<NotificationRequest> normalRequest = new (std::nothrow) NotificationRequest();
     ASSERT_NE(normalRequest, nullptr);
     normalRequest->SetNotificationId(2);
-    EXPECT_FALSE(AdvancedNotificationService::IsTransientLiveView(normalRequest));
+    EXPECT_FALSE(AdvancedNotificationService::IsTransientLiveView(makeRecord(normalRequest, true)));
 
     sptr<NotificationRequest> commonLiveRequest = new (std::nothrow) NotificationRequest();
     ASSERT_NE(commonLiveRequest, nullptr);
@@ -177,7 +186,7 @@ HWTEST_F(AnsUtilsTest, IsTransientLiveView_00001, Function | SmallTest | Level1)
     auto commonLiveContent = std::make_shared<NotificationLiveViewContent>();
     commonLiveRequest->SetContent(std::make_shared<NotificationContent>(commonLiveContent));
     ASSERT_TRUE(commonLiveRequest->IsCommonLiveView());
-    EXPECT_FALSE(AdvancedNotificationService::IsTransientLiveView(commonLiveRequest));
+    EXPECT_FALSE(AdvancedNotificationService::IsTransientLiveView(makeRecord(commonLiveRequest, true)));
 
     EXPECT_FALSE(AdvancedNotificationService::IsTransientLiveView(nullptr));
 }
