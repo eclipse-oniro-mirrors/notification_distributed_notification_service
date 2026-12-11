@@ -22,7 +22,6 @@
 #include <mutex>
 #include <algorithm>
 
-#include "ability_manager_client.h"
 #include "access_token_helper.h"
 #include "ans_const_define.h"
 #include "ans_common_utils.h"
@@ -2444,12 +2443,6 @@ int32_t NotificationPreferences::SetKvToDb(
     if (preferncesDB_ == nullptr) {
         return ERR_ANS_INNER_SERVICE_NOT_READY;
     }
-    if (key == KIOSK_APP_TRUST_LIST_KEY) {
-        isKioskTrustListUpdate_ = true;
-    }
-    if (key == RESTRICTED_MODE_TRUST_LIST_KEY) {
-        isRestrictedTrustListUpdate_ = true;
-    }
     return preferncesDB_->SetKvToDb(key, value, userId);
 }
 
@@ -2469,6 +2462,15 @@ int32_t NotificationPreferences::GetKvFromDb(
         return ERR_ANS_INNER_SERVICE_NOT_READY;
     }
     return preferncesDB_->GetKvFromDb(key, value, userId);
+}
+
+int32_t NotificationPreferences::QueryKvFromDb(
+    const std::string &key, std::string &value, const int32_t &userId)
+{
+    if (preferncesDB_ == nullptr) {
+        return ERR_ANS_INNER_SERVICE_NOT_READY;
+    }
+    return preferncesDB_->QueryKvFromDb(key, value, userId);
 }
 
 int32_t NotificationPreferences::GetByteFromDb(
@@ -2784,144 +2786,6 @@ bool NotificationPreferences::IsBundleSilentAuthLockedForUser(const std::string 
         return true;
     }
     return false;
-}
-
-bool NotificationPreferences::GetkioskAppTrustList(std::vector<std::string> &kioskAppTrustList)
-{
-    ANS_LOGD("%{public}s", __FUNCTION__);
-    std::lock_guard<ffrt::mutex> lock(preferenceMutex_);
-    if (preferencesInfo_.GetkioskAppTrustList(kioskAppTrustList) && !isKioskTrustListUpdate_) {
-        ANS_LOGD("info get disable notification success");
-        return true;
-    }
-    std::string value = "";
-    int32_t userId = -1;
-    if (GetKvFromDb(KIOSK_APP_TRUST_LIST_KEY, value, userId) != ERR_OK) {
-        ANS_LOGD("Get kiosk app trust list failed.");
-        return false;
-    }
-    if (value.empty() || !nlohmann::json::accept(value)) {
-        ANS_LOGE("Invalid json string");
-        return false;
-    }
-    nlohmann::json jsonObject = nlohmann::json::parse(value, nullptr, false);
-    if (jsonObject.is_null() || jsonObject.empty()) {
-        ANS_LOGE("Invalid JSON object");
-        return false;
-    }
-    if (jsonObject.is_discarded() || !jsonObject.is_array()) {
-        ANS_LOGE("Parse kiosk app trust list failed due to data is discarded or not array");
-        return false;
-    }
-    for (const auto &item : jsonObject) {
-        if (item.is_string()) {
-            kioskAppTrustList.push_back(item.get<std::string>());
-        }
-    }
-    preferencesInfo_.SetkioskAppTrustList(kioskAppTrustList);
-    isKioskTrustListUpdate_ = false;
-    return true;
-}
-
-bool NotificationPreferences::IsExistKioskAppTrustList(const std::string &bundleName)
-{
-    ANS_LOGD("%{public}s", __FUNCTION__);
-    std::vector<std::string> kioskAppTrustList;
-    if (NotificationPreferences::GetInstance()->GetkioskAppTrustList(kioskAppTrustList)) {
-        auto it = std::find(kioskAppTrustList.begin(), kioskAppTrustList.end(), bundleName);
-        if (it != kioskAppTrustList.end()) {
-            return true;
-        } else {
-            ANS_LOGW("kioskAppTrustList bundle(%{public}s) not exist.", bundleName.c_str());
-        }
-    }
-    return false;
-}
-
-bool NotificationPreferences::GetRestrictedModeTrustList(std::unordered_map<int32_t,
-    std::vector<std::string>> &restrictedModeTrustList)
-{
-    ANS_LOGD("%{public}s", __FUNCTION__);
-    std::lock_guard<ffrt::mutex> lock(preferenceMutex_);
-    if (preferencesInfo_.GetRestrictedModeTrustList(restrictedModeTrustList) && !isRestrictedTrustListUpdate_) {
-        ANS_LOGD("info get restricted mode TrustList success");
-        return true;
-    }
-    if (preferncesDB_ == nullptr) {
-        ANS_LOGE("the prefernces db is nullptr");
-        return false;
-    }
-    if (preferncesDB_->GetRestrictedModeTrustList(preferencesInfo_)) {
-        ANS_LOGD("db get restricted mode TrustList success");
-        preferencesInfo_.GetRestrictedModeTrustList(restrictedModeTrustList);
-        isRestrictedTrustListUpdate_ = false;
-    } else {
-        ANS_LOGE("db get restricted mode TrustList fail");
-        return false;
-    }
-    return true;
-}
-
-bool NotificationPreferences::IsExistRestrictedModeTrustList(const std::string &bundleName, const int32_t &userId)
-{
-    ANS_LOGD("%{public}s", __FUNCTION__);
-    if (bundleName.empty()) {
-        ANS_LOGE("bundleName is empty, function: %{public}s", __FUNCTION__);
-        return false;
-    }
-    std::unordered_map<int32_t, std::vector<std::string>> restrictedModeTrustList;
-    if (NotificationPreferences::GetInstance()->GetRestrictedModeTrustList(restrictedModeTrustList)) {
-        auto it = restrictedModeTrustList.find(userId);
-        if (it == restrictedModeTrustList.end()) {
-            ANS_LOGE("restrictedModeTrustList userId(%{public}d) not exist.", userId);
-            return false;
-        }
-        const auto& trustList = it->second;
-        auto itBundle = std::find(trustList.begin(), trustList.end(), bundleName);
-        if (itBundle != trustList.end()) {
-            return true;
-        } else {
-            ANS_LOGW("restrictedModeTrustList bundle(%{public}s) not exist in userId(%{public}d).",
-                bundleName.c_str(), userId);
-        }
-    }
-    return false;
-}
-
-bool NotificationPreferences::SetRestrictedModeTrustList(const std::string &value)
-{
-    ANS_LOGD("%{public}s", __FUNCTION__);
-    std::lock_guard<ffrt::mutex> lock(preferenceMutex_);
-    std::unordered_map<int32_t, std::vector<std::string>> restrictedModeTrustList;
-    if (value.empty() || !nlohmann::json::accept(value)) {
-        ANS_LOGE("Invalid json string");
-        return false;
-    }
-    nlohmann::json jsonObject = nlohmann::json::parse(value, nullptr, false);
-    if (jsonObject.is_discarded() || !jsonObject.is_array()) {
-        ANS_LOGE("Parse restricted mode trust list failed due to data is discarded or not array");
-        return false;
-    }
-    for (const auto &item : jsonObject) {
-        if (!item.contains("userId") || !item["userId"].is_number_integer()) {
-            ANS_LOGE("Missing or invalid 'userId' field");
-            return false;
-        }
-        int32_t userId = item["userId"].get<int32_t>();
-        if (!item.contains("trustList") || !item["trustList"].is_array()) {
-            ANS_LOGE("Missing or invalid 'trustList' field");
-            return false;
-        }
-        std::vector<std::string> trustList;
-        for (const auto &trustItem : item["trustList"]) {
-            if (trustItem.is_string()) {
-                trustList.push_back(trustItem.get<std::string>());
-            }
-        }
-        restrictedModeTrustList[userId] = trustList;
-    }
-    preferencesInfo_.SetRestrictedModeTrustList(restrictedModeTrustList);
-    return true;
 }
 
 ErrCode NotificationPreferences::SetDistributedDevicelist(std::vector<std::string> &deviceTypes, const int32_t &userId)
@@ -3456,49 +3320,6 @@ bool NotificationPreferences::SetBundleRemoveFlag(const sptr<NotificationBundleO
         return false;
     }
     return preferncesDB_->SetBundleRemoveFlag(bundleOption, slotType, sourceType);
-}
-
-void NotificationPreferences::SetKioskModeStatus(bool isKioskMode)
-{
-    isKioskMode_ = isKioskMode;
-}
-
-bool NotificationPreferences::IsKioskMode()
-{
-    AAFwk::KioskStatus kioskStatus;
-    auto ret = IN_PROCESS_CALL(AAFwk::AbilityManagerClient::GetInstance()->GetKioskStatus(kioskStatus));
-    if (ret != ERR_OK) {
-        ANS_LOGE("kioskStaFail");
-        return isKioskMode_;
-    }
-    isKioskMode_ = kioskStatus.isKioskMode_;
-    return isKioskMode_;
-}
-
-void NotificationPreferences::SetSafeModeStatus(bool isSafeMode)
-{
-    isSafeMode_ = isSafeMode;
-}
-
-bool NotificationPreferences::IsSafeMode()
-{
-    return isSafeMode_;
-}
-
-void NotificationPreferences::SetExamStatus(bool isExamStatus)
-{
-    isExamMode_ = isExamStatus;
-}
-
-bool NotificationPreferences::IsExamMode()
-{
-    return isExamMode_;
-}
-
-bool NotificationPreferences::IsRestrictedMode(const int32_t &userId)
-{
-    std::lock_guard<ffrt::mutex> lock(preferenceMutex_);
-    return preferencesInfo_.IsRestrictedMode(userId);
 }
 
 ErrCode __attribute__((weak)) NotificationPreferences::SetGeofenceEnabled(bool enabled)

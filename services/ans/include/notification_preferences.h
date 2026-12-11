@@ -673,6 +673,7 @@ public:
 #ifdef ENABLE_ANS_PRIVILEGED_MESSAGE_EXT_WRAPPER
     int32_t GetKvFromDb(const std::string &key, std::string &value, const int32_t &userId, int32_t &retCode);
 #endif
+    int32_t QueryKvFromDb(const std::string &key, std::string &value, const int32_t &userId);
     int32_t GetByteFromDb(const std::string &key, std::vector<uint8_t> &value, const int32_t &userId);
     int32_t GetBatchKvsFromDb(
         const std::string &key, std::unordered_map<std::string, std::string>  &values, const int32_t &userId);
@@ -737,30 +738,6 @@ public:
 
     bool SetBundleRemoveFlag(const sptr<NotificationBundleOption> &bundleOption,
         const NotificationConstant::SlotType &slotType, int32_t sourceType);
-
-    void SetKioskModeStatus(bool isKioskMode);
-
-    bool IsKioskMode();
-
-    void SetExamStatus(bool isExamStatus);
-
-    bool IsExamMode();
-
-    void SetSafeModeStatus(bool isSafeMode);
-
-    bool IsSafeMode();
-
-    bool GetkioskAppTrustList(std::vector<std::string> &kioskAppTrustList);
-
-    bool IsExistKioskAppTrustList(const std::string &bundleName);
-
-    bool IsRestrictedMode(const int32_t &userId);
-
-    bool GetRestrictedModeTrustList(std::unordered_map<int32_t, std::vector<std::string>> &restrictedModeTrustList);
-
-    bool IsExistRestrictedModeTrustList(const std::string &bundleName, const int32_t &userId);
-
-    bool SetRestrictedModeTrustList(const std::string &value);
 
     /**
      * @brief Set distributed device list.
@@ -925,11 +902,6 @@ private:
     std::shared_ptr<NotificationPreferencesDatabase> preferncesDB_ = nullptr;
     bool isCachedMirrorNotificationEnabledStatus_ = false;
     std::vector<std::string> mirrorNotificationEnabledStatus_ = {};
-    std::atomic<bool> isKioskMode_ = false;
-    std::atomic<bool> isExamMode_ = false;
-    std::atomic<bool> isSafeMode_ = false;
-    std::atomic<bool> isKioskTrustListUpdate_ = false;
-    std::atomic<bool> isRestrictedTrustListUpdate_ = false;
 
     // Collaboration block list cache (multi-user support)
     // Key: userId, Value: set of (bundleName, appIndex) pairs

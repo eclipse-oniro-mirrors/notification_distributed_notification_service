@@ -25,6 +25,7 @@
 #include "common_event_support.h"
 #include "notification_analytics_util.h"
 #include "notification_config_parse.h"
+#include "notification_mode_mgr.h"
 #include "notification_preferences.h"
 #include "notification_ai_extension_wrapper.h"
 #include "notification_clone_manager.h"
@@ -282,12 +283,12 @@ void SystemEventObserver::OnReceiveEvent(const EventFwk::CommonEventData &data)
     } else if (action == EventFwk::CommonEventSupport::COMMON_EVENT_RESTORE_START) {
         NotificationCloneManager::GetInstance().OnRestoreStart(want);
     } else if (action == EventFwk::CommonEventSupport::COMMON_EVENT_KIOSK_MODE_ON) {
-        NotificationPreferences::GetInstance()->SetKioskModeStatus(true);
-        int32_t kioskType = want.GetIntParam("type", 0);
-        NotificationPreferences::GetInstance()->SetExamStatus(kioskType == 1);
+        NotificationModeMgr::GetInstance()->SetKioskMode(true);
+        int32_t kioskType = want.GetIntParam(NotificationModeMgr::KIOSK_EVENT_TYPE_PARAM, 0);
+        NotificationModeMgr::GetInstance()->SetExamMode(kioskType == NotificationModeMgr::KIOSK_EVENT_EXAM_TYPE);
     } else if (action == EventFwk::CommonEventSupport::COMMON_EVENT_KIOSK_MODE_OFF) {
-        NotificationPreferences::GetInstance()->SetKioskModeStatus(false);
-        NotificationPreferences::GetInstance()->SetExamStatus(false);
+        NotificationModeMgr::GetInstance()->SetKioskMode(false);
+        NotificationModeMgr::GetInstance()->SetExamMode(false);
     } else if (action == EventFwk::CommonEventSupport::COMMON_EVENT_BUNDLE_SCAN_FINISHED ||
         action == EventFwk::CommonEventSupport::COMMON_EVENT_USER_STARTED) {
         NotificationLiveViewUtils::GetInstance().NotifyLiveViewEvent(action);

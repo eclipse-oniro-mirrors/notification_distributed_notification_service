@@ -618,43 +618,6 @@ HWTEST_F(NotificationPreferencesInfoTest, GetAllLiveViewEnabledBundles_0500, Tes
 }
 
 /**
- * @tc.name: SetkioskAppTrustList_0100
- * @tc.desc: test SetkioskAppTrustList.
- * @tc.type: FUNC
- */
-HWTEST_F(NotificationPreferencesInfoTest, SetkioskAppTrustList_0100, TestSize.Level1)
-{
-    std::shared_ptr<NotificationPreferencesInfo> preferencesInfo = std::make_shared<NotificationPreferencesInfo>();
-    ASSERT_NE(preferencesInfo, nullptr);
-    std::vector<std::string> kioskAppTrustList;
-    kioskAppTrustList.push_back("testBundleName");
-    preferencesInfo->SetkioskAppTrustList(kioskAppTrustList);
-    ASSERT_EQ(preferencesInfo->kioskAppTrustList_.size(), 1);
-}
-
-/**
- * @tc.name: GetkioskAppTrustList_0100
- * @tc.desc: test GetkioskAppTrustList.
- * @tc.type: FUNC
- */
-HWTEST_F(NotificationPreferencesInfoTest, GetkioskAppTrustList_0100, TestSize.Level1)
-{
-    std::shared_ptr<NotificationPreferencesInfo> preferencesInfo = std::make_shared<NotificationPreferencesInfo>();
-    ASSERT_NE(preferencesInfo, nullptr);
-    std::vector<std::string> resultList;
-    auto ret = preferencesInfo->GetkioskAppTrustList(resultList);
-    ASSERT_EQ(ret, false);
-
-    std::vector<std::string> kioskAppTrustList;
-    kioskAppTrustList.push_back("testBundleName");
-    preferencesInfo->SetkioskAppTrustList(kioskAppTrustList);
-    ASSERT_EQ(preferencesInfo->kioskAppTrustList_.size(), 1);
-
-    ret = preferencesInfo->GetkioskAppTrustList(resultList);
-    ASSERT_EQ(ret, true);
-}
-
-/**
  * @tc.name: GetDisableNotificationInfo_0500
  * @tc.desc: test GetDisableNotificationInfo.
  * @tc.type: FUNC
@@ -1284,62 +1247,6 @@ HWTEST_F(NotificationPreferencesInfoTest, GetAllDoNotDisturbProfiles_0600, TestS
 
     preferencesInfo->GetAllDoNotDisturbProfiles(100, profiles);
     ASSERT_EQ(profiles.size(), 1);
-}
-
-/**
- * @tc.name: GetRestrictedModeTrustList_0100
- * @tc.desc: test GetRestrictedModeTrustList with empty trust list returns false.
- * @tc.type: FUNC
- * @tc.require: issue
- */
-HWTEST_F(NotificationPreferencesInfoTest, GetRestrictedModeTrustList_0100, TestSize.Level1)
-{
-    std::shared_ptr<NotificationPreferencesInfo> preferencesInfo = std::make_shared<NotificationPreferencesInfo>();
-    std::unordered_map<int32_t, std::vector<std::string>> resultList;
-    auto ret = preferencesInfo->GetRestrictedModeTrustList(resultList);
-    EXPECT_FALSE(ret);
-    EXPECT_TRUE(resultList.empty());
-}
-
-/**
- * @tc.name: GetRestrictedModeTrustList_0200
- * @tc.desc: test GetRestrictedModeTrustList with valid bundle list sizes returns true and copies list.
- * @tc.type: FUNC
- * @tc.require: issue
- */
-HWTEST_F(NotificationPreferencesInfoTest, GetRestrictedModeTrustList_0200, TestSize.Level1)
-{
-    std::shared_ptr<NotificationPreferencesInfo> preferencesInfo = std::make_shared<NotificationPreferencesInfo>();
-    std::unordered_map<int32_t, std::vector<std::string>> restrictedModeTrustList;
-    restrictedModeTrustList[100] = {"com.test.example"};
-    preferencesInfo->SetRestrictedModeTrustList(restrictedModeTrustList);
-
-    std::unordered_map<int32_t, std::vector<std::string>> resultList;
-    auto ret = preferencesInfo->GetRestrictedModeTrustList(resultList);
-    EXPECT_TRUE(ret);
-    ASSERT_EQ(resultList.size(), 1);
-    EXPECT_EQ(resultList[100].size(), 1);
-    EXPECT_EQ(resultList[100][0], "com.test.example");
-}
-
-/**
- * @tc.name: GetRestrictedModeTrustList_0400
- * @tc.desc: test GetRestrictedModeTrustList with bundle list size equal to MAX_BUNDLE_LIST_SIZE returns true.
- * @tc.type: FUNC
- * @tc.require: issue
- */
-HWTEST_F(NotificationPreferencesInfoTest, GetRestrictedModeTrustList_0400, TestSize.Level1)
-{
-    std::shared_ptr<NotificationPreferencesInfo> preferencesInfo = std::make_shared<NotificationPreferencesInfo>();
-    std::unordered_map<int32_t, std::vector<std::string>> restrictedModeTrustList;
-    restrictedModeTrustList[100] = std::vector<std::string>(MAX_BUNDLE_LIST_SIZE, "bundle");
-    preferencesInfo->SetRestrictedModeTrustList(restrictedModeTrustList);
-
-    std::unordered_map<int32_t, std::vector<std::string>> resultList;
-    auto ret = preferencesInfo->GetRestrictedModeTrustList(resultList);
-    EXPECT_TRUE(ret);
-    ASSERT_EQ(resultList.size(), 1);
-    EXPECT_EQ(resultList[100].size(), static_cast<size_t>(MAX_BUNDLE_LIST_SIZE));
 }
 
 /**

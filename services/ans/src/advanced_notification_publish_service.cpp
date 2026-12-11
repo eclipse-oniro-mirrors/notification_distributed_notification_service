@@ -38,6 +38,7 @@
 #endif
 #include "notification_extension_wrapper.h"
 #include "notification_local_live_view_subscriber_manager.h"
+#include "notification_mode_mgr.h"
 #include "common_event_manager.h"
 #include "common_event_support.h"
 #include "common_event_publish_info.h"
@@ -867,10 +868,12 @@ AnsStatus AdvancedNotificationService::PublishNotificationBySa(const sptr<Notifi
             return;
         }
 #endif
-        if (IsDisableNotificationForSaByRestrictedMode(bundle, record->notification->GetRecvUserId(),
-            directAgency, uid)) {
+        auto blockStatus = NotificationModeMgr::GetInstance()->CheckPublishBlockedForSa(bundle,
+            record->notification->GetRecvUserId(), directAgency, uid);
+        if (!blockStatus.Ok()) {
             ANS_LOGE("bundle(%{public}s) not in trust list.", bundle.c_str());
-            ansStatus = AnsStatus(ERR_ANS_INNER_REJECTED_WITH_DISABLE_NOTIFICATION, "bundle not in trust list");
+            ansStatus = AnsStatus(blockStatus.GetErrCode(), blockStatus.GetMsg(),
+                EventSceneId::SCENE_4, EventBranchId::BRANCH_1);
             return;
         }
         if (!bundleOption->GetBundleName().empty() &&
@@ -1289,78 +1292,6 @@ bool AdvancedNotificationService::IsDisableNotification(const std::string &bundl
         return false;
     }
     return IsDisableNotificationInner(bundleName, userId);
-}
-
-bool AdvancedNotificationService::IsThirdpartyForSafeMode(int32_t ownerUid)
-{
-    if (!NotificationPreferences::GetInstance()->IsSafeMode()) {
-        return false;
-    }
-    return !BundleManagerHelper::GetInstance()->IsSystemApp(ownerUid);
-}
-
-bool AdvancedNotificationService::IsDisableNotificationByRestrictedMode(
-    const std::string &bundleName, const int32_t &userId, int32_t ownerUid)
-{
-    if (IsThirdpartyForSafeMode(ownerUid)) {
-        ANS_LOGE("Safe Mode is on.");
-        return true;
-    }
-    bool isKioskMode = NotificationPreferences::GetInstance()->IsKioskMode();
-    bool isExamMode = NotificationPreferences::GetInstance()->IsExamMode();
-    if (isKioskMode && !isExamMode && !IsExistRestrictedModeTrustList(bundleName, userId)) {
-        ANS_LOGE("Kiosk Mode is on.");
-        return true;
-    }
-    bool isRestrictedMode = NotificationPreferences::GetInstance()->IsRestrictedMode(userId);
-    if (isRestrictedMode && !IsExistRestrictedModeTrustList(bundleName, userId)) {
-        ANS_LOGE("Restricted Mode is on.");
-        return true;
-    }
-    return false;
-}
-
-bool AdvancedNotificationService::IsDisableNotificationForSaByRestrictedMode(
-    const std::string &bundleName, const int32_t &userId, bool directAgency, int32_t ownerUid)
-{
-    bool isAppAgent = false;
-    if (!directAgency && !bundleName.empty()) {
-        isAppAgent = true;
-    }
-    if (isAppAgent && IsThirdpartyForSafeMode(ownerUid)) {
-        ANS_LOGE("Safe Mode is on.");
-        return true;
-    }
-    bool isKioskMode = NotificationPreferences::GetInstance()->IsKioskMode();
-    bool isExamMode = NotificationPreferences::GetInstance()->IsExamMode();
-    if (isKioskMode && isAppAgent && !isExamMode && !IsExistRestrictedModeTrustList(bundleName, userId)) {
-        ANS_LOGE("Kiosk Mode is on.");
-        return true;
-    }
-    bool isRestrictedMode = NotificationPreferences::GetInstance()->IsRestrictedMode(userId);
-    if (isRestrictedMode && isAppAgent && !IsExistRestrictedModeTrustList(bundleName, userId)) {
-        ANS_LOGE("Restricted Mode is on.");
-        return true;
-    }
-    return false;
-}
-
-/*
-    When bundleName exists in "kioskAppTrustList" or "restrictedModeTrustList",
-    the notification can be sent successfully regardless of the current mode.
-*/
-bool AdvancedNotificationService::IsExistRestrictedModeTrustList(const std::string &bundleName, const int32_t &userId)
-{
-    if (NotificationPreferences::GetInstance()->IsExistKioskAppTrustList(bundleName)) {
-        ANS_LOGI("kioskAppTrustList bundle(%{public}s) is exist.", bundleName.c_str());
-        return true;
-    }
-    if (NotificationPreferences::GetInstance()->IsExistRestrictedModeTrustList(bundleName, userId)) {
-        ANS_LOGI("restrictedModeTrustList bundle(%{public}s) exist in userId(%{public}d).",
-            bundleName.c_str(), userId);
-        return true;
-    }
-    return false;
 }
 
 bool AdvancedNotificationService::IsNeedToControllerByDisableNotification(const sptr<NotificationRequest> &request)

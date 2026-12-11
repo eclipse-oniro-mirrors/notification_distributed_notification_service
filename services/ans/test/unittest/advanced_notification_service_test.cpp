@@ -40,6 +40,7 @@
 #include "common_event_support.h"
 #include "iremote_object.h"
 #include "mock_ipc_skeleton.h"
+#include "notification_mode_mgr.h"
 #include "notification_preferences.h"
 #include "notification_subscriber.h"
 #include "notification_subscriber_manager.h"
@@ -5049,7 +5050,7 @@ HWTEST_F(AdvancedNotificationServiceTest, Publish_SafeMode_0001, Function | Smal
     ASSERT_EQ(advancedNotificationService_->SetNotificationsEnabledForSpecialBundle(std::string(),
         new NotificationBundleOption(TEST_DEFUALT_BUNDLE, SYSTEM_APP_UID), true), (int)ERR_OK);
     std::string label = "PublishWithSafeMode's label";
-    NotificationPreferences::GetInstance()->SetSafeModeStatus(true);
+    NotificationModeMgr::GetInstance()->safeMode_ = true;
 
     sptr<NotificationRequest> req = new NotificationRequest(3);
     req->SetSlotType(NotificationConstant::OTHER);
@@ -5069,7 +5070,7 @@ HWTEST_F(AdvancedNotificationServiceTest, Publish_SafeMode_0001, Function | Smal
     EXPECT_NE(advancedNotificationService_->Publish(label, sysReq),
         (int)ERR_ANS_INNER_REJECTED_WITH_DISABLE_NOTIFICATION);
 
-    NotificationPreferences::GetInstance()->SetSafeModeStatus(false);
+    NotificationModeMgr::GetInstance()->safeMode_ = false;
 }
 
 /**

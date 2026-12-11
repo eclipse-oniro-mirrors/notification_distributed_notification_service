@@ -28,6 +28,7 @@
 
 #include "hitrace_meter_adapter.h"
 #include "notification_analytics_util.h"
+#include "notification_mode_mgr.h"
 #include "notification_preferences.h"
 #include "os_account_manager.h"
 #include "os_account_manager_helper.h"
@@ -38,7 +39,7 @@ namespace OHOS {
 namespace Notification {
 AnsStatus AdvancedNotificationService::AtomicServicePublish(const sptr<NotificationRequest> &request)
 {
-    if (NotificationPreferences::GetInstance()->IsSafeMode()) {
+    if (NotificationModeMgr::GetInstance()->IsModeActive(NotificationModeMgr::Mode::SAFE)) {
         ANS_LOGE("Safe Mode is on.");
         return AnsStatus(ERR_ANS_INNER_REJECTED_WITH_DISABLE_NOTIFICATION,
             "Safe Mode is on, atomic service notification rejected.");

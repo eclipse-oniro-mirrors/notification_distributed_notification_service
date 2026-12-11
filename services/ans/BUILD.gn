@@ -153,6 +153,7 @@ ohos_source_set("ans_service_sources") {
     "src/notification_dialog_manager.cpp",
     "src/notification_extension_wrapper.cpp",
     "src/notification_local_live_view_subscriber_manager.cpp",
+    "src/notification_mode_mgr.cpp",
     "src/notification_preferences.cpp",
     "src/notification_preferences_database.cpp",
     "src/notification_preferences_info.cpp",

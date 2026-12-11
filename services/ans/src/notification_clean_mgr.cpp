@@ -24,6 +24,7 @@
 #include "ans_log_wrapper.h"
 #include "ans_service_errors.h"
 #include "boot_detector_hiview.h"
+#include "notification_analytics_util.h"
 #include "notification_rdb_constant.h"
 #include "rdb_errno.h"
 #include "rdb_helper.h"
@@ -99,9 +100,12 @@ NotificationCleanMgr::~NotificationCleanMgr() {}
 int32_t NotificationCleanMgr::OnClean()
 {
     ANS_LOGI("NotificationCleanMgr OnClean start");
+    HaMetaMessage message = HaMetaMessage(EventSceneId::SCENE_38, EventBranchId::BRANCH_0);
     std::string mirrorDbDir = GetMirrorDbDir();
     if (mirrorDbDir.empty()) {
         ANS_LOGE("BOPD clean: get mirror db dir failed");
+        NotificationAnalyticsUtil::ReportModifyEvent(message.Message("get mirror db dir failed")
+            .ErrorCode(ERR_ANS_INNER_INVALID_OPERATION).BranchId(EventBranchId::BRANCH_1));
         return ERR_ANS_INNER_INVALID_OPERATION;
     }
     NotifyCleanupStart();
@@ -109,13 +113,18 @@ int32_t NotificationCleanMgr::OnClean()
     int32_t ret = CleanRdbFiles(mirrorDbDir);
     if (ret != ERR_ANS_INNER_OK) {
         ANS_LOGE("BOPD clean: clean rdb files failed, err is %{public}d.", ret);
+        NotificationAnalyticsUtil::ReportModifyEvent(message.Message("clean rdb files failed")
+            .ErrorCode(ret).BranchId(EventBranchId::BRANCH_2));
         return ret;
     }
     ret = CleanKeyFileDir(mirrorDbDir);
     if (ret != ERR_ANS_INNER_OK) {
         ANS_LOGE("BOPD clean: clean keyfile dir failed, err is %{public}d.", ret);
+        NotificationAnalyticsUtil::ReportModifyEvent(message.Message("clean keyfile dir failed")
+            .ErrorCode(ret).BranchId(EventBranchId::BRANCH_3));
         return ret;
     }
+    NotificationAnalyticsUtil::ReportModifyEvent(message.Message("clean notification data success"));
     ANS_LOGI("NotificationCleanMgr OnClean end");
     return ERR_ANS_INNER_OK;
 }

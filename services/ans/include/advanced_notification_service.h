@@ -1914,14 +1914,6 @@ public:
 
     bool IsDisableNotification(const std::string &bundleName, const int32_t userId);
 
-    bool IsDisableNotificationByRestrictedMode(const std::string &bundleName, const int32_t &userId,
-        int32_t ownerUid = DEFAULT_UID);
-
-    bool IsDisableNotificationForSaByRestrictedMode(const std::string &bundleName,
-        const int32_t &userId, bool directAgency, int32_t ownerUid = DEFAULT_UID);
-
-    bool IsThirdpartyForSafeMode(int32_t ownerUid);
-
     bool IsNeedToControllerByDisableNotification(const sptr<NotificationRequest> &request);
     
     bool IsBundleSilentAuthLocked(const sptr<NotificationBundleOption> &bundleOption);
@@ -2618,7 +2610,6 @@ private:
         const bool easyAbroad);
     void ClearSlotTypeData(const sptr<NotificationRequest> &request, int32_t callingUid, int32_t sourceType);
     ErrCode RegisterPushCallbackTokenCheck();
-    bool IsExistRestrictedModeTrustList(const std::string &bundleName, const int32_t &userId);
     ErrCode RemoveDistributedNotifications(const std::vector<std::string>& hashcodes,
         const int32_t removeReason);
     ErrCode RemoveDistributedNotifications(const NotificationConstant::SlotType& slotType,

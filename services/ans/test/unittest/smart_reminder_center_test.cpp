@@ -18,6 +18,7 @@
 #include "singleton.h"
 #define private public
 #define protected public
+#include "notification_mode_mgr.h"
 #include "notification_preferences.h"
 #include "smart_reminder_center.h"
 #include "distributed_device_data_service.h"
@@ -180,11 +181,11 @@ HWTEST_F(SmartReminderCenterTest, IsCollaborationAllowed_NotSharedLiveView_00003
 HWTEST_F(SmartReminderCenterTest, IsCollaborationAllowed_00004, Function | SmallTest | Level1)
 {
     sptr<NotificationRequest> request(new NotificationRequest(1));
-    NotificationPreferences::GetInstance()->SetExamStatus(true);
+    NotificationModeMgr::GetInstance()->SetExamMode(true);
     auto res = smartReminderCenter_->IsCollaborationAllowed(request);
     ASSERT_FALSE(res);
 
-    NotificationPreferences::GetInstance()->SetExamStatus(false);
+    NotificationModeMgr::GetInstance()->SetExamMode(false);
     res = smartReminderCenter_->IsCollaborationAllowed(request);
     ASSERT_TRUE(res);
 }

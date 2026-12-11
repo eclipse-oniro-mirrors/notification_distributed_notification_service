@@ -1028,7 +1028,6 @@ bool NotificationPreferencesDatabase::ParseFromDisturbeDB(NotificationPreference
     }
     GetDisableNotificationInfo(info);
     GetSilentAuthNotificationInfo(info);
-    GetRestrictedModeTrustList(info);
 
     return true;
 }
@@ -4665,50 +4664,6 @@ void NotificationPreferencesDatabase::GetSilentAuthNotificationInfo(Notification
     info.AddSilentAuthNotificationInfo(value);
 }
 
-bool NotificationPreferencesDatabase::GetRestrictedModeTrustList(NotificationPreferencesInfo &info)
-{
-    if (!CheckRdbStore()) {
-        ANS_LOGE("null rdbStore");
-        return false;
-    }
-    std::string value;
-    std::unordered_map<int32_t, std::vector<std::string>> restrictedModeTrustList;
-    int32_t result = rdbDataManager_->QueryData(RESTRICTED_MODE_TRUST_LIST_KEY, value, ZERO_USER_ID);
-    if (result != NativeRdb::E_OK) {
-        ANS_LOGE("Query agent relationships failed.");
-        return false;
-    }
-    if (value.empty() || !nlohmann::json::accept(value)) {
-        ANS_LOGE("Invalid json string");
-        return false;
-    }
-    nlohmann::json jsonObject = nlohmann::json::parse(value, nullptr, false);
-    if (jsonObject.is_discarded() || !jsonObject.is_array()) {
-        ANS_LOGE("Parse restricted mode trust list failed due to data is discarded or not array");
-        return false;
-    }
-    for (const auto &item : jsonObject) {
-        if (!item.contains("userId") || !item["userId"].is_number_integer()) {
-            ANS_LOGE("Missing or invalid 'userId' field");
-            return false;
-        }
-        int32_t userId = item["userId"];
-        if (!item.contains("trustList") || !item["trustList"].is_array()) {
-            ANS_LOGE("Missing or invalid 'trustList' field");
-            return false;
-        }
-        std::vector<std::string> trustList;
-        for (const auto &trustItem : item["trustList"]) {
-            if (trustItem.is_string()) {
-                trustList.push_back(trustItem.get<std::string>());
-            }
-        }
-        restrictedModeTrustList[userId] = trustList;
-    }
-    info.SetRestrictedModeTrustList(restrictedModeTrustList);
-    return true;
-}
-
 bool NotificationPreferencesDatabase::GetAllDistribuedEnabledBundles(int32_t userId,
     const std::string &deviceType, std::vector<NotificationBundleOption> &bundleOption)
 {
@@ -5167,5 +5122,14 @@ int32_t NotificationPreferencesDatabase::GetKvFromDb(
     return retCode;
 }
 #endif
+
+int32_t NotificationPreferencesDatabase::QueryKvFromDb(
+    const std::string &key, std::string &value, const int32_t &userId)
+{
+    if (!CheckRdbStore()) {
+        return NativeRdb::E_ERROR;
+    }
+    return rdbDataManager_->QueryData(key, value, userId);
+}
 }  // namespace Notification
 }  // namespace OHOS

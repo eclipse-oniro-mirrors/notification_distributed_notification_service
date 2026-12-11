@@ -402,15 +402,8 @@ public:
     bool GetSilentAuthNotificationInfo(NotificationSilentAuth &silentAuthInfo);
     void AddSilentAuthNotificationInfo(const std::string &value);
     ErrCode GetAllLiveViewEnabledBundles(const int32_t userId, std::vector<NotificationBundleOption> &bundleOption);
-    void SetkioskAppTrustList(const std::vector<std::string> &kioskAppTrustList);
-    bool GetkioskAppTrustList(std::vector<std::string> &kioskAppTrustList) const;
     bool GetUserDisableNotificationInfo(int32_t userId, NotificationDisable &notificationDisable);
     bool GetUserSilentAuthNotificationInfo(int32_t userId, NotificationSilentAuth &silentAuthInfo);
-    bool IsRestrictedMode(const int32_t &userId);
-    void SetRestrictedModeTrustList(const std::unordered_map<int32_t,
-        std::vector<std::string>> &restrictedModeTrustList);
-    bool GetRestrictedModeTrustList(std::unordered_map<int32_t,
-        std::vector<std::string>> &restrictedModeTrustList) const;
     void UpdateNotificationStatisticsByBundle(int32_t bundleId, const NotificationStatistics &statistics);
     bool GetNotificationStatisticsByBundle(int32_t bundleId, NotificationStatistics &statistics);
     void RemoveNotificationStatisticsByBundle(int32_t bundleId);
@@ -446,8 +439,6 @@ private:
     using BundleKey = std::string;
     LRUCache<BundleKey, BundleInfo> bundleCache_;
 
-    std::vector<std::string> kioskAppTrustList_;
-    std::unordered_map<int32_t, std::vector<std::string>> restrictedModeTrustList_;
     std::unordered_map<std::string, SilentReminderInfo> silentReminderInfos_;
 
     struct DisableNotificationInfo {

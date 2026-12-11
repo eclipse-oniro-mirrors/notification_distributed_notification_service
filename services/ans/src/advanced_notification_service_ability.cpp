@@ -24,6 +24,7 @@
 #endif
 #include "advanced_notification_service.h"
 #include "notification_clean_mgr.h"
+#include "notification_mode_mgr.h"
 #include "notification_preferences.h"
 #ifdef ENABLE_ANS_TELEPHONY_CUST_WRAPPER
 #include "telephony_extension_wrapper.h"
@@ -44,7 +45,6 @@ const std::string EXTENSION_BACKUP = "backup";
 const std::string EXTENSION_RESTORE = "restore";
 const std::string EXTENSION_CLEAN = "sa_cleanup";
 const std::string BOOTEVENT_ANS_REGISTER_READY = "bootevent.ans.register.ready";
-const std::string CLEANUP_MODE_PARAM = "ohos.boot.cleanup.mode";
 const std::string PARAM_TRUE = "true";
 const int32_t ALL_CONNECT_SA_ID = 70633;
 
@@ -59,7 +59,8 @@ AdvancedNotificationServiceAbility::~AdvancedNotificationServiceAbility()
 
 void AdvancedNotificationServiceAbility::OnStart()
 {
-    if (IsBopdOrRescueMode()) {
+    if (NotificationModeMgr::GetInstance()->IsModeActive(NotificationModeMgr::Mode::BOPD) ||
+        NotificationModeMgr::GetInstance()->IsModeActive(NotificationModeMgr::Mode::RESCUE)) {
         ANS_LOGW("Skip init agentmgr in bopd or rescue mode");
         return;
     }
@@ -72,14 +73,13 @@ void AdvancedNotificationServiceAbility::OnStart()
         ANS_LOGE("Failed to create AdvancedNotificationService instance.");
         return;
     }
-    NotificationPreferences::GetInstance()->SetSafeModeStatus(IsSafeBootMode());
     service_->CreateDialogManager();
-    
+
     if (!Publish(service_)) {
         return;
     }
 
-    if (IsCleanupModeEnabled()) {
+    if (NotificationModeMgr::GetInstance()->IsModeActive(NotificationModeMgr::Mode::CLEANUP)) {
         ANS_LOGW("Cleanup mode, skip remaining init and send register ready");
         ProcessRegisterReady();
         return;
@@ -223,7 +223,7 @@ int32_t AdvancedNotificationServiceAbility::OnExtension(const std::string& exten
 {
     ANS_LOGI("extension is %{public}s.", extension.c_str());
     if (extension == EXTENSION_CLEAN) {
-        if (!IsCleanupModeEnabled()) {
+        if (!NotificationModeMgr::GetInstance()->IsModeActive(NotificationModeMgr::Mode::CLEANUP)) {
             ANS_LOGE("OnClean dispatched but not in Cleanup mode, refuse to clean");
             return ERR_ANS_INNER_NOT_ALLOWED;
         }
@@ -249,37 +249,6 @@ int32_t AdvancedNotificationServiceAbility::OnExtension(const std::string& exten
         return notificationService->OnRestore(data, reply);
     }
     return ERR_OK;
-}
-
-bool AdvancedNotificationServiceAbility::IsBopdMode()
-{
-    const std::unordered_set<std::string> bopdModeSet = {
-        "0x2",
-        "0x3",
-        "0x6",
-        "0x7",
-        "0xa",
-        "0xe",
-        "0xf",
-    };
-    auto mode = OHOS::system::GetParameter("ohos.boot.bopd.mode", "NA");
-    return bopdModeSet.find(mode) != bopdModeSet.end();
-}
-
-bool AdvancedNotificationServiceAbility::IsBopdOrRescueMode()
-{
-    bool isBopdOrRescue = (IsBopdMode() || OHOS::system::GetParameter("soc.boot.mode", "") == "rescue");
-    return isBopdOrRescue;
-}
-
-bool AdvancedNotificationServiceAbility::IsSafeBootMode()
-{
-    return OHOS::system::GetParameter("ohos.boot.mode", "") == "safemode";
-}
-
-bool AdvancedNotificationServiceAbility::IsCleanupModeEnabled()
-{
-    return OHOS::system::GetParameter(CLEANUP_MODE_PARAM, "") == PARAM_TRUE;
 }
 
 void AdvancedNotificationServiceAbility::ProcessRegisterReady()

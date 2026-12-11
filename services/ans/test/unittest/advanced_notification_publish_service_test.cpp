@@ -35,6 +35,7 @@
 #include "ans_service_errors.h"
 #include "ans_log_wrapper.h"
 #include "accesstoken_kit.h"
+#include "notification_mode_mgr.h"
 #include "notification_preferences.h"
 #include "notification_constant.h"
 #include "ans_ut_constant.h"
@@ -3379,258 +3380,289 @@ HWTEST_F(AnsPublishServiceTest, CollaborateFilter_00002, Function | SmallTest | 
     NotificationPreferences::GetInstance()->SetDistributedAuthStatus(deviceType, deviceId, userId, false);
 }
 
-/**
- * @tc.name: IsExistRestrictedModeTrustList_001
- * @tc.desc: Test IsExistRestrictedModeTrustList
- * @tc.type: FUNC
- */
-HWTEST_F(AnsPublishServiceTest, IsExistRestrictedModeTrustList_001, Function | SmallTest | Level1)
+static void ResetModeMgr()
 {
-    std::string bundleName = "";
-    int32_t userId = 0;
-    bool result = advancedNotificationService_->IsExistRestrictedModeTrustList(bundleName, userId);
-    EXPECT_FALSE(result);
-    bundleName = "com.test.example";
-    NotificationPreferences::GetInstance()->preferencesInfo_.kioskAppTrustList_.emplace_back(bundleName);
-    result = advancedNotificationService_->IsExistRestrictedModeTrustList(bundleName, userId);
-    EXPECT_TRUE(result);
+    auto modeMgr = NotificationModeMgr::GetInstance();
+    modeMgr->SetKioskMode(false);
+    modeMgr->SetExamMode(false);
+    modeMgr->safeMode_ = false;
+    modeMgr->SetKioskAppTrustListFromJson("[]");
+    modeMgr->kioskTrustListNeedRefreshFromDb_ = false;
+    modeMgr->SetRestrictedModeTrustListFromJson("[]");
+    modeMgr->restrictedTrustListNeedRefreshFromDb_ = false;
+}
+
+static void SetKioskListFresh(const std::string &json)
+{
+    auto modeMgr = NotificationModeMgr::GetInstance();
+    modeMgr->SetKioskAppTrustListFromJson(json);
+    modeMgr->kioskTrustListNeedRefreshFromDb_ = false;
+}
+
+static void SetRestrictedListFresh(const std::string &json)
+{
+    auto modeMgr = NotificationModeMgr::GetInstance();
+    modeMgr->SetRestrictedModeTrustListFromJson(json);
+    modeMgr->restrictedTrustListNeedRefreshFromDb_ = false;
 }
 
 /**
- * @tc.name: IsExistRestrictedModeTrustList_002
- * @tc.desc: Test IsExistRestrictedModeTrustList
+ * @tc.name: IsExemptedByAnyTrustList_001
+ * @tc.desc: Test IsExemptedByAnyTrustList with kiosk trust list
  * @tc.type: FUNC
  */
-HWTEST_F(AnsPublishServiceTest, IsExistRestrictedModeTrustList_002, Function | SmallTest | Level1)
+HWTEST_F(AnsPublishServiceTest, IsExemptedByAnyTrustList_001, Function | SmallTest | Level1)
 {
+    ResetModeMgr();
+    std::string bundleName = "";
+    int32_t userId = 0;
+    EXPECT_FALSE(NotificationModeMgr::GetInstance()->IsExemptedByAnyTrustList(bundleName, userId));
+    bundleName = "com.test.example";
+    SetKioskListFresh("[\"com.test.example\"]");
+    EXPECT_TRUE(NotificationModeMgr::GetInstance()->IsExemptedByAnyTrustList(bundleName, userId));
+}
+
+/**
+ * @tc.name: IsExemptedByAnyTrustList_002
+ * @tc.desc: Test IsExemptedByAnyTrustList with restricted mode trust list
+ * @tc.type: FUNC
+ */
+HWTEST_F(AnsPublishServiceTest, IsExemptedByAnyTrustList_002, Function | SmallTest | Level1)
+{
+    ResetModeMgr();
     int32_t userId = 100;
     std::string bundleName = "com.test.example";
-    NotificationPreferences::GetInstance()->preferencesInfo_.restrictedModeTrustList_.clear();
-    bool result = advancedNotificationService_->IsExistRestrictedModeTrustList(bundleName, userId);
-    EXPECT_FALSE(result);
-    std::vector<std::string> bundleList = {bundleName};
-    NotificationPreferences::GetInstance()->preferencesInfo_.restrictedModeTrustList_[userId] = bundleList;
-    result = advancedNotificationService_->IsExistRestrictedModeTrustList(bundleName, userId);
-    EXPECT_TRUE(result);
+    EXPECT_FALSE(NotificationModeMgr::GetInstance()->IsExemptedByAnyTrustList(bundleName, userId));
+    SetRestrictedListFresh("[{\"userId\":100,\"trustList\":[\"com.test.example\"]}]");
+    EXPECT_TRUE(NotificationModeMgr::GetInstance()->IsExemptedByAnyTrustList(bundleName, userId));
     bundleName = "com.test.example1";
-    result = advancedNotificationService_->IsExistRestrictedModeTrustList(bundleName, userId);
-    EXPECT_FALSE(result);
+    EXPECT_FALSE(NotificationModeMgr::GetInstance()->IsExemptedByAnyTrustList(bundleName, userId));
 }
 
 /**
- * @tc.name: IsDisableNotificationByRestrictedMode_001
- * @tc.desc: Test IsDisableNotificationByRestrictedMode
+ * @tc.name: CheckPublishBlocked_001
+ * @tc.desc: Test CheckPublishBlocked with kiosk mode blocking and trust-list exemption
  * @tc.type: FUNC
  */
-HWTEST_F(AnsPublishServiceTest, IsDisableNotificationByRestrictedMode_001, Function | SmallTest | Level1)
+HWTEST_F(AnsPublishServiceTest, CheckPublishBlocked_001, Function | SmallTest | Level1)
 {
     AAFwk::MockSetKioskStatus(ERR_INVALID_OPERATION, true);
+    ResetModeMgr();
     std::string bundleName = "";
     int32_t userId = 0;
-    bool result = advancedNotificationService_->IsDisableNotificationByRestrictedMode(bundleName, userId);
-    EXPECT_FALSE(result);
-    NotificationPreferences::GetInstance()->SetKioskModeStatus(true);
-    result = advancedNotificationService_->IsDisableNotificationByRestrictedMode(bundleName, userId);
-    EXPECT_TRUE(result);
+    EXPECT_TRUE(NotificationModeMgr::GetInstance()->CheckPublishBlocked(bundleName, userId, SYSTEM_APP_UID).Ok());
+    NotificationModeMgr::GetInstance()->SetKioskMode(true);
+    EXPECT_FALSE(NotificationModeMgr::GetInstance()->CheckPublishBlocked(bundleName, userId, SYSTEM_APP_UID).Ok());
     bundleName = "com.test.example";
-    NotificationPreferences::GetInstance()->preferencesInfo_.kioskAppTrustList_.emplace_back(bundleName);
-    result = advancedNotificationService_->IsDisableNotificationByRestrictedMode(bundleName, userId);
-    EXPECT_FALSE(result);
+    SetKioskListFresh("[\"com.test.example\"]");
+    EXPECT_TRUE(NotificationModeMgr::GetInstance()->CheckPublishBlocked(bundleName, userId, SYSTEM_APP_UID).Ok());
+    NotificationModeMgr::GetInstance()->SetKioskMode(false);
 }
 
 /**
- * @tc.name: IsDisableNotificationByRestrictedMode_002
- * @tc.desc: Test IsDisableNotificationByRestrictedMode
+ * @tc.name: CheckPublishBlocked_002
+ * @tc.desc: Test CheckPublishBlocked with restricted user exempted by own trust list
  * @tc.type: FUNC
  */
-HWTEST_F(AnsPublishServiceTest, IsDisableNotificationByRestrictedMode_002, Function | SmallTest | Level1)
+HWTEST_F(AnsPublishServiceTest, CheckPublishBlocked_002, Function | SmallTest | Level1)
 {
-    std::string bundleName = "com.test.example";
+    ResetModeMgr();
     int32_t userId = 100;
-    std::vector<std::string> bundleList = {bundleName};
-    NotificationPreferences::GetInstance()->preferencesInfo_.restrictedModeTrustList_[userId] = bundleList;
-    bool result = advancedNotificationService_->IsDisableNotificationByRestrictedMode(bundleName, userId);
-    EXPECT_FALSE(result);
+    std::string bundleName = "com.test.example";
+    SetRestrictedListFresh("[{\"userId\":100,\"trustList\":[\"com.test.example\"]}]");
+    EXPECT_TRUE(NotificationModeMgr::GetInstance()->CheckPublishBlocked(bundleName, userId, SYSTEM_APP_UID).Ok());
 }
 
 /**
- * @tc.name: IsDisableNotificationByRestrictedMode_003
- * @tc.desc: Test IsDisableNotificationByRestrictedMode with exam mode exempting kiosk mode.
+ * @tc.name: CheckPublishBlocked_003
+ * @tc.desc: Test CheckPublishBlocked with exam mode exempting kiosk mode
  * @tc.type: FUNC
  */
-HWTEST_F(AnsPublishServiceTest, IsDisableNotificationByRestrictedMode_003, Function | SmallTest | Level1)
+HWTEST_F(AnsPublishServiceTest, CheckPublishBlocked_003, Function | SmallTest | Level1)
 {
     AAFwk::MockSetKioskStatus(ERR_INVALID_OPERATION, true);
+    ResetModeMgr();
     std::string bundleName = "com.test.example";
     int32_t userId = 0;
-    NotificationPreferences::GetInstance()->preferencesInfo_.kioskAppTrustList_.clear();
-    NotificationPreferences::GetInstance()->preferencesInfo_.restrictedModeTrustList_.clear();
-    NotificationPreferences::GetInstance()->SetKioskModeStatus(true);
-    NotificationPreferences::GetInstance()->SetExamStatus(true);
-    bool result = advancedNotificationService_->IsDisableNotificationByRestrictedMode(bundleName, userId);
-    EXPECT_FALSE(result);
+    NotificationModeMgr::GetInstance()->SetKioskMode(true);
+    NotificationModeMgr::GetInstance()->SetExamMode(true);
+    EXPECT_TRUE(NotificationModeMgr::GetInstance()->CheckPublishBlocked(bundleName, userId, SYSTEM_APP_UID).Ok());
 
-    NotificationPreferences::GetInstance()->SetExamStatus(false);
-    result = advancedNotificationService_->IsDisableNotificationByRestrictedMode(bundleName, userId);
-    EXPECT_TRUE(result);
+    NotificationModeMgr::GetInstance()->SetExamMode(false);
+    EXPECT_FALSE(NotificationModeMgr::GetInstance()->CheckPublishBlocked(bundleName, userId, SYSTEM_APP_UID).Ok());
 
-    NotificationPreferences::GetInstance()->SetKioskModeStatus(false);
+    NotificationModeMgr::GetInstance()->SetKioskMode(false);
 }
 
 /**
- * @tc.name: IsDisableNotificationByRestrictedMode_004
- * @tc.desc: Test IsDisableNotificationByRestrictedMode with safe mode blocking notifications
+ * @tc.name: CheckPublishBlocked_004
+ * @tc.desc: Test CheckPublishBlocked with safe mode blocking notifications
  * 1. Safe mode on, third-party app, expects blocked
  * 2. Safe mode on, third-party app in kiosk trust list, expects blocked
  * 3. Safe mode on with exam mode, third-party app, expects blocked
  * 4. Safe mode on, system app, expects not blocked
  * @tc.type: FUNC
  */
-HWTEST_F(AnsPublishServiceTest, IsDisableNotificationByRestrictedMode_004, Function | SmallTest | Level1)
+HWTEST_F(AnsPublishServiceTest, CheckPublishBlocked_004, Function | SmallTest | Level1)
 {
+    ResetModeMgr();
     std::string bundleName = "com.test.example";
     int32_t userId = 0;
-    NotificationPreferences::GetInstance()->preferencesInfo_.kioskAppTrustList_.clear();
-    NotificationPreferences::GetInstance()->preferencesInfo_.restrictedModeTrustList_.clear();
-    NotificationPreferences::GetInstance()->SetSafeModeStatus(true);
-    bool result = advancedNotificationService_->IsDisableNotificationByRestrictedMode(bundleName, userId);
-    EXPECT_TRUE(result);
+    auto modeMgr = NotificationModeMgr::GetInstance();
+    modeMgr->safeMode_ = true;
+    EXPECT_FALSE(modeMgr->CheckPublishBlocked(bundleName, userId, NON_SYSTEM_APP_UID).Ok());
 
-    NotificationPreferences::GetInstance()->preferencesInfo_.kioskAppTrustList_.emplace_back(bundleName);
-    result = advancedNotificationService_->IsDisableNotificationByRestrictedMode(bundleName, userId);
-    EXPECT_TRUE(result);
+    SetKioskListFresh("[\"com.test.example\"]");
+    EXPECT_FALSE(modeMgr->CheckPublishBlocked(bundleName, userId, NON_SYSTEM_APP_UID).Ok());
 
-    NotificationPreferences::GetInstance()->SetExamStatus(true);
-    result = advancedNotificationService_->IsDisableNotificationByRestrictedMode(bundleName, userId);
-    EXPECT_TRUE(result);
+    modeMgr->SetExamMode(true);
+    EXPECT_FALSE(modeMgr->CheckPublishBlocked(bundleName, userId, NON_SYSTEM_APP_UID).Ok());
 
-    NotificationPreferences::GetInstance()->SetExamStatus(false);
-    result = advancedNotificationService_->IsDisableNotificationByRestrictedMode(bundleName, userId,
-        SYSTEM_APP_UID);
-    EXPECT_FALSE(result);
+    modeMgr->SetExamMode(false);
+    EXPECT_TRUE(modeMgr->CheckPublishBlocked(bundleName, userId, SYSTEM_APP_UID).Ok());
 
-    NotificationPreferences::GetInstance()->SetSafeModeStatus(false);
-    NotificationPreferences::GetInstance()->preferencesInfo_.kioskAppTrustList_.clear();
+    modeMgr->safeMode_ = false;
 }
 
 /**
- * @tc.name: IsDisableNotificationForSaByRestrictedMode_001
- * @tc.desc: Test IsDisableNotificationForSaByRestrictedMode
+ * @tc.name: CheckPublishBlocked_005
+ * @tc.desc: Test CheckPublishBlocked rejects a restricted user outside the trust list
  * @tc.type: FUNC
  */
-HWTEST_F(AnsPublishServiceTest, IsDisableNotificationForSaByRestrictedMode_001, Function | SmallTest | Level1)
+HWTEST_F(AnsPublishServiceTest, CheckPublishBlocked_005, Function | SmallTest | Level1)
 {
-    int32_t userId = 0;
-    std::string bundleName = "com.test.example";
-    EXPECT_FALSE(advancedNotificationService_->IsDisableNotificationForSaByRestrictedMode(bundleName, userId, true));
-
-    bundleName = "";
-    EXPECT_FALSE(advancedNotificationService_->IsDisableNotificationForSaByRestrictedMode(bundleName, userId, false));
-}
-
-/**
- * @tc.name: IsDisableNotificationForSaByRestrictedMode_002
- * @tc.desc: Test IsDisableNotificationForSaByRestrictedMode
- * @tc.type: FUNC
- */
-HWTEST_F(AnsPublishServiceTest, IsDisableNotificationForSaByRestrictedMode_002, Function | SmallTest | Level1)
-{
-    AAFwk::MockSetKioskStatus(ERR_INVALID_OPERATION, true);
-    int32_t userId = 0;
-    std::string bundleName = "com.test.example";
-    NotificationPreferences::GetInstance()->isKioskMode_ = true;
-    NotificationPreferences::GetInstance()->preferencesInfo_.kioskAppTrustList_.clear();
-
-    EXPECT_TRUE(advancedNotificationService_->IsDisableNotificationForSaByRestrictedMode(bundleName, userId, false));
-}
-
-/**
- * @tc.name: IsDisableNotificationForSaByRestrictedMode_003
- * @tc.desc: Test IsDisableNotificationForSaByRestrictedMode
- * @tc.type: FUNC
- */
-HWTEST_F(AnsPublishServiceTest, IsDisableNotificationForSaByRestrictedMode_003, Function | SmallTest | Level1)
-{
+    ResetModeMgr();
     int32_t userId = 100;
     std::string bundleName = "com.test.example";
-    std::vector<std::string> bundleList = {bundleName};
-    NotificationPreferences::GetInstance()->isKioskMode_ = false;
-    NotificationPreferences::GetInstance()->preferencesInfo_.restrictedModeTrustList_[userId] = bundleList;
-
-    EXPECT_FALSE(advancedNotificationService_->IsDisableNotificationForSaByRestrictedMode(bundleName, userId, false));
+    SetRestrictedListFresh("[{\"userId\":100,\"trustList\":[\"com.other.bundle\"]}]");
+    AnsStatus blockStatus = NotificationModeMgr::GetInstance()->CheckPublishBlocked(bundleName, userId,
+        SYSTEM_APP_UID);
+    EXPECT_FALSE(blockStatus.Ok());
+    EXPECT_EQ(blockStatus.GetErrCode(), ERR_ANS_INNER_REJECTED_WITH_DISABLE_NOTIFICATION);
 }
 
 /**
- * @tc.name: IsDisableNotificationForSaByRestrictedMode_004
- * @tc.desc: Test IsDisableNotificationForSaByRestrictedMode with exam mode exempting kiosk mode.
+ * @tc.name: CheckPublishBlockedForSa_001
+ * @tc.desc: Test CheckPublishBlockedForSa with non app-agent requests
  * @tc.type: FUNC
  */
-HWTEST_F(AnsPublishServiceTest, IsDisableNotificationForSaByRestrictedMode_004, Function | SmallTest | Level1)
+HWTEST_F(AnsPublishServiceTest, CheckPublishBlockedForSa_001, Function | SmallTest | Level1)
 {
-    AAFwk::MockSetKioskStatus(ERR_INVALID_OPERATION, true);
+    ResetModeMgr();
     int32_t userId = 0;
     std::string bundleName = "com.test.example";
-    NotificationPreferences::GetInstance()->preferencesInfo_.kioskAppTrustList_.clear();
-    NotificationPreferences::GetInstance()->preferencesInfo_.restrictedModeTrustList_.clear();
-    NotificationPreferences::GetInstance()->SetKioskModeStatus(true);
-    NotificationPreferences::GetInstance()->SetExamStatus(true);
-    EXPECT_FALSE(advancedNotificationService_->IsDisableNotificationForSaByRestrictedMode(bundleName, userId, false));
+    EXPECT_TRUE(NotificationModeMgr::GetInstance()->CheckPublishBlockedForSa(
+        bundleName, userId, true, SYSTEM_APP_UID).Ok());
 
-    NotificationPreferences::GetInstance()->SetExamStatus(false);
-    EXPECT_TRUE(advancedNotificationService_->IsDisableNotificationForSaByRestrictedMode(bundleName, userId, false));
-
-    NotificationPreferences::GetInstance()->SetKioskModeStatus(false);
+    bundleName = "";
+    EXPECT_TRUE(NotificationModeMgr::GetInstance()->CheckPublishBlockedForSa(
+        bundleName, userId, false, SYSTEM_APP_UID).Ok());
 }
 
 /**
- * @tc.name: IsDisableNotificationForSaByRestrictedMode_005
- * @tc.desc: Test IsDisableNotificationForSaByRestrictedMode with safe mode.
+ * @tc.name: CheckPublishBlockedForSa_002
+ * @tc.desc: Test CheckPublishBlockedForSa with kiosk mode blocking app-agent publishing
+ * @tc.type: FUNC
+ */
+HWTEST_F(AnsPublishServiceTest, CheckPublishBlockedForSa_002, Function | SmallTest | Level1)
+{
+    AAFwk::MockSetKioskStatus(ERR_INVALID_OPERATION, true);
+    ResetModeMgr();
+    int32_t userId = 0;
+    std::string bundleName = "com.test.example";
+    NotificationModeMgr::GetInstance()->SetKioskMode(true);
+    EXPECT_FALSE(NotificationModeMgr::GetInstance()->CheckPublishBlockedForSa(
+        bundleName, userId, false, SYSTEM_APP_UID).Ok());
+    NotificationModeMgr::GetInstance()->SetKioskMode(false);
+}
+
+/**
+ * @tc.name: CheckPublishBlockedForSa_003
+ * @tc.desc: Test CheckPublishBlockedForSa with restricted user exempted by own trust list
+ * @tc.type: FUNC
+ */
+HWTEST_F(AnsPublishServiceTest, CheckPublishBlockedForSa_003, Function | SmallTest | Level1)
+{
+    ResetModeMgr();
+    int32_t userId = 100;
+    std::string bundleName = "com.test.example";
+    SetRestrictedListFresh("[{\"userId\":100,\"trustList\":[\"com.test.example\"]}]");
+    EXPECT_TRUE(NotificationModeMgr::GetInstance()->CheckPublishBlockedForSa(
+        bundleName, userId, false, SYSTEM_APP_UID).Ok());
+}
+
+/**
+ * @tc.name: CheckPublishBlockedForSa_004
+ * @tc.desc: Test CheckPublishBlockedForSa with exam mode exempting kiosk mode
+ * @tc.type: FUNC
+ */
+HWTEST_F(AnsPublishServiceTest, CheckPublishBlockedForSa_004, Function | SmallTest | Level1)
+{
+    AAFwk::MockSetKioskStatus(ERR_INVALID_OPERATION, true);
+    ResetModeMgr();
+    int32_t userId = 0;
+    std::string bundleName = "com.test.example";
+    auto modeMgr = NotificationModeMgr::GetInstance();
+    modeMgr->SetKioskMode(true);
+    modeMgr->SetExamMode(true);
+    EXPECT_TRUE(modeMgr->CheckPublishBlockedForSa(bundleName, userId, false, SYSTEM_APP_UID).Ok());
+
+    modeMgr->SetExamMode(false);
+    EXPECT_FALSE(modeMgr->CheckPublishBlockedForSa(bundleName, userId, false, SYSTEM_APP_UID).Ok());
+
+    modeMgr->SetKioskMode(false);
+}
+
+/**
+ * @tc.name: CheckPublishBlockedForSa_005
+ * @tc.desc: Test CheckPublishBlockedForSa with safe mode
  * 1. Safe mode on, SA publishing on behalf of a third-party app, expects blocked
  * 2. Safe mode on, directAgency SA notification, expects not blocked
  * 3. Safe mode on, SA notification without bundle, expects not blocked
  * 4. Safe mode on, SA publishing on behalf of a system app, expects not blocked
  * @tc.type: FUNC
  */
-HWTEST_F(AnsPublishServiceTest, IsDisableNotificationForSaByRestrictedMode_005, Function | SmallTest | Level1)
+HWTEST_F(AnsPublishServiceTest, CheckPublishBlockedForSa_005, Function | SmallTest | Level1)
 {
+    ResetModeMgr();
     int32_t userId = 0;
     std::string bundleName = "com.test.example";
-    NotificationPreferences::GetInstance()->SetSafeModeStatus(true);
+    auto modeMgr = NotificationModeMgr::GetInstance();
+    modeMgr->safeMode_ = true;
+    EXPECT_FALSE(modeMgr->CheckPublishBlockedForSa(bundleName, userId, false, NON_SYSTEM_APP_UID).Ok());
 
-    EXPECT_TRUE(advancedNotificationService_->IsDisableNotificationForSaByRestrictedMode(bundleName, userId, false));
+    EXPECT_TRUE(modeMgr->CheckPublishBlockedForSa(bundleName, userId, true, NON_SYSTEM_APP_UID).Ok());
 
-    EXPECT_FALSE(advancedNotificationService_->IsDisableNotificationForSaByRestrictedMode(bundleName, userId, true));
+    EXPECT_TRUE(modeMgr->CheckPublishBlockedForSa("", userId, false, NON_SYSTEM_APP_UID).Ok());
 
-    EXPECT_FALSE(advancedNotificationService_->IsDisableNotificationForSaByRestrictedMode("", userId, false));
+    EXPECT_TRUE(modeMgr->CheckPublishBlockedForSa(bundleName, userId, false, SYSTEM_APP_UID).Ok());
 
-    EXPECT_FALSE(advancedNotificationService_->IsDisableNotificationForSaByRestrictedMode(
-        bundleName, userId, false, SYSTEM_APP_UID));
-
-    NotificationPreferences::GetInstance()->SetSafeModeStatus(false);
+    modeMgr->safeMode_ = false;
 }
 
 /**
- * @tc.name: IsThirdpartyForSafeMode_001
- * @tc.desc: Test IsThirdpartyForSafeMode resolves notification owner by uid.
+ * @tc.name: IsThirdPartyInSafeMode_001
+ * @tc.desc: Test IsThirdPartyInSafeMode resolves notification owner by uid
  * 1. Safe mode off, expects false without query
  * 2. Safe mode on, third-party owner uid, expects true
  * 3. Safe mode on, system owner uid, expects false
  * @tc.type: FUNC
  */
-HWTEST_F(AnsPublishServiceTest, IsThirdpartyForSafeMode_001, Function | SmallTest | Level1)
+HWTEST_F(AnsPublishServiceTest, IsThirdPartyInSafeMode_001, Function | SmallTest | Level1)
 {
-    NotificationPreferences::GetInstance()->SetSafeModeStatus(false);
-    bool result = advancedNotificationService_->IsThirdpartyForSafeMode(NON_SYSTEM_APP_UID);
+    ResetModeMgr();
+    auto modeMgr = NotificationModeMgr::GetInstance();
+    bool result = modeMgr->IsThirdPartyInSafeMode(NON_SYSTEM_APP_UID);
     EXPECT_FALSE(result);
 
-    NotificationPreferences::GetInstance()->SetSafeModeStatus(true);
-    result = advancedNotificationService_->IsThirdpartyForSafeMode(NON_SYSTEM_APP_UID);
+    modeMgr->safeMode_ = true;
+    result = modeMgr->IsThirdPartyInSafeMode(NON_SYSTEM_APP_UID);
     EXPECT_TRUE(result);
 
-    result = advancedNotificationService_->IsThirdpartyForSafeMode(SYSTEM_APP_UID);
+    result = modeMgr->IsThirdPartyInSafeMode(SYSTEM_APP_UID);
     EXPECT_FALSE(result);
 
-    NotificationPreferences::GetInstance()->SetSafeModeStatus(false);
+    modeMgr->safeMode_ = false;
 }
 
 /*
@@ -3672,11 +3704,11 @@ HWTEST_F(AnsPublishServiceTest, AtomicServicePublish_0300, Function | SmallTest 
     request->SetOwnerBundleName("test.com");
     request->SetOwnerUserId(-1);
 
-    NotificationPreferences::GetInstance()->SetSafeModeStatus(true);
+    NotificationModeMgr::GetInstance()->safeMode_ = true;
     auto ret = advancedNotificationService_->AtomicServicePublish(request);
     EXPECT_EQ(ret.GetErrCode(), ERR_ANS_INNER_REJECTED_WITH_DISABLE_NOTIFICATION);
 
-    NotificationPreferences::GetInstance()->SetSafeModeStatus(false);
+    NotificationModeMgr::GetInstance()->safeMode_ = false;
     ret = advancedNotificationService_->AtomicServicePublish(request);
     EXPECT_NE(ret.GetErrCode(), ERR_ANS_INNER_REJECTED_WITH_DISABLE_NOTIFICATION);
 }

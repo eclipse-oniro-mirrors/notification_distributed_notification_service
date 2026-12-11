@@ -22,6 +22,7 @@
 #include "notification_bundle_option.h"
 #include "notification_config_parse.h"
 #include "notification_local_live_view_content.h"
+#include "notification_mode_mgr.h"
 #include "notification_preferences.h"
 #include "os_account_manager.h"
 #include "screenlock_manager.h"
@@ -245,7 +246,7 @@ void SmartReminderCenter::ParseReminderFilterCode(
 
 bool SmartReminderCenter::IsCollaborationAllowed(const sptr<NotificationRequest>& request) const
 {
-    if (NotificationPreferences::GetInstance()->IsExamMode()) {
+    if (NotificationModeMgr::GetInstance()->IsModeActive(NotificationModeMgr::Mode::EXAM)) {
         ANS_LOGW("Exam mode is on, collaboration not allowed.");
         return false;
     }
