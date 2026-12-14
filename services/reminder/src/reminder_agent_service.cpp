@@ -21,6 +21,7 @@
 #include "reminder_notify_manager.h"
 #include "reminder_request_calendar.h"
 #include "reminder_bundle_manager_helper.h"
+#include "iservice_registry.h"
 
 #include "ffrt_inner.h"
 #include "tokenid_kit.h"

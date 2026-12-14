@@ -26,6 +26,7 @@
 #include "common_event_support.h"
 #include "system_ability_definition.h"
 #include "if_system_ability_manager.h"
+#include "iservice_registry.h"
 
 using namespace OHOS::EventFwk;
 namespace OHOS::Notification {
