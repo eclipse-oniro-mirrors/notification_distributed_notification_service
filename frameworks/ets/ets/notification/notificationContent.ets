@@ -18,6 +18,7 @@ import { Resource } from 'global.resource';
 import type notificationManager from '@ohos.notificationManager';
 import { WantAgent } from '@ohos.app.ability.wantAgent';
 import { RecordData } from '@ohos.base';
+import { NotificationActionButton } from './notificationActionButton';
 
 type IconType = Resource | image.PixelMap;
 
@@ -121,6 +122,13 @@ export interface NotificationLiveViewContent extends NotificationBasicContent {
     pictureInfo?: Record<string, Array<image.PixelMap>>;
 
     isLocalUpdateOnly?: boolean;
+
+    /**
+     * Reply buttons rendered by the trigger side (feature liveview-user-reply). 1 to 3 entries; each
+     * needs a non-empty title and a WantAgent naming an ability of the publisher application. A live
+     * view carrying reply buttons is neither collaborated nor shared.
+     */
+    replyButtons?: Array<NotificationActionButton>;
 }
 
 class NotificationLiveViewContentInner implements NotificationLiveViewContent {
@@ -144,6 +152,8 @@ class NotificationLiveViewContentInner implements NotificationLiveViewContent {
     public pictureInfo?: Record<string, Array<image.PixelMap>> | undefined;
 
     public isLocalUpdateOnly?: boolean | undefined;
+
+    public replyButtons?: Array<NotificationActionButton> | undefined;
 }
 
 export interface NotificationMultiLineContent extends NotificationBasicContent {

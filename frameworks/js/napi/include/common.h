@@ -536,6 +536,12 @@ public:
         const napi_env &env, NotificationBasicContent *basicContent, napi_value &result);
 
     /**
+     * @brief Sets the replyButtons property of a live view content js object (omitted when empty).
+     */
+    static napi_value SetNotificationLiveViewReplyButtons(const napi_env &env,
+        const NotificationLiveViewContent *liveViewContent, napi_value &result);
+
+    /**
      * @brief Sets a js NotificationVoiceContent object by specified NotificationVoiceContent object
      *
      * @param env Indicates the environment that the API is invoked under
@@ -1799,6 +1805,19 @@ public:
 
     static napi_value GetLiveViewWantAgent(const napi_env &env, const napi_value &value,
         std::shared_ptr<NotificationLiveViewContent> &liveViewContent);
+
+    /**
+     * @brief Reads the optional replyButtons array of a live view content js object (2.1).
+     *
+     * Rules: array of objects, at most MAX_REPLY_BUTTONS entries, each with a non-empty string
+     * title and a WantAgent object; anything else throws 401.
+     */
+    static napi_value GetNotificationLiveViewReplyButtons(const napi_env &env, const napi_value &value,
+        std::shared_ptr<NotificationLiveViewContent> &liveViewContent);
+
+    /** @brief Converts one replyButtons entry (title + wantAgent mandatory, extras/userInput optional). */
+    static napi_value GetNotificationLiveViewReplyButtonDetailed(const napi_env &env, const napi_value &button,
+        std::shared_ptr<NotificationActionButton> &pActionButton);
     /**
      * @brief Gets a NotificationKey object from specified js object
      *

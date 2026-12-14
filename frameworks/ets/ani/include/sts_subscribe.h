@@ -16,6 +16,10 @@
 #ifndef BASE_NOTIFICATION_DISTRIBUTED_NOTIFICATION_SERVICE_FRAMEWORKS_ETS_ANI_INCLUDE_STS_SUBSCRIBE_H
 #define BASE_NOTIFICATION_DISTRIBUTED_NOTIFICATION_SERVICE_FRAMEWORKS_ETS_ANI_INCLUDE_STS_SUBSCRIBE_H
 #include "ani.h"
+#include <atomic>
+#include <memory>
+#include <mutex>
+#include <string>
 #include "notification_request.h"
 #include "notification_operation_info.h"
 #include "ans_operation_callback_stub.h"
@@ -26,6 +30,7 @@
 
 #include "sts_notification_manager.h"
 #include "sts_subscriber.h"
+#include "sts_timeout_scheduler.h"
 
 namespace OHOS {
 namespace NotificationSts {
@@ -44,6 +49,41 @@ private:
     ani_resolver resolver_;
     bool isCall_ = false;
     std::mutex lock_;
+};
+
+/**
+ * @brief Settlement state of one triggerUserReply call, shared by the callback and the timeout.
+ *        The timeout must outlive the callback object, which lives only as long as the binder
+ *        reference in the service process, exactly when the timeout must still fire (OPEN-022).
+ */
+struct StsUserReplyContext {
+    ani_vm *vm {nullptr};
+    ani_resolver resolver {nullptr};
+    std::atomic<bool> settled {false};
+    std::mutex lock;
+    StsTimeoutScheduler::Handle timeoutTask;  // guarded by lock
+};
+
+/**
+ * @brief Result callback of triggerUserReply with the local timeout; the inner code goes to
+ *        CreateError unchanged (ARCH-DEC-009); settles once: server result, timeout or return.
+ */
+class StsUserReplyCallback : public OHOS::Notification::AnsOperationCallbackStub {
+public:
+    StsUserReplyCallback(ani_object promise, ani_resolver resolver);
+    /** @brief Nothing to undo: an unsettled promise is still settled by the shared timeout. */
+    ~StsUserReplyCallback() override = default;
+    ErrCode OnOperationCallback(const int32_t operationResult) override;
+    /** @brief Settles on the given env (caller is attached). Returns true if it settled. */
+    bool OnStsOperationCallback(ani_env *env, const int32_t operationResult);
+    void SetVm(ani_vm *vm);
+    /**
+     * @brief Schedules the local timeout rejecting with ERR_ANS_INNER_OPERATION_TIMEOUT (OPEN-022).
+     */
+    void StartLocalTimeout(int64_t timeoutMs);
+
+private:
+    std::shared_ptr<StsUserReplyContext> context_;
 };
 
 class StsSubscriberInstance : public OHOS::Notification::NotificationSubscriber {
@@ -157,6 +197,15 @@ bool UnWarpNotificationKey(ani_env *env, const ani_object obj, NotificationKey &
 bool UnwarpOperationInfo(ani_env *env, const ani_object obj, StsNotificationOperationInfo &outObj);
 sptr<StsNotificationOperationInfo> GetOperationInfoForDistributeOperation(
     ani_env *env, ani_string hashcode, ani_object operationInfo, bool &noWithOperationInfo);
+
+/**
+ * @brief Builds the operation info of triggerUserReply (2.2): only actionName/userInput/buttonIndex are
+ *        read; operationType is deliberately ignored (遗留 1). Returns nullptr on a parameter error.
+ * @param operationNameOut Receives the operation name; empty or too long is rejected here, and the
+ *        supported scenarios are checked by the service.
+ */
+sptr<StsNotificationOperationInfo> GetOperationInfoForTriggerUserReply(ani_env *env, ani_string operationName,
+    ani_string hashcode, ani_object operationInfo, std::string &operationNameOut);
 } // namespace NotificationSts
 } // OHOS
 #endif

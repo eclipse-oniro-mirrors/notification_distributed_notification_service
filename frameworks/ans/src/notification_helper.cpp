@@ -1266,6 +1266,14 @@ ErrCode NotificationHelper::ReplyDistributeOperation(const std::string& hashCode
     return InnerErrorToNative(svcResult);
 }
 
+ErrCode NotificationHelper::TriggerUserReply(const std::string& operationName,
+    const sptr<NotificationOperationInfo>& operationInfo, const sptr<IAnsOperationCallback> &callback)
+{
+    InnerErrorCode svcResult =
+        AnsNotification::GetInstance()->TriggerUserReply(operationName, operationInfo, callback);
+    return InnerErrorToNative(svcResult);
+}
+
 ErrCode NotificationHelper::UpdateNotificationTimerByUid(const int32_t uid, const bool isPaused)
 {
     InnerErrorCode svcResult =

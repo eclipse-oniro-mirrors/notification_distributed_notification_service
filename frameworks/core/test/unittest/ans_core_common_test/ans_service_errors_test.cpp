@@ -755,3 +755,28 @@ HWTEST_F(AnsServiceErrorsTest, NativeErrorToExternal_UnknownCode_001, TestSize.L
     int32_t unknownCode = 999999;
     EXPECT_EQ(unknownCode, NativeErrorToExternal(unknownCode));
 }
+
+/**
+ * @tc.name: InnerErrorToNative_UserReply_001
+ * @tc.desc: 验证实况视图用户回复新增的两个内部错误码（调度失败/定时器失败）到 Inner API 与外部错误码的映射及消息
+ * @tc.type: FUNC
+ * @tc.require: issue
+ */
+HWTEST_F(AnsServiceErrorsTest, InnerErrorToNative_UserReply_001, Function | SmallTest | Level1)
+{
+    EXPECT_EQ(ERR_ANS_REPLY_SCHEDULE_FAILED, InnerErrorToNative(ERR_ANS_INNER_REPLY_SCHEDULE_FAILED));
+    EXPECT_EQ(ERR_ANS_REPLY_TIMER_FAILED, InnerErrorToNative(ERR_ANS_INNER_REPLY_TIMER_FAILED));
+    // Both rows share the external "internal error" code (ARCH-DEC-028), from either direction.
+    EXPECT_EQ(ERROR_INTERNAL_ERROR, InnerErrorToExternal(ERR_ANS_INNER_REPLY_SCHEDULE_FAILED));
+    EXPECT_EQ(ERROR_INTERNAL_ERROR, InnerErrorToExternal(ERR_ANS_INNER_REPLY_TIMER_FAILED));
+    EXPECT_EQ(ERROR_INTERNAL_ERROR, NativeErrorToExternal(ERR_ANS_REPLY_SCHEDULE_FAILED));
+    EXPECT_EQ(ERROR_INTERNAL_ERROR, NativeErrorToExternal(ERR_ANS_REPLY_TIMER_FAILED));
+    EXPECT_EQ("Internal error. Possible cause: The notification service is stopping or running out of "
+              "memory",
+        GetInnerErrMessage(ERR_ANS_INNER_REPLY_SCHEDULE_FAILED));
+    EXPECT_EQ("Internal error. Possible cause: The timeout for the reply could not be scheduled",
+        GetInnerErrMessage(ERR_ANS_INNER_REPLY_TIMER_FAILED));
+    EXPECT_EQ(ERR_ANS_INNER_REPLY_SCHEDULE_FAILED, ERR_ANS_INNER_BASE_USER_REPLY + 1);
+    EXPECT_EQ(ERR_ANS_INNER_REPLY_TIMER_FAILED, ERR_ANS_INNER_BASE_USER_REPLY + 2);
+    EXPECT_NE(ERR_ANS_INNER_REPLY_SCHEDULE_FAILED, ERR_ANS_INNER_REPLY_TIMER_FAILED);
+}

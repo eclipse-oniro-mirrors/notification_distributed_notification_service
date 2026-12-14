@@ -57,6 +57,7 @@
 #include "notification_classification_mgr.h"
 #include "all_scenarios_extension_wrapper.h"
 #include "notification_live_view_content.h"
+#include "live_view_user_reply/live_view_user_reply_utils.h"
 #include "smart_reminder_center.h"
 #include "notification_local_live_view_subscriber_manager.h"
 
@@ -4856,6 +4857,65 @@ HWTEST_F(AnsPublishServiceTest, CheckNotificationRequest_NoIsSharedParam_00001,
     EXPECT_NE(outExtendInfo, nullptr);
     EXPECT_TRUE(outExtendInfo->HasParam("otherParam"));
     EXPECT_FALSE(outExtendInfo->HasParam("isShared"));
+}
+
+namespace {
+std::shared_ptr<NotificationLiveViewContent> GetLiveViewContent(const sptr<NotificationRequest> &request)
+{
+    if (request == nullptr || request->GetContent() == nullptr) {
+        return nullptr;
+    }
+    return std::static_pointer_cast<NotificationLiveViewContent>(request->GetContent()->GetNotificationContent());
+}
+
+std::shared_ptr<NotificationActionButton> MakeReplyButtonForServiceTest(const std::string &title)
+{
+    return NotificationActionButton::Create(nullptr, title, nullptr);
+}
+}  // namespace
+
+/**
+ * @tc.name: CheckNotificationRequest_TooManyReplyButtons_00001
+ * @tc.desc: A C++ publisher bypassing the SDK cap is rejected by the service-side bottom-line check.
+ * @tc.type: FUNC
+ * @tc.require: issue
+ */
+HWTEST_F(AnsPublishServiceTest, CheckNotificationRequest_TooManyReplyButtons_00001,
+    Function | SmallTest | Level1)
+{
+    auto record = MakeCommonLiveViewRecord(1, NotificationLiveViewContent::LiveViewStatus::LIVE_VIEW_CREATE,
+        "", false);
+    auto liveViewContent = GetLiveViewContent(record->request);
+    ASSERT_NE(liveViewContent, nullptr);
+    for (uint32_t i = 0; i < NotificationLiveViewContent::MAX_REPLY_BUTTONS + 1; ++i) {
+        liveViewContent->replyButtons_.emplace_back(MakeReplyButtonForServiceTest("reply" + std::to_string(i)));
+    }
+    ASSERT_EQ(liveViewContent->GetReplyButtonCount(), NotificationLiveViewContent::MAX_REPLY_BUTTONS + 1);
+
+    EXPECT_EQ(advancedNotificationService_->CheckNotificationRequest(record->request), ERR_ANS_INNER_INVALID_PARAM);
+}
+
+/**
+ * @tc.name: CheckNotificationRequest_ReplyButtonsAtLimit_00001
+ * @tc.desc: Exactly MAX_REPLY_BUTTONS buttons is the accepted boundary: the publish-side check
+ *           passes and the service-side count helper reports the same number the content carries.
+ * @tc.type: FUNC
+ * @tc.require: issue
+ */
+HWTEST_F(AnsPublishServiceTest, CheckNotificationRequest_ReplyButtonsAtLimit_00001,
+    Function | SmallTest | Level1)
+{
+    auto record = MakeCommonLiveViewRecord(1, NotificationLiveViewContent::LiveViewStatus::LIVE_VIEW_CREATE,
+        "", false);
+    auto liveViewContent = GetLiveViewContent(record->request);
+    ASSERT_NE(liveViewContent, nullptr);
+    for (uint32_t i = 0; i < NotificationLiveViewContent::MAX_REPLY_BUTTONS; ++i) {
+        liveViewContent->replyButtons_.emplace_back(MakeReplyButtonForServiceTest("reply" + std::to_string(i)));
+    }
+    ASSERT_EQ(liveViewContent->GetReplyButtonCount(), NotificationLiveViewContent::MAX_REPLY_BUTTONS);
+    EXPECT_EQ(LiveViewUserReply::GetReplyButtonCount(record->request),
+        static_cast<size_t>(NotificationLiveViewContent::MAX_REPLY_BUTTONS));
+    EXPECT_EQ(advancedNotificationService_->CheckNotificationRequest(record->request), ERR_OK);
 }
 }  // namespace Notification
 }  // namespace OHOS

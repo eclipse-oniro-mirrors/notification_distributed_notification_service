@@ -1710,6 +1710,23 @@ public:
     static ErrCode ReplyDistributeOperation(const std::string& hashCode, const int32_t result);
 
     /**
+     * @brief Trigger a user reply on a live view notification that carries reply buttons.
+     *
+     * The service starts the publisher app in the background and passes the user's selection
+     * to its callback; ERR_OK only means it was accepted, the result comes via operationCallback.
+     *
+     * @param operationName Identifies the operation scenario; the interface is shared by several
+     *        scenarios. Cannot be empty, at most 203 bytes. Currently supported:
+     *        USER_REPLY_OPERATION_NAME ("com.ohos.liveview.userReply"); other values are rejected with
+     *        ERR_ANS_INVALID_PARAM by the service.
+     * @param operationInfo Gives the hashcode and the user's selection; operationType is not read.
+     * @param callback Indicates the callback receiving the final result.
+     * @return Returns ERR_OK on success, others on failure.
+     */
+    static ErrCode TriggerUserReply(const std::string& operationName,
+        const sptr<NotificationOperationInfo>& operationInfo, const sptr<IAnsOperationCallback> &callback);
+
+    /**
      * @brief Get notificationRequest by hashCode.
      *
      * @param hashCode Unique ID of the notification.

@@ -229,6 +229,14 @@ static const std::vector<ServiceErrorConvertEntry> SERVICE_ERROR_CONVERT_TABLE =
     {ERR_ANS_INNER_ADMIN_NOTIFICATION_USER_DELETABLE_ONLY,
         ERR_ANS_ADMIN_NOTIFICATION_USER_DELETABLE_ONLY, ERROR_NOTIFICATION_UNREMOVABLE,
         "Notification is user deletable only, not removable as admin"},
+
+    // ===== Live view user reply (both rows share the external 1600001, ARCH-DEC-028) =====
+    {ERR_ANS_INNER_REPLY_SCHEDULE_FAILED,
+        ERR_ANS_REPLY_SCHEDULE_FAILED, ERROR_INTERNAL_ERROR,
+        "Internal error. Possible cause: The notification service is stopping or running out of memory"},
+    {ERR_ANS_INNER_REPLY_TIMER_FAILED,
+        ERR_ANS_REPLY_TIMER_FAILED, ERROR_INTERNAL_ERROR,
+        "Internal error. Possible cause: The timeout for the reply could not be scheduled"},
 };
 
 // ===== Conversion functions (all use single-pass table lookup) =====

@@ -640,6 +640,24 @@ export default namespace notificationManager {
         if (liveView?.pictureInfo !== undefined && liveView?.pictureInfo === null) {
             return false;
         }
+        let buttons = liveView?.replyButtons;
+        if (buttons !== undefined && buttons !== null) {
+            if (!Array.isArray(buttons) || buttons.length > 3) {
+                return false;
+            }
+            for (let i = 0; i < buttons.length; i++) {
+                let button = buttons[i];
+                if (button == undefined || button == null || typeof button !== 'object') {
+                    return false;
+                }
+                if (button.title == undefined || button.title == null || button.title.length === 0) {
+                    return false;
+                }
+                if (button.wantAgent == undefined || button.wantAgent == null) {
+                    return false;
+                }
+            }
+        }
         return true;
     }
 

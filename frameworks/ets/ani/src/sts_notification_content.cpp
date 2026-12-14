@@ -14,8 +14,11 @@
  */
 #include "sts_notification_content.h"
 
+#include "ans_const_define.h"
+#include "sts_action_button.h"
 #include "sts_common.h"
 #include "sts_convert_other.h"
+#include "sts_throw_erro.h"
 #include "want_params.h"
 #include "ani_common_want.h"
 #include "sts_notification_manager.h"
@@ -1064,19 +1067,68 @@ void GetAniLiveViewContentIsLocalUpdateOnly(
     liveViewContent->SetIsOnlyLocalUpdate(isLocalUpdateOnly);
 }
 
-void UnWarpNotificationLiveViewContentByOther(ani_env *env, ani_object obj,
+bool GetAniLiveViewContentReplyButtons(ani_env *env, ani_object obj,
+    std::shared_ptr<NotificationLiveViewContent> &liveViewContent);
+
+bool UnWarpNotificationLiveViewContentByOther(ani_env *env, ani_object obj,
     std::shared_ptr<NotificationLiveViewContent> &liveViewContent)
 {
     ANS_LOGD("UnWarpNotificationLiveViewContentByOther call");
     if (!CheckAniLiveViewContentParam(env, obj, liveViewContent)) {
         ANS_LOGE("CheckAniLiveViewContentParam faild");
-        return;
+        return false;
     }
     GetAniLiveViewContentVersion(env, obj, liveViewContent);
     GetAniLiveViewContentExtraInfo(env, obj, liveViewContent);
     GetAniLiveViewContentPictureInfo(env, obj, liveViewContent);
     GetAniLiveViewContentIsLocalUpdateOnly(env, obj, liveViewContent);
+    if (!GetAniLiveViewContentReplyButtons(env, obj, liveViewContent)) {
+        return false;
+    }
     ANS_LOGD("UnWarpNotificationLiveViewContentByOther end");
+    return true;
+}
+
+bool GetAniLiveViewContentReplyButtons(ani_env *env, ani_object obj,
+    std::shared_ptr<NotificationLiveViewContent> &liveViewContent)
+{
+    if (!CheckAniLiveViewContentParam(env, obj, liveViewContent)) {
+        ANS_LOGE("CheckAniLiveViewContentParam faild");
+        return false;
+    }
+    ani_status status = ANI_OK;
+    ani_ref arrayRef = nullptr;
+    ani_boolean isUndefined = ANI_TRUE;
+    if (ANI_OK != (status = GetPropertyRef(env, obj, "replyButtons", isUndefined, arrayRef)) ||
+        isUndefined == ANI_TRUE || arrayRef == nullptr) {
+        return true;
+    }
+    ani_int length = 0;
+    if (ANI_OK != (status = env->Object_GetPropertyByName_Int(static_cast<ani_object>(arrayRef), "length", &length)) ||
+        length < 0 || length > static_cast<ani_int>(NotificationLiveViewContent::MAX_REPLY_BUTTONS)) {
+        ANS_LOGE("replyButtons length %{public}d is invalid, status %{public}d", length, status);
+        ThrowErrorWithInvalidParam(env);
+        return false;
+    }
+    if (length == 0) {
+        return true;
+    }
+    std::vector<std::shared_ptr<NotificationActionButton>> buttons;
+    if (ANI_OK != GetNotificationActionButtonArray(env, obj, "replyButtons", buttons)) {
+        ANS_LOGE("replyButtons could not be unwrapped");
+        ThrowErrorWithInvalidParam(env);
+        return false;
+    }
+    for (const auto &button : buttons) {
+        if (!button || button->GetTitle().empty() || button->GetWantAgent() == nullptr ||
+            button->GetTitle().size() > static_cast<size_t>(OHOS::Notification::USER_REPLY_MAX_SHORT_STRING_LEN)) {
+            ANS_LOGE("reply button is invalid");
+            ThrowErrorWithInvalidParam(env);
+            return false;
+        }
+    }
+    liveViewContent->SetReplyButtons(buttons);
+    return true;
 }
 
 ani_status UnWarpNotificationLiveViewContent(ani_env *env, ani_object obj,
@@ -1105,7 +1157,9 @@ ani_status UnWarpNotificationLiveViewContent(ani_env *env, ani_object obj,
         return ANI_INVALID_ARGS;
     }
     liveViewContent->SetLiveViewStatus(liveViewStatus);
-    UnWarpNotificationLiveViewContentByOther(env, obj, liveViewContent);
+    if (!UnWarpNotificationLiveViewContentByOther(env, obj, liveViewContent)) {
+        return ANI_INVALID_ARGS;
+    }
     ANS_LOGD("UnWarpNotificationLiveViewContent end");
     return status;
 }
@@ -1618,6 +1672,15 @@ bool WarpNotificationLiveViewContent(
     if (!GetAniPictrueInfo(env, content->GetPicture(), pictureInfoObj)
         || pictureInfoObj == nullptr || !SetPropertyByRef(env, contentObj, "pictureInfo", pictureInfoObj)) {
         ANS_LOGD("SetNotificationLiveViewContent: set pictureInfo failed");
+    }
+    // Reply buttons travel to subscribers (and to getActiveNotifications) like actionButtons do; an
+    // absent property means "no reply support", so nothing is set for an ordinary live view.
+    std::vector<std::shared_ptr<NotificationActionButton>> replyButtons = content->GetReplyButtons();
+    if (!replyButtons.empty()) {
+        ani_object replyButtonsObj = GetAniArrayNotificationActionButton(env, replyButtons);
+        if (replyButtonsObj == nullptr || !SetPropertyByRef(env, contentObj, "replyButtons", replyButtonsObj)) {
+            ANS_LOGD("SetNotificationLiveViewContent: set replyButtons failed");
+        }
     }
     return true;
 }

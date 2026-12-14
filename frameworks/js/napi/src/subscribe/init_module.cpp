@@ -18,6 +18,7 @@
 #include "napi_remove.h"
 #include "napi_subscribe.h"
 #include "pixel_map_napi.h"
+#include "user_reply_callback.h"
 
 namespace OHOS {
 namespace NotificationNapi {
@@ -37,6 +38,7 @@ napi_value NotificationSubscribeInit(napi_env env, napi_value exports)
         DECLARE_NAPI_FUNCTION("removeAll", NapiRemoveAll),
         DECLARE_NAPI_FUNCTION("subscribeSelf", NapiSubscribeSelf),
         DECLARE_NAPI_FUNCTION("distributeOperation", NapiDistributeOperation),
+        DECLARE_NAPI_FUNCTION("triggerUserReply", NapiTriggerUserReply),
     };
 
     NAPI_CALL(env, napi_define_properties(env, exports, sizeof(desc) / sizeof(desc[0]), desc));

@@ -322,6 +322,18 @@ struct AsyncOperationCallbackInfo {
     OperationInfo operationInfo;
 };
 
+/**
+ * @brief Parsed parameters of triggerUserReply (2.2). operationType is deliberately not read
+ *        (遗留 1); buttonIndex is validated by type here and by range on the server (OPEN-008).
+ */
+struct UserReplyParams {
+    std::string operationName;
+    std::string hashCode;
+    std::string actionName;
+    std::string userInput;
+    int32_t buttonIndex = -1;
+};
+
 static ffrt::mutex mutex_;
 static thread_local std::vector<SubscriberInstancesInfo> subscriberInstances_;
 
@@ -343,6 +355,9 @@ napi_value ParseParameters(const napi_env &env, const napi_callback_info &info,
     NotificationSubscribeInfo &subscriberInfo, std::shared_ptr<SubscriberInstance> &subscriber);
 napi_value ParseParameters(const napi_env &env, const napi_callback_info &info, std::string &hashCode,
     napi_value& thisVar, OperationInfo& operationInfo);
+
+napi_value ParseTriggerUserReplyParameters(const napi_env &env, const napi_callback_info &info,
+    UserReplyParams &params);
 }  // namespace NotificationNapi
 }  // namespace OHOS
 #endif  // BASE_NOTIFICATION_DISTRIBUTED_NOTIFICATION_SERVICE_FRAMEWORKS_JS_NAPI_INCLUDE_SUBSCRIBE_H

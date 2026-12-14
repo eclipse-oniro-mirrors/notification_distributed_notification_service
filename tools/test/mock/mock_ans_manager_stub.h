@@ -935,6 +935,13 @@ public:
         return ERR_ANS_INVALID_PARAM;
     }
 
+    ErrCode TriggerUserReply(const std::string& operationName,
+        const sptr<NotificationOperationInfo>& operationInfo,
+        const sptr<IAnsOperationCallback>& operationCallback) override
+    {
+        return ERR_ANS_INVALID_PARAM;
+    }
+
     ErrCode ReplyDistributeOperation(const std::string& hashCode, const int32_t result) override
     {
         return ERR_ANS_INVALID_PARAM;

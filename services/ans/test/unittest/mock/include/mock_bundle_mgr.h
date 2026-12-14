@@ -46,6 +46,7 @@ public:
         int32_t userId = Constants::UNSPECIFIED_USERID) override;
     ErrCode GetCloneBundleInfo(const std::string &bundleName, int32_t flag, int32_t appIndex,
         BundleInfo &bundleInfo, int32_t userId = Constants::UNSPECIFIED_USERID) override;
+    bool QueryAbilityInfo(const Want &want, int32_t flags, int32_t userId, AbilityInfo &abilityInfo) override;
 };
 }  // namespace AppExecFwk
 

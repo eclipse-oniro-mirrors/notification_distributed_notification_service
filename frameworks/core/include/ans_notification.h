@@ -1706,6 +1706,21 @@ public:
     InnerErrorCode ReplyDistributeOperation(const std::string& hashCode, const int32_t result);
 
     /**
+     * @brief Trigger a user reply on a live view notification that carries reply buttons.
+     *
+     * Forwarded to the service; ERR_OK only means accepted, the result comes via operationCallback.
+     *
+     * @param operationName Identifies the operation scenario (several scenarios share this interface).
+     *        Cannot be empty, at most 203 bytes; the service rejects unsupported values with
+     *        ERR_ANS_INNER_INVALID_PARAM. Currently supported: USER_REPLY_OPERATION_NAME.
+     * @param operationInfo Gives the hashcode and the user's selection.
+     * @param callback Indicates the callback receiving the final result.
+     * @return Returns ERR_OK on success, others on failure.
+     */
+    InnerErrorCode TriggerUserReply(const std::string& operationName,
+        const sptr<NotificationOperationInfo>& operationInfo, const sptr<IAnsOperationCallback> &callback);
+
+    /**
      * @brief Get notificationRequest by hashCode.
      *
      * @param hashCode Unique ID of the notification.

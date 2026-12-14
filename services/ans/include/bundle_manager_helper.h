@@ -30,6 +30,7 @@
 #include "remote_death_recipient.h"
 #include "singleton.h"
 #include "ffrt.h"
+#include "want.h"
 
 namespace OHOS {
 namespace Notification {

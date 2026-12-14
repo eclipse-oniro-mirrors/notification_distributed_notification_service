@@ -474,7 +474,11 @@ InnerErrorCode GetNotificationLiveViewContent(ani_env *env, ani_object obj,
     }
     std::shared_ptr<NotificationLiveViewContent> liveViewContent
         = std::make_shared<NotificationLiveViewContent>();
-    UnWarpNotificationLiveViewContent(env, static_cast<ani_object>(contentRef), liveViewContent);
+    if (ANI_OK != UnWarpNotificationLiveViewContent(env, static_cast<ani_object>(contentRef), liveViewContent)) {
+        // Invalid live view content (a 401 is already thrown): do not hand a half-filled content on.
+        ANS_LOGE("GetNotificationLiveViewContent: unwrap failed");
+        return ERR_ANS_INNER_INVALID_PARAM;
+    }
     request->SetContent(std::make_shared<NotificationContent>(liveViewContent));
     ANS_LOGD("GetNotificationLiveViewContent end");
     return ERR_ANS_INNER_OK;

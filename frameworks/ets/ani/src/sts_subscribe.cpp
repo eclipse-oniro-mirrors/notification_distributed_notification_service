@@ -16,8 +16,10 @@
 
 #include "pixelmap_cache_manager.h"
 #include "subscriber_image_util.h"
+#include "ans_const_define.h"
 #include "ans_log_wrapper.h"
 #include "ans_notification.h"
+#include "ans_service_errors.h"
 #include "sts_throw_erro.h"
 #include "sts_common.h"
 #include "sts_sorting_map.h"
@@ -28,6 +30,24 @@
 namespace OHOS {
 namespace NotificationSts {
 using namespace arkts::ani_signature;
+
+namespace {
+void SettleOperationResult(ani_env *env, ani_resolver resolver, int32_t operationResult)
+{
+    ani_status status = ANI_OK;
+    if (operationResult == ERR_OK) {
+        ani_object ret = OHOS::AppExecFwk::CreateInt(env, operationResult);
+        if (ANI_OK != (status = env->PromiseResolver_Resolve(resolver, static_cast<ani_ref>(ret)))) {
+            ANS_LOGE("PromiseResolver_Resolve failed. status %{public}d", status);
+        }
+        return;
+    }
+    ani_error rejection = static_cast<ani_error>(OHOS::NotificationSts::CreateError(env, operationResult));
+    if (ANI_OK != (status = env->PromiseResolver_Reject(resolver, rejection))) {
+        ANS_LOGE("PromiseResolver_Reject failed. status %{public}d", status);
+    }
+}
+} // namespace
 
 StsDistributedOperationCallback::StsDistributedOperationCallback(ani_object promise, ani_resolver resolver)
     : etsVm_(nullptr), resolver_(resolver)
@@ -69,24 +89,8 @@ void StsDistributedOperationCallback::OnStsOperationCallback(ani_env *env, const
         ANS_LOGD("env is nullptr");
         return;
     }
-    ani_status status = ANI_OK;
     ANS_LOGD("operationResult %{public}d", operationResult);
-
-    if (operationResult == ERR_OK) {
-        ANS_LOGD("OnStsOperationCallback resolve");
-        ani_object ret = OHOS::AppExecFwk::CreateInt(env, operationResult);
-        if (ANI_OK != (status = env->PromiseResolver_Resolve(resolver_, static_cast<ani_ref>(ret)))) {
-            ANS_LOGE("PromiseResolver_Resolve faild. status %{public}d", status);
-            return;
-        }
-    } else {
-        ANS_LOGD("OnStsOperationCallback reject");
-        ani_error rejection =
-            static_cast<ani_error>(OHOS::NotificationSts::CreateError(env, operationResult));
-        if (ANI_OK != (status = env->PromiseResolver_Reject(resolver_, rejection))) {
-            ANS_LOGE("PromiseResolver_Resolve faild. status %{public}d", status);
-        }
-    }
+    SettleOperationResult(env, resolver_, operationResult);
 }
 
 void StsDistributedOperationCallback::SetVm(ani_vm *vm)
@@ -1156,6 +1160,177 @@ sptr<StsNotificationOperationInfo> GetOperationInfoForDistributeOperation(
     } else {
         info->SetOperationType(OperationType::DISTRIBUTE_OPERATION_JUMP);
     }
+    return info;
+}
+
+namespace {
+bool SettleStsUserReply(const std::shared_ptr<StsUserReplyContext>& context, ani_env *env, int32_t operationResult)
+{
+    if (context->settled.exchange(true)) {
+        ANS_LOGI("triggerUserReply already settled, drop result %{public}d", operationResult);
+        return false;
+    }
+    {
+        std::lock_guard<std::mutex> l(context->lock);
+        StsTimeoutScheduler::Cancel(context->timeoutTask);
+    }
+    if (env == nullptr) {
+        return true;
+    }
+    SettleOperationResult(env, context->resolver, operationResult);
+    return true;
+}
+
+void SettleStsUserReplyAttached(const std::shared_ptr<StsUserReplyContext>& context, int32_t operationResult)
+{
+    ani_vm *vm = nullptr;
+    {
+        std::lock_guard<std::mutex> l(context->lock);
+        vm = context->vm;
+    }
+    if (vm == nullptr) {
+        ANS_LOGE("etsVm is null");
+        return;
+    }
+    if (context->settled.load()) {
+        ANS_LOGI("triggerUserReply already settled, ignore result %{public}d", operationResult);
+        return;
+    }
+    ani_env *env = nullptr;
+    ani_options aniArgs { 0, nullptr };
+    ani_status aniResult = vm->AttachCurrentThread(&aniArgs, ANI_VERSION_1, &env);
+    if (aniResult != ANI_OK) {
+        ANS_LOGE("AttachCurrentThread error. result: %{public}d.", aniResult);
+        return;
+    }
+    SettleStsUserReply(context, env, operationResult);
+    vm->DetachCurrentThread();
+}
+
+void OnStsUserReplyTimeout(const std::shared_ptr<StsUserReplyContext>& context)
+{
+    SettleStsUserReplyAttached(context, ERR_ANS_INNER_OPERATION_TIMEOUT);
+}
+} // namespace
+
+StsUserReplyCallback::StsUserReplyCallback(ani_object promise, ani_resolver resolver)
+{
+    (void)promise;
+    context_ = std::make_shared<StsUserReplyContext>();
+    context_->resolver = resolver;
+}
+
+bool StsUserReplyCallback::OnStsOperationCallback(ani_env *env, const int32_t operationResult)
+{
+    return SettleStsUserReply(context_, env, operationResult);
+}
+
+ErrCode StsUserReplyCallback::OnOperationCallback(const int32_t operationResult)
+{
+    SettleStsUserReplyAttached(context_, operationResult);
+    return ERR_OK;
+}
+
+void StsUserReplyCallback::SetVm(ani_vm *vm)
+{
+    std::lock_guard<std::mutex> l(context_->lock);
+    context_->vm = vm;
+}
+
+void StsUserReplyCallback::StartLocalTimeout(int64_t timeoutMs)
+{
+    std::shared_ptr<StsUserReplyContext> context = context_;
+    auto task = StsTimeoutScheduler::Schedule([context]() { OnStsUserReplyTimeout(context); }, timeoutMs,
+        "ans_triggerUserReply_timeout");
+    std::lock_guard<std::mutex> l(context->lock);
+    if (context->settled.load()) {
+        // The server result raced in before the timer was armed: nothing left to time out.
+        StsTimeoutScheduler::Cancel(task);
+        return;
+    }
+    context->timeoutTask = std::move(task);
+}
+
+namespace {
+constexpr size_t USER_REPLY_MAX_SHORT_STRING_LEN =
+    static_cast<size_t>(OHOS::Notification::USER_REPLY_MAX_SHORT_STRING_LEN);
+constexpr size_t USER_REPLY_MAX_USER_INPUT_LEN =
+    static_cast<size_t>(OHOS::Notification::USER_REPLY_MAX_USER_INPUT_LEN);
+
+ani_status ReadBoundedString(ani_env *env, ani_string str, size_t maxLen, std::string& out)
+{
+    ani_size size = 0;
+    ani_status status = ANI_OK;
+    if (ANI_OK != (status = env->String_GetUTF8Size(str, &size))) {
+        return status;
+    }
+    if (static_cast<size_t>(size) > maxLen) {
+        return ANI_INVALID_ARGS;
+    }
+    return GetStringByAniString(env, str, out);
+}
+} // namespace
+
+sptr<StsNotificationOperationInfo> GetOperationInfoForTriggerUserReply(ani_env *env, ani_string operationName,
+    ani_string hashcode, ani_object operationInfo, std::string &operationNameOut)
+{
+    std::string name;
+    std::string code;
+    if (ReadBoundedString(env, operationName, USER_REPLY_MAX_SHORT_STRING_LEN, name) != ANI_OK ||
+        ReadBoundedString(env, hashcode, USER_REPLY_MAX_SHORT_STRING_LEN, code) != ANI_OK) {
+        ANS_LOGE("triggerUserReply: operationName or hashcode is not a readable string within the limit");
+        return nullptr;
+    }
+    if (name.empty() || code.empty()) {
+        ANS_LOGE("triggerUserReply: operationName or hashcode is empty");
+        return nullptr;
+    }
+    if (IsUndefine(env, operationInfo)) {
+        ANS_LOGE("triggerUserReply: operationInfo is undefined");
+        return nullptr;
+    }
+    sptr<StsNotificationOperationInfo> info = new (std::nothrow) StsNotificationOperationInfo();
+    if (info == nullptr) {
+        return nullptr;
+    }
+    info->SetHashCode(code);
+    info->SetBtnIndex(-1);
+    ani_boolean isUndefined = ANI_TRUE;
+    std::string actionName;
+    std::string userInput;
+    ani_status status = GetPropertyString(env, operationInfo, "actionName", isUndefined, actionName);
+    if (status != ANI_OK && isUndefined != ANI_TRUE) {
+        ANS_LOGE("triggerUserReply: actionName is not a string");
+        return nullptr;
+    }
+    if (status == ANI_OK && isUndefined != ANI_TRUE) {
+        if (actionName.size() > USER_REPLY_MAX_SHORT_STRING_LEN) {
+            ANS_LOGE("triggerUserReply: actionName is too long");
+            return nullptr;
+        }
+        info->SetActionName(actionName);
+    }
+    isUndefined = ANI_TRUE;
+    status = GetPropertyString(env, operationInfo, "userInput", isUndefined, userInput);
+    if (status != ANI_OK && isUndefined != ANI_TRUE) {
+        ANS_LOGE("triggerUserReply: userInput is not a string");
+        return nullptr;
+    }
+    if (status == ANI_OK && isUndefined != ANI_TRUE) {
+        if (userInput.size() > USER_REPLY_MAX_USER_INPUT_LEN) {
+            ANS_LOGE("triggerUserReply: userInput is too long");
+            return nullptr;
+        }
+        info->SetUserInput(userInput);
+    }
+    isUndefined = ANI_TRUE;
+    ani_int buttonIndex = -1;
+    if (GetPropertyInt(env, operationInfo, "buttonIndex", isUndefined, buttonIndex) == ANI_OK &&
+        isUndefined != ANI_TRUE) {
+        info->SetBtnIndex(buttonIndex);
+    }
+    info->SetOperationType(OperationType::DISTRIBUTE_OPERATION_REPLY);
+    operationNameOut = name;
     return info;
 }
 } // namespace NotificationSts

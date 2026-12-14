@@ -14,6 +14,9 @@
  */
 
 #include "advanced_notification_service_ability.h"
+
+#include <memory>
+
 #include "singleton.h"
 #include "notification_extension_wrapper.h"
 #include "system_event_observer.h"
@@ -31,6 +34,13 @@
 #endif
 #include "advanced_datashare_helper.h"
 #include "notification_ai_extension_wrapper.h"
+#include "app_operation/app_operation_ffrt_ports.h"
+#include "app_operation/app_operation_runner_holder.h"
+#include "lease_store/preferences_lease_store.h"
+#include "call_adapter.h"
+#include "process_query_adapter.h"
+#include "schedule_report_adapter.h"
+#include "wake_lock_adapter.h"
 #include "advanced_notification_inline.h"
 #include "ans_service_errors.h"
 #include "parameters.h"
@@ -39,6 +49,26 @@ namespace OHOS {
 namespace Notification {
 namespace {
 REGISTER_SYSTEM_ABILITY_BY_ID(AdvancedNotificationServiceAbility, ADVANCED_NOTIFICATION_SERVICE_ABILITY_ID, true);
+constexpr const char* USER_REPLY_LEASE_STORE_KEY = "liveview_reply_lease";
+
+/**
+ * @brief Composition root of the app-operation runner: the entry creates the adapters and ports.
+ */
+void StartSharedAppOperationRunner()
+{
+    Domain::AppOperationRunnerPorts ports;
+    ports.runnerQueue = std::make_shared<Domain::FfrtSerialQueue>("ans_app_operation_runner");
+    ports.ioQueue = std::make_shared<Domain::FfrtSerialQueue>("ans_app_operation_io");
+    ports.callbackQueue = std::make_shared<Domain::FfrtSerialQueue>("ans_app_operation_callback");
+    ports.callAdapter = std::shared_ptr<Infra::ICallAdapter>(Infra::CreateAnsCallAdapter());
+    ports.processQuery = std::shared_ptr<Infra::IProcessQueryAdapter>(Infra::CreateAnsProcessQueryAdapter());
+    ports.scheduleReport = std::shared_ptr<Infra::IScheduleReportAdapter>(Infra::CreateAnsScheduleReportAdapter());
+    ports.wakeLock = std::shared_ptr<Infra::IWakeLockAdapter>(Infra::CreateAnsWakeLockAdapter());
+    ports.clock = std::make_shared<Domain::SteadyClock>();
+    ports.alarm = std::make_shared<Domain::DelayedTaskAlarm>(ports.runnerQueue);
+    Domain::StartAppOperationRunner(std::move(ports),
+        std::make_shared<PreferencesLeaseStore>(USER_REPLY_LEASE_STORE_KEY));
+}
 }
 
 const std::string EXTENSION_BACKUP = "backup";
@@ -85,6 +115,7 @@ void AdvancedNotificationServiceAbility::OnStart()
         return;
     }
 
+    StartSharedAppOperationRunner();
     AddSystemAbilityListener(DISTRIBUTED_KV_DATA_SERVICE_ABILITY_ID);
     AddSystemAbilityListener(COMMON_EVENT_SERVICE_ID);
     AddSystemAbilityListener(BUNDLE_MGR_SERVICE_SYS_ABILITY_ID);
@@ -111,6 +142,7 @@ void AdvancedNotificationServiceAbility::RecoverLiveViewOnStart()
 
 void AdvancedNotificationServiceAbility::OnStop()
 {
+    Domain::StopAppOperationRunner();
     service_ = nullptr;
 }
 

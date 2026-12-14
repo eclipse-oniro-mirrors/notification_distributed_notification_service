@@ -3482,5 +3482,110 @@ HWTEST_F(NotificationRequestTest, NotificationMarshalling_PriorityFields_0200, L
     EXPECT_FALSE(unmarshalledRequest->IsAllPriorityByBundle());
     delete unmarshalledRequest;
 }
+
+namespace {
+std::shared_ptr<NotificationActionButton> MakeReplyButtonForRequest(const std::string &title)
+{
+    AbilityRuntime::WantAgent::WantAgentInfo paramsInfo;
+    auto wantAgent = AbilityRuntime::WantAgent::WantAgentHelper::GetWantAgent(paramsInfo);
+    return NotificationActionButton::Create(nullptr, title, wantAgent);
+}
+
+sptr<NotificationRequest> MakeLiveViewRequest(int32_t notificationId,
+    NotificationLiveViewContent::LiveViewStatus status,
+    const std::shared_ptr<NotificationLiveViewContent> &liveViewContent = nullptr)
+{
+    sptr<NotificationRequest> request = new (std::nothrow) NotificationRequest(notificationId);
+    if (request == nullptr) {
+        return nullptr;
+    }
+    request->SetSlotType(NotificationConstant::SlotType::LIVE_VIEW);
+    auto content = liveViewContent != nullptr ? liveViewContent : std::make_shared<NotificationLiveViewContent>();
+    content->SetLiveViewStatus(status);
+    request->SetContent(std::make_shared<NotificationContent>(content));
+    return request;
+}
+}  // namespace
+
+/**
+ * @tc.name: IncrementalUpdateLiveview_InheritReplyButtons_0100
+ * @tc.desc: An incremental update without reply buttons inherits those of the stored record.
+ * @tc.type: FUNC
+ * @tc.require: issue
+ */
+HWTEST_F(NotificationRequestTest, IncrementalUpdateLiveview_InheritReplyButtons_0100, Level1)
+{
+    auto oldLiveView = std::make_shared<NotificationLiveViewContent>();
+    ASSERT_TRUE(oldLiveView->AddReplyButton(MakeReplyButtonForRequest("oldReply")));
+    auto oldRequest = MakeLiveViewRequest(10, NotificationLiveViewContent::LiveViewStatus::LIVE_VIEW_CREATE,
+        oldLiveView);
+    ASSERT_NE(oldRequest, nullptr);
+
+    auto newLiveView = std::make_shared<NotificationLiveViewContent>();
+    newLiveView->SetLiveViewStatus(NotificationLiveViewContent::LiveViewStatus::LIVE_VIEW_INCREMENTAL_UPDATE);
+    NotificationRequest newRequest(10);
+    newRequest.SetSlotType(NotificationConstant::SlotType::LIVE_VIEW);
+    newRequest.SetContent(std::make_shared<NotificationContent>(newLiveView));
+
+    newRequest.FillMissingParameters(oldRequest);
+
+    EXPECT_EQ(newLiveView->GetReplyButtonCount(), 1u);
+    auto buttons = newLiveView->GetReplyButtons();
+    ASSERT_EQ(buttons.size(), 1u);
+    EXPECT_EQ(buttons.front()->GetTitle(), "oldReply");
+}
+
+/**
+ * @tc.name: IncrementalUpdateLiveview_KeepNewReplyButtons_0100
+ * @tc.desc: An incremental update that carries reply buttons keeps its own buttons.
+ * @tc.type: FUNC
+ * @tc.require: issue
+ */
+HWTEST_F(NotificationRequestTest, IncrementalUpdateLiveview_KeepNewReplyButtons_0100, Level1)
+{
+    auto oldLiveView = std::make_shared<NotificationLiveViewContent>();
+    ASSERT_TRUE(oldLiveView->AddReplyButton(MakeReplyButtonForRequest("oldReply")));
+    auto oldRequest = MakeLiveViewRequest(10, NotificationLiveViewContent::LiveViewStatus::LIVE_VIEW_CREATE,
+        oldLiveView);
+    ASSERT_NE(oldRequest, nullptr);
+
+    auto newLiveView = std::make_shared<NotificationLiveViewContent>();
+    ASSERT_TRUE(newLiveView->AddReplyButton(MakeReplyButtonForRequest("newReply")));
+    NotificationRequest newRequest(10);
+    newRequest.SetSlotType(NotificationConstant::SlotType::LIVE_VIEW);
+    newRequest.SetContent(std::make_shared<NotificationContent>(newLiveView));
+
+    newRequest.FillMissingParameters(oldRequest);
+
+    EXPECT_EQ(newLiveView->GetReplyButtonCount(), 1u);
+    auto buttons = newLiveView->GetReplyButtons();
+    ASSERT_EQ(buttons.size(), 1u);
+    EXPECT_EQ(buttons.front()->GetTitle(), "newReply");
+}
+
+/**
+ * @tc.name: FullUpdateLiveview_NoReplyButtonsInherited_0100
+ * @tc.desc: A full update deliberately replaces the stored buttons and must not inherit them.
+ * @tc.type: FUNC
+ * @tc.require: issue
+ */
+HWTEST_F(NotificationRequestTest, FullUpdateLiveview_NoReplyButtonsInherited_0100, Level1)
+{
+    auto oldLiveView = std::make_shared<NotificationLiveViewContent>();
+    ASSERT_TRUE(oldLiveView->AddReplyButton(MakeReplyButtonForRequest("oldReply")));
+    auto oldRequest = MakeLiveViewRequest(10, NotificationLiveViewContent::LiveViewStatus::LIVE_VIEW_CREATE,
+        oldLiveView);
+    ASSERT_NE(oldRequest, nullptr);
+
+    auto newLiveView = std::make_shared<NotificationLiveViewContent>();
+    NotificationRequest newRequest(10);
+    newRequest.SetSlotType(NotificationConstant::SlotType::LIVE_VIEW);
+    newLiveView->SetLiveViewStatus(NotificationLiveViewContent::LiveViewStatus::LIVE_VIEW_FULL_UPDATE);
+    newRequest.SetContent(std::make_shared<NotificationContent>(newLiveView));
+
+    newRequest.FillMissingParameters(oldRequest);
+
+    EXPECT_EQ(newLiveView->GetReplyButtonCount(), 0u);
+}
 } // namespace Notification
 } // namespace OHOS
