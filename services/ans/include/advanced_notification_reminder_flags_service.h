@@ -52,8 +52,8 @@ public:
     void RestoreRequestFlags(const std::shared_ptr<NotificationRecord> &record);
 
     // snooze flow
-    void PrepareSnoozeReminderFlags(const std::shared_ptr<NotificationRecord> &record,
-        const std::shared_ptr<NotificationRecord> &recordNew);
+    void RecomputeSnoozeReminderFlags(const std::shared_ptr<NotificationRecord> &recordNew,
+        const sptr<NotificationBundleOption> &bundleOption, const sptr<NotificationSlot> &slot);
     void DisableReminderFlagsBySilentReminder(const std::shared_ptr<NotificationRecord> &record,
         const sptr<NotificationBundleOption> &bundleOption);
 

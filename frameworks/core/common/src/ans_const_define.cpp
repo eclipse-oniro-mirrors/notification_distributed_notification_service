@@ -37,5 +37,7 @@ const std::string LIVE_VIEW_SHARE_FUNC_SWITCH_KEY = "LIVE_VIEW_SHARE_FUNC_SWITCH
 const std::string EXTENDINFO_CREATE_TIME = "createTime";
 const std::string EXTENDINFO_IS_FROM_ACCOUNT = "isFromAccount";
 const std::string EXTENDINFO_RECOVER_INPROGRESS = "recoverInProgress";
+const std::string EXTENDINFO_PUBLISH_BY_SA = "notification_publish_by_sa";
+const std::string EXTENDINFO_PUBLISH_FOR_INDIRECT_PROXY = "notification_publish_for_indirect_proxy";
 }
 }

@@ -26,15 +26,18 @@
 #include "ans_common_utils.h"
 #include "ans_const_define.h"
 #include "ans_service_errors.h"
+#include "ans_status.h"
 #include "ans_trace_wrapper.h"
 #include "ans_permission_def.h"
 
 #include "ipc_skeleton.h"
 
+#include "notification_extension_wrapper.h"
 #include "notification_preferences.h"
 #include "notification_bundle_option.h"
 #include "notification_analytics_util.h"
 #include "notification_timer_info.h"
+#include "string_wrapper.h"
 
 namespace OHOS {
 namespace Notification {
@@ -149,23 +152,98 @@ bool AdvancedNotificationService::SetSnoozeDelayTimeToDB(const int64_t delayTime
     return true;
 }
 
-void AdvancedNotificationService::SnoozeNotificationConsumed(const std::shared_ptr<NotificationRecord> &record)
+namespace {
+bool GetExtendInfoStringParam(const sptr<NotificationRequest> &request, const std::string &key,
+    std::string &value)
+{
+    if (request == nullptr) {
+        return false;
+    }
+    auto extendInfo = request->GetExtendInfo();
+    if (extendInfo == nullptr) {
+        return false;
+    }
+    auto param = extendInfo->GetParam(key);
+    auto str = AAFwk::IString::Query(param);
+    if (str == nullptr) {
+        return false;
+    }
+    value = AAFwk::String::Unbox(str);
+    return true;
+}
+}
+
+bool AdvancedNotificationService::IsSnoozeNotificationFromSa(const sptr<NotificationRequest> &request)
+{
+    std::string value;
+    return GetExtendInfoStringParam(request, EXTENDINFO_PUBLISH_BY_SA, value) && value == "1";
+}
+
+bool AdvancedNotificationService::IsSnoozeNotificationFromIndirectProxy(
+    const sptr<NotificationRequest> &request)
+{
+    std::string value;
+    return GetExtendInfoStringParam(request, EXTENDINFO_PUBLISH_FOR_INDIRECT_PROXY, value) &&
+        value == "1";
+}
+
+std::shared_ptr<NotificationRecord> AdvancedNotificationService::CreateSnoozeConsumedRecord(
+    const std::shared_ptr<NotificationRecord> &record)
 {
     if (record == nullptr || record->request == nullptr) {
         ANS_LOGE("No subscriber to notify.");
-        return;
+        return nullptr;
     }
     record->request->SetDeliveryTime(GetCurrentTime());
     record->request->SetCreateTime(GetCurrentTime());
     auto recordNew = std::make_shared<NotificationRecord>();
     recordNew->isNeedFlowCtrl = false;
     recordNew->request = new (std::nothrow) NotificationRequest(*(record->request));
-    ANS_COND_DO_ERR(recordNew->request == nullptr, return, "NotificationRequest malloc error.");
-    AdvancedNotificationReminderFlagsService::GetInstance()->PrepareSnoozeReminderFlags(record, recordNew);
+    ANS_COND_DO_ERR(recordNew->request == nullptr, return nullptr, "NotificationRequest malloc error.");
+    recordNew->bundleOption = record->bundleOption;
+    return recordNew;
+}
+
+void AdvancedNotificationService::RecomputeSnoozeRecordFlags(const std::shared_ptr<NotificationRecord> &recordNew)
+{
+    bool isSaOrIndirectProxySource = IsSnoozeNotificationFromSa(recordNew->request) ||
+        IsSnoozeNotificationFromIndirectProxy(recordNew->request);
+    sptr<NotificationSlot> slot = PrepareNotificationSlot(recordNew->request, recordNew->bundleOption);
+    AdvancedNotificationReminderFlagsService::GetInstance()->RecomputeSnoozeReminderFlags(
+        recordNew, recordNew->bundleOption, slot);
+    if (!isSaOrIndirectProxySource) {
+#ifdef ENABLE_ANS_PRIVILEGED_MESSAGE_EXT_WRAPPER
+        AnsStatus privilegeResult = AdvancedNotificationReminderFlagsService::GetInstance()->
+            HandlePrivilegeMessage(recordNew->request, recordNew->bundleOption, false);
+        if (!privilegeResult.Ok()) {
+            ANS_LOGE("Snooze recompute HandlePrivilegeMessage failed: %{public}d",
+                privilegeResult.GetErrCode());
+        }
+#endif
+#ifdef ENABLE_ANS_ADDITIONAL_CONTROL
+        NotificationConstant::SlotType oldType = recordNew->request->GetSlotType();
+        int32_t ctrlResult = EXTENTION_WRAPPER->LocalControl(recordNew->request);
+        if (ctrlResult != ERR_OK) {
+            ANS_LOGE("Snooze recompute LocalControl failed: %{public}d", ctrlResult);
+        } else if (recordNew->request->GetSlotType() != oldType) {
+            slot = PrepareNotificationSlot(recordNew->request, recordNew->bundleOption);
+            AdvancedNotificationReminderFlagsService::GetInstance()->RecomputeSnoozeReminderFlags(
+                recordNew, recordNew->bundleOption, slot);
+        }
+#endif
+    }
+}
+
+void AdvancedNotificationService::SnoozeNotificationConsumed(const std::shared_ptr<NotificationRecord> &record)
+{
+    auto recordNew = CreateSnoozeConsumedRecord(record);
+    if (recordNew == nullptr) {
+        return;
+    }
+    RecomputeSnoozeRecordFlags(recordNew);
     recordNew->request->SetBadgeNumber(0);
     recordNew->notification = new (std::nothrow) Notification(recordNew->request);
     ANS_COND_DO_ERR(recordNew->notification == nullptr, return, "Notification malloc error.");
-    recordNew->bundleOption = record->bundleOption;
     if (!recordNew->request->IsDoNotDisturbByPassed()) {
         CheckDoNotDisturbProfile(recordNew);
     }

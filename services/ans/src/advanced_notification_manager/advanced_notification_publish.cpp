@@ -371,7 +371,7 @@ void AdvancedNotificationService::SetIsFromSAToExtendInfo(const sptr<Notificatio
         extendInfo = std::make_shared<AAFwk::WantParams>();
     }
     bool isSubsystem = AccessTokenHelper::VerifyNativeToken(IPCSkeleton::GetCallingTokenID());
-    extendInfo->SetParam("notification_publish_by_sa", AAFwk::String::Box(std::to_string(isSubsystem)));
+    extendInfo->SetParam(EXTENDINFO_PUBLISH_BY_SA, AAFwk::String::Box(std::to_string(isSubsystem)));
     request->SetExtendInfo(extendInfo);
     if (!IsFromAccountNotification(request)) {
         return;
@@ -386,6 +386,20 @@ void AdvancedNotificationService::SetIsFromSAToExtendInfo(const sptr<Notificatio
         .Message("isFromAccount reset: caller is not systemApp or has no agent permission");
     NotificationAnalyticsUtil::ReportPublishFailedEvent(request, message);
     ANS_LOGI("Caller is not systemApp or has no agent permission, reset isFromAccount to false.");
+}
+
+void AdvancedNotificationService::SetIsFromIndirectProxyToExtendInfo(
+    const sptr<NotificationRequest> &request)
+{
+    if (!request) {
+        return;
+    }
+    std::shared_ptr<AAFwk::WantParams> extendInfo = request->GetExtendInfo();
+    if (!extendInfo) {
+        extendInfo = std::make_shared<AAFwk::WantParams>();
+    }
+    extendInfo->SetParam(EXTENDINFO_PUBLISH_FOR_INDIRECT_PROXY, AAFwk::String::Box("1"));
+    request->SetExtendInfo(extendInfo);
 }
 
 bool AdvancedNotificationService::IsLiveViewSlotWithNonLiveViewContent(const sptr<NotificationRequest> &request)
@@ -533,6 +547,7 @@ ErrCode AdvancedNotificationService::PublishNotificationForIndirectProxy(const s
         NotificationAnalyticsUtil::ReportPublishFailedEvent(request, message);
         return ERR_ANS_INNER_INVALID_PARAM;
     }
+    SetIsFromIndirectProxyToExtendInfo(request);
     SetChainIdToExtraInfo(request, traceId);
     ErrCode result = ERR_OK;
     AnsStatus ansStatus = PrePublishRequest(request);

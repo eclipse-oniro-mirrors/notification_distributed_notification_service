@@ -21,6 +21,7 @@
 #include "notification_request.h"
 #include "notification_content.h"
 #include "bool_wrapper.h"
+#include "string_wrapper.h"
 #include "mock_common_event_manager.h"
 #include "notification_analytics_util.h"
 #include "want.h"
@@ -135,6 +136,49 @@ HWTEST_F(AdvancedNotificationPublishTest, SetIsFromSAToExtendInfo_NullExtendInfo
     
     service->SetIsFromSAToExtendInfo(request);
     EXPECT_NE(request, nullptr);
+}
+
+/**
+ * @tc.name: SetIsFromIndirectProxyToExtendInfo_NullRequestAndExtendInfo_00001
+ * @tc.desc: Test SetIsFromIndirectProxyToExtendInfo ignores a null request safely, and creates a new
+ *           extendInfo stamped with the indirect-proxy marker for a request without extendInfo.
+ * @tc.type: FUNC
+ * @tc.require: I00001
+ */
+HWTEST_F(AdvancedNotificationPublishTest, SetIsFromIndirectProxyToExtendInfo_NullRequestAndExtendInfo_00001,
+    Function | SmallTest | Level1)
+{
+    auto service = GetService();
+    service->SetIsFromIndirectProxyToExtendInfo(nullptr);
+
+    sptr<NotificationRequest> request = new NotificationRequest();
+    EXPECT_EQ(request->GetExtendInfo(), nullptr);
+    service->SetIsFromIndirectProxyToExtendInfo(request);
+    ASSERT_NE(request->GetExtendInfo(), nullptr);
+    EXPECT_EQ(request->GetExtendInfo()->GetStringParam(EXTENDINFO_PUBLISH_FOR_INDIRECT_PROXY), "1");
+    EXPECT_TRUE(service->IsSnoozeNotificationFromIndirectProxy(request));
+}
+
+/**
+ * @tc.name: SetIsFromIndirectProxyToExtendInfo_PreserveExistingExtendInfo_00001
+ * @tc.desc: Test SetIsFromIndirectProxyToExtendInfo reuses the existing extendInfo object, keeps its
+ *           params and stamps the indirect-proxy marker.
+ * @tc.type: FUNC
+ * @tc.require: I00001
+ */
+HWTEST_F(AdvancedNotificationPublishTest, SetIsFromIndirectProxyToExtendInfo_PreserveExistingExtendInfo_00001,
+    Function | SmallTest | Level1)
+{
+    auto service = GetService();
+    sptr<NotificationRequest> request = new NotificationRequest();
+    auto extendInfo = std::make_shared<AAFwk::WantParams>();
+    extendInfo->SetParam(EXTENDINFO_PUBLISH_BY_SA, AAFwk::String::Box("0"));
+    request->SetExtendInfo(extendInfo);
+
+    service->SetIsFromIndirectProxyToExtendInfo(request);
+    EXPECT_EQ(request->GetExtendInfo(), extendInfo);
+    EXPECT_EQ(request->GetExtendInfo()->GetStringParam(EXTENDINFO_PUBLISH_BY_SA), "0");
+    EXPECT_EQ(request->GetExtendInfo()->GetStringParam(EXTENDINFO_PUBLISH_FOR_INDIRECT_PROXY), "1");
 }
 
 /**
