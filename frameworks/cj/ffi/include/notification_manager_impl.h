@@ -45,6 +45,8 @@ public:
     static int SetBadgeNumber(int32_t badgeNumber);
     static int RequestEnableNotification();
     static int RequestEnableNotificationWithContext(sptr<AbilityRuntime::CJAbilityContext> context);
+    static int RequestEnableNotificationWithCallback(
+        sptr<AbilityRuntime::CJAbilityContext> context, int64_t callbackId);
     static RetDataBool IsDistributedEnabled();
 };
 } // namespace CJSystemapi

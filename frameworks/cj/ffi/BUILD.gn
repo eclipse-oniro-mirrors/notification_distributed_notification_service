@@ -66,6 +66,7 @@ ohos_shared_library("cj_notification_manager_ffi") {
     "src/inner_errors.cpp",
     "src/notification_manager_ffi.cpp",
     "src/notification_manager_impl.cpp",
+    "src/cj_ans_dialog_callback.cpp",
     "src/cj_modal_extension_callback.cpp",
     "src/notification_utils.cpp",
     "srcold/cj_notification_manager_ffi.cpp",

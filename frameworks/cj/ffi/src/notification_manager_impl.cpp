@@ -14,6 +14,8 @@
  */
 
 #include "notification_manager_impl.h"
+#include "cj_ans_dialog_callback.h"
+#include "cj_lambda.h"
 #include "cj_modal_extension_callback.h"
 #include "notification_utils.h"
 #include "inner_errors.h"
@@ -424,6 +426,49 @@ namespace CJSystemapi {
             AnsNotification::GetInstance()->RemoveEnableNotificationDialog();
             return InnerErrorToExternal(ERR_ANS_INNER_TASK_ERR);
         }
+        return ERR_OK;
+    }
+
+    int NotificationManagerImplV2::RequestEnableNotificationWithCallback(
+        sptr<AbilityRuntime::CJAbilityContext> context, int64_t callbackId)
+    {
+        auto cFunc = reinterpret_cast<void (*)(int32_t)>(callbackId);
+        auto onComplete = CJLambda::Create(cFunc);
+        if (!onComplete) {
+            LOGE("null onComplete");
+            return InnerErrorToExternal(ERR_ANS_INNER_TASK_ERR);
+        }
+        sptr<AnsDialogHostClient> client = nullptr;
+        AnsDialogHostClient::CreateIfNullptr(client, true);
+        if (client == nullptr) {
+            LOGE("create client fail");
+            onComplete(InnerErrorToExternal(ERR_ANS_INNER_TASK_ERR));
+            return ERR_OK;
+        }
+        bool canPop = false;
+        std::string bundleName {""};
+        uint32_t result = AnsNotification::GetInstance()->CanPopEnableNotificationDialog(
+            client, canPop, bundleName);
+        LOGI("canPopDialog result=%{public}d canPop=%{public}d bundleName=%{public}s.",
+            result, canPop, bundleName.c_str());
+        if (canPop == false) {
+            onComplete(InnerErrorToExternal(result));
+            AnsDialogHostClient::Destroy();
+            return ERR_OK;
+        }
+        if (!CreateUIExtension(context, bundleName)) {
+            AnsNotification::GetInstance()->RemoveEnableNotificationDialog();
+            AnsDialogHostClient::Destroy();
+            onComplete(InnerErrorToExternal(ERR_ANS_INNER_TASK_ERR));
+            return ERR_OK;
+        }
+        auto dialogCallback = std::make_unique<CjAnsDialogCallback>(onComplete);
+        if (!AnsDialogHostClient::SetDialogCallbackInterface(std::move(dialogCallback))) {
+            AnsDialogHostClient::Destroy();
+            onComplete(InnerErrorToExternal(ERR_ANS_INNER_TASK_ERR));
+            return ERR_OK;
+        }
+        onComplete = nullptr;
         return ERR_OK;
     }
 
