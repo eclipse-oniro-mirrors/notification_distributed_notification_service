@@ -27,6 +27,50 @@
 namespace OHOS::Notification {
 static constexpr int32_t REMINDER_AGENT_SERVICE_ID = 3204;
 
+ReminderRequestClient::~ReminderRequestClient()
+{
+    std::lock_guard<ffrt::mutex> lock(serviceLock_);
+    Disconnect();
+}
+
+void ReminderRequestClient::OnRemoteDied(const wptr<IRemoteObject>& object)
+{
+    ANSR_LOGE("Reminder agent service died.");
+    {
+        std::lock_guard<ffrt::mutex> lock(serviceLock_);
+        Disconnect();
+    }
+    {
+        std::lock_guard<std::mutex> locker(listenMutex_);
+        listenerRegistered_ = false;
+    }
+}
+
+void ReminderRequestClient::Disconnect()
+{
+    if (proxy_ != nullptr) {
+        if (deathRecipient_ != nullptr) {
+            proxy_->AsObject()->RemoveDeathRecipient(deathRecipient_);
+        }
+        proxy_ = nullptr;
+    }
+}
+
+ReminderRequestClient::DeathRecipient::DeathRecipient(const std::weak_ptr<ReminderRequestClient>& client)
+    : client_(client) {}
+
+ReminderRequestClient::DeathRecipient::~DeathRecipient() {}
+
+void ReminderRequestClient::DeathRecipient::OnRemoteDied(const wptr<IRemoteObject>& object)
+{
+    std::shared_ptr<ReminderRequestClient> client = client_.lock();
+    if (client == nullptr) {
+        ANSR_LOGW("ReminderRequestClient has been destroyed.");
+        return;
+    }
+    client->OnRemoteDied(object);
+}
+
 ErrCode ReminderRequestClient::AddSlotByType(const NotificationConstant::SlotType& slotType)
 {
     return NotificationHelper::AddSlotByType(slotType);
@@ -199,7 +243,17 @@ sptr<IReminderAgentService> ReminderRequestClient::GetReminderServiceProxy()
         auto object = samgrProxy->CheckSystemAbility(REMINDER_AGENT_SERVICE_ID);
         if (object != nullptr) {
             ANSR_LOGD("Get service succeeded.");
+            if (deathRecipient_ == nullptr) {
+                deathRecipient_ = new (std::nothrow) DeathRecipient(weak_from_this());
+            }
+            if (deathRecipient_ == nullptr) {
+                ANSR_LOGE("deathRecipient_ is nullptr.");
+                return nullptr;
+            }
             proxy_ = iface_cast<IReminderAgentService>(object);
+            if (proxy_ != nullptr) {
+                proxy_->AsObject()->AddDeathRecipient(deathRecipient_);
+            }
             return proxy_;
         }
     }
@@ -228,7 +282,17 @@ bool ReminderRequestClient::LoadReminderService()
         ANSR_LOGE("Failed to Load systemAbility.");
         return false;
     }
+    if (deathRecipient_ == nullptr) {
+        deathRecipient_ = new (std::nothrow) DeathRecipient(weak_from_this());
+    }
+    if (deathRecipient_ == nullptr) {
+        ANSR_LOGE("deathRecipient_ is nullptr.");
+        return false;
+    }
     proxy_ = iface_cast<IReminderAgentService>(remoteObject);
+    if (proxy_ != nullptr) {
+        proxy_->AsObject()->AddDeathRecipient(deathRecipient_);
+    }
     return true;
 }
 
