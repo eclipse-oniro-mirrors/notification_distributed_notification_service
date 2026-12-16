@@ -66,8 +66,13 @@ napi_value Common::CreateErrorValue(napi_env env, int32_t errCode, bool newType)
 
     std::string errMsg = OHOS::Notification::GetInnerErrMessage(errCode);
     int32_t externalCode = OHOS::Notification::InnerErrorToExternal(errCode);
-    ANS_LOGI("CreateErrorValue: innerCode=%{public}u, externalCode=%{public}d, msg=%{public}s",
-        errCode, externalCode, errMsg.c_str());
+    if (externalCode != ERR_OK) {
+        ANS_LOGE("CreateErrorValue: innerCode=%{public}u, externalCode=%{public}d, msg=%{public}s",
+            errCode, externalCode, errMsg.c_str());
+    } else {
+        ANS_LOGI("CreateErrorValue: innerCode=%{public}u, externalCode=%{public}d, msg=%{public}s",
+            errCode, externalCode, errMsg.c_str());
+    }
 
     napi_value code = nullptr;
     napi_create_int32(env, externalCode, &code);
@@ -90,8 +95,13 @@ napi_value Common::CreateErrorValue(napi_env env, int32_t errCode, std::string &
 
     std::string errMsg = OHOS::Notification::GetInnerErrMessage(errCode);
     int32_t externalCode = OHOS::Notification::InnerErrorToExternal(errCode);
-    ANS_LOGI("CreateErrorValue: innerCode=%{public}u, externalCode=%{public}d, msg=%{public}s extra=%{public}s",
-        errCode, externalCode, errMsg.c_str(), msg.c_str());
+    if (externalCode != ERR_OK) {
+        ANS_LOGE("CreateErrorValue: innerCode=%{public}u, externalCode=%{public}d, msg=%{public}s extra=%{public}s",
+            errCode, externalCode, errMsg.c_str(), msg.c_str());
+    } else {
+        ANS_LOGI("CreateErrorValue: innerCode=%{public}u, externalCode=%{public}d, msg=%{public}s extra=%{public}s",
+            errCode, externalCode, errMsg.c_str(), msg.c_str());
+    }
 
     napi_value code = nullptr;
     napi_create_int32(env, externalCode, &code);

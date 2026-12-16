@@ -88,8 +88,13 @@ ani_object CreateError(ani_env *env, int32_t errCode, const std::string &msg)
         return nullptr;
     }
     int32_t externalCode = OHOS::Notification::InnerErrorToExternal(errCode);
-    ANS_LOGI("CreateError: innerCode=%{public}d, externalCode=%{public}d, msg=%{public}s",
-        errCode, externalCode, msg.c_str());
+    if (externalCode != ERR_OK) {
+        ANS_LOGE("CreateError: innerCode=%{public}d, externalCode=%{public}d, msg=%{public}s",
+            errCode, externalCode, msg.c_str());
+    } else {
+        ANS_LOGI("CreateError: innerCode=%{public}d, externalCode=%{public}d, msg=%{public}s",
+            errCode, externalCode, msg.c_str());
+    }
     ani_status status = ANI_ERROR;
     ani_class cls = nullptr;
     if ((status = env->FindClass(BUSINESS_ERROR_CLASS, &cls)) != ANI_OK) {
