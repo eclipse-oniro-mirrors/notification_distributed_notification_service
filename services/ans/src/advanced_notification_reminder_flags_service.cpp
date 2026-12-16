@@ -370,16 +370,26 @@ void AdvancedNotificationReminderFlagsService::RestoreRequestFlags(
 
 // snooze flow
 
-void AdvancedNotificationReminderFlagsService::PrepareSnoozeReminderFlags(
-    const std::shared_ptr<NotificationRecord> &record, const std::shared_ptr<NotificationRecord> &recordNew)
+void AdvancedNotificationReminderFlagsService::RecomputeSnoozeReminderFlags(
+    const std::shared_ptr<NotificationRecord> &recordNew,
+    const sptr<NotificationBundleOption> &bundleOption, const sptr<NotificationSlot> &slot)
 {
-    std::shared_ptr<NotificationFlags> flags = record->request->GetFlags() == nullptr ?
-        nullptr : std::make_shared<NotificationFlags>(record->request->GetFlags()->GetReminderFlags());
-    recordNew->request->SetFlags(flags);
-    PrepareSnoozeDeviceFlag(recordNew->request, flags, false);
+    ANS_LOGD("Called.");
+    if (recordNew == nullptr || recordNew->request == nullptr) {
+        ANS_LOGE("Invalid snooze record.");
+        return;
+    }
+    const sptr<NotificationRequest> &request = recordNew->request;
+    PrepareSnoozeDeviceFlag(request, nullptr, false);
 #ifdef ANS_FEATURE_PRIORITY_NOTIFICATION
-    PrepareSnoozeDeviceFlag(recordNew->request, flags, true);
+    PrepareSnoozeDeviceFlag(request, nullptr, true);
 #endif
+    SetRequestBySlotType(request, bundleOption, slot);
+    std::shared_ptr<NotificationFlags> flags = request->GetFlags();
+    auto deviceFlags = request->GetDeviceFlags();
+    if (flags != nullptr && deviceFlags != nullptr) {
+        (*deviceFlags)[NotificationConstant::CURRENT_DEVICE_TYPE] = flags;
+    }
 }
 
 void AdvancedNotificationReminderFlagsService::PrepareSnoozeDeviceFlag(const sptr<NotificationRequest> &request,

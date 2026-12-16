@@ -126,6 +126,8 @@ extern const std::string LIVE_VIEW_SHARE_FUNC_SWITCH_KEY;
 extern const std::string EXTENDINFO_CREATE_TIME;
 extern const std::string EXTENDINFO_IS_FROM_ACCOUNT;
 extern const std::string EXTENDINFO_RECOVER_INPROGRESS;
+extern const std::string EXTENDINFO_PUBLISH_BY_SA;
+extern const std::string EXTENDINFO_PUBLISH_FOR_INDIRECT_PROXY;
 
 const static std::string DEFAULT_TEMPLATE_PATH("/system/etc/notification_template/external.json");
 

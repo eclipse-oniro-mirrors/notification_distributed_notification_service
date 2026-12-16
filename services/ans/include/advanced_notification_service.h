@@ -2063,6 +2063,11 @@ public:
      */
     void RemoveCommonLiveViewNotification(const int32_t pid);
     void SnoozeNotificationConsumed(const std::shared_ptr<NotificationRecord> &record);
+    std::shared_ptr<NotificationRecord> CreateSnoozeConsumedRecord(
+        const std::shared_ptr<NotificationRecord> &record);
+    void RecomputeSnoozeRecordFlags(const std::shared_ptr<NotificationRecord> &recordNew);
+    bool IsSnoozeNotificationFromSa(const sptr<NotificationRequest> &request);
+    bool IsSnoozeNotificationFromIndirectProxy(const sptr<NotificationRequest> &request);
     bool IsCanRecoverSnooze(const std::shared_ptr<NotificationRecord> &record);
     void DeleteSnoozeNotificationFromDB(const std::shared_ptr<NotificationRecord> &record);
     bool SetEncryptToDB(const NotificationRequestDb &requestDb);
@@ -2664,6 +2669,7 @@ private:
 
     void SetChainIdToExtraInfo(const sptr<NotificationRequest> &request, OHOS::HiviewDFX::HiTraceId traceId);
     void SetIsFromSAToExtendInfo(const sptr<NotificationRequest> &request);
+    void SetIsFromIndirectProxyToExtendInfo(const sptr<NotificationRequest> &request);
     void SetVersionCodeToExtendInfo(const sptr<NotificationRequest> &request);
     void SetLiveViewShareSwitchToExtendInfo(const sptr<NotificationRequest> &request);
     void SetCreateTimeToExtendInfo(const sptr<NotificationRequest> &request, int64_t createTime);

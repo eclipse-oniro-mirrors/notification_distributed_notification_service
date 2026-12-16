@@ -34,6 +34,8 @@
 #include "notification_preferences.h"
 #include "notification_constant.h"
 #include "notification_config_parse.h"
+#include "string_wrapper.h"
+#include "want_params.h"
 #include "ipc_skeleton.h"
 #include "os_account_manager.h"
 
@@ -1061,6 +1063,116 @@ HWTEST_F(AnsSnoozeDelayTest, SnoozeNotificationConsumed_DeviceFlags_00001, Funct
     ASSERT_NE(wearableIter, afterDeviceFlags->end());
     ASSERT_NE(wearableIter->second, nullptr);
     EXPECT_EQ(wearableIter->second->GetReminderFlags(), testReminderFlags);
+
+    advancedNotificationService_->notificationList_.clear();
+}
+
+/**
+ * @tc.name: SnoozeNotificationSource_00001
+ * @tc.desc: Test snooze source detection helpers on the extendInfo markers: SA marker "1"
+ *           is detected as SA source, indirect proxy marker as proxy source, and requests
+ *           without markers (app publish) are detected as neither.
+ * @tc.type: FUNC
+ * @tc.require: issue
+ */
+HWTEST_F(AnsSnoozeDelayTest, SnoozeNotificationSource_00001, Function | SmallTest | Level1)
+{
+    EXPECT_FALSE(advancedNotificationService_->IsSnoozeNotificationFromSa(nullptr));
+    EXPECT_FALSE(advancedNotificationService_->IsSnoozeNotificationFromIndirectProxy(nullptr));
+
+    sptr<NotificationRequest> request(new (std::nothrow) NotificationRequest());
+    EXPECT_FALSE(advancedNotificationService_->IsSnoozeNotificationFromSa(request));
+    EXPECT_FALSE(advancedNotificationService_->IsSnoozeNotificationFromIndirectProxy(request));
+
+    auto extendInfo = std::make_shared<AAFwk::WantParams>();
+    extendInfo->SetParam(EXTENDINFO_PUBLISH_BY_SA, AAFwk::String::Box("1"));
+    request->SetExtendInfo(extendInfo);
+    EXPECT_TRUE(advancedNotificationService_->IsSnoozeNotificationFromSa(request));
+    EXPECT_FALSE(advancedNotificationService_->IsSnoozeNotificationFromIndirectProxy(request));
+
+    extendInfo->SetParam(EXTENDINFO_PUBLISH_BY_SA, AAFwk::String::Box("0"));
+    EXPECT_FALSE(advancedNotificationService_->IsSnoozeNotificationFromSa(request));
+
+    extendInfo->SetParam(EXTENDINFO_PUBLISH_FOR_INDIRECT_PROXY, AAFwk::String::Box("1"));
+    EXPECT_FALSE(advancedNotificationService_->IsSnoozeNotificationFromSa(request));
+    EXPECT_TRUE(advancedNotificationService_->IsSnoozeNotificationFromIndirectProxy(request));
+}
+
+/**
+ * @tc.name: SnoozeNotificationConsumed_Source_00001
+ * @tc.desc: Test SnoozeNotificationConsumed on a SA-sourced notification recomputes the
+ *           reminder flags without polluting the snoozed source record.
+ * @tc.type: FUNC
+ * @tc.require: issue
+ */
+HWTEST_F(AnsSnoozeDelayTest, SnoozeNotificationConsumed_Source_00001, Function | SmallTest | Level1)
+{
+    int32_t uid = 50;
+    sptr<NotificationRequest> request(new (std::nothrow) NotificationRequest());
+    auto extendInfo = std::make_shared<AAFwk::WantParams>();
+    extendInfo->SetParam(EXTENDINFO_PUBLISH_BY_SA, AAFwk::String::Box("1"));
+    request->SetExtendInfo(extendInfo);
+    const uint32_t testReminderFlags = static_cast<uint32_t>(
+        NotificationConstant::ReminderFlag::SOUND_FLAG | NotificationConstant::ReminderFlag::BANNER_FLAG);
+    request->SetFlags(std::make_shared<NotificationFlags>(testReminderFlags));
+    auto srcDeviceFlags = std::make_shared<std::map<std::string, std::shared_ptr<NotificationFlags>>>();
+    (*srcDeviceFlags)["wearable"] = std::make_shared<NotificationFlags>(testReminderFlags);
+    request->SetDeviceFlags(srcDeviceFlags);
+    sptr<NotificationBundleOption> bundleOption = new NotificationBundleOption("MyTestBundle", uid);
+    sptr<Notification> notification(new Notification(request));
+    notification->SetKey("testSnoozeSaSource123");
+    auto record = std::make_shared<NotificationRecord>();
+    record->request = request;
+    record->notification = notification;
+    record->bundleOption = bundleOption;
+
+    advancedNotificationService_->notificationList_.clear();
+    advancedNotificationService_->notificationList_.push_back(record);
+    advancedNotificationService_->SnoozeNotificationConsumed(record);
+    ASSERT_EQ(advancedNotificationService_->notificationList_.size(), 1);
+
+    // The source request keeps its publish-time flags: the recomputation works on a decoupled copy.
+    EXPECT_EQ(request->GetFlags()->GetReminderFlags(), testReminderFlags);
+    auto afterDeviceFlags = record->request->GetDeviceFlags();
+    ASSERT_NE(afterDeviceFlags, nullptr);
+    auto wearableIter = afterDeviceFlags->find("wearable");
+    ASSERT_NE(wearableIter, afterDeviceFlags->end());
+    EXPECT_EQ(wearableIter->second->GetReminderFlags(), testReminderFlags);
+
+    advancedNotificationService_->notificationList_.clear();
+}
+
+/**
+ * @tc.name: SnoozeNotificationConsumed_Source_00002
+ * @tc.desc: Test SnoozeNotificationConsumed on an indirect-proxy sourced notification completes
+ *           the re-delivery without polluting the snoozed source record.
+ * @tc.type: FUNC
+ * @tc.require: issue
+ */
+HWTEST_F(AnsSnoozeDelayTest, SnoozeNotificationConsumed_Source_00002, Function | SmallTest | Level1)
+{
+    int32_t uid = 50;
+    sptr<NotificationRequest> request(new (std::nothrow) NotificationRequest());
+    auto extendInfo = std::make_shared<AAFwk::WantParams>();
+    extendInfo->SetParam(EXTENDINFO_PUBLISH_FOR_INDIRECT_PROXY, AAFwk::String::Box("1"));
+    request->SetExtendInfo(extendInfo);
+    const uint32_t testReminderFlags = static_cast<uint32_t>(
+        NotificationConstant::ReminderFlag::SOUND_FLAG | NotificationConstant::ReminderFlag::BANNER_FLAG);
+    request->SetFlags(std::make_shared<NotificationFlags>(testReminderFlags));
+    sptr<NotificationBundleOption> bundleOption = new NotificationBundleOption("MyTestBundle", uid);
+    sptr<Notification> notification(new Notification(request));
+    notification->SetKey("testSnoozeProxySource123");
+    auto record = std::make_shared<NotificationRecord>();
+    record->request = request;
+    record->notification = notification;
+    record->bundleOption = bundleOption;
+
+    advancedNotificationService_->notificationList_.clear();
+    advancedNotificationService_->notificationList_.push_back(record);
+    advancedNotificationService_->SnoozeNotificationConsumed(record);
+    ASSERT_EQ(advancedNotificationService_->notificationList_.size(), 1);
+
+    EXPECT_EQ(request->GetFlags()->GetReminderFlags(), testReminderFlags);
 
     advancedNotificationService_->notificationList_.clear();
 }

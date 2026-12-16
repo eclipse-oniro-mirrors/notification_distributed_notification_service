@@ -960,74 +960,116 @@ HWTEST_F(AnsReminderFlagsServiceTest, RestoreRequestFlags_00102, Function | Smal
 }
 
 /**
- * @tc.name: PrepareSnoozeReminderFlags_00100
- * @tc.desc: Test PrepareSnoozeReminderFlags with null source flags keeps null flags.
+ * @tc.name: RecomputeSnoozeReminderFlags_00100
+ * @tc.desc: Test RecomputeSnoozeReminderFlags with null record or null request returns safely.
  * @tc.type: FUNC
  * @tc.require: issue
  */
-HWTEST_F(AnsReminderFlagsServiceTest, PrepareSnoozeReminderFlags_00100, Function | SmallTest | Level1)
+HWTEST_F(AnsReminderFlagsServiceTest, RecomputeSnoozeReminderFlags_00100, Function | SmallTest | Level1)
 {
-    sptr<NotificationRequest> request = new NotificationRequest();
-    request->SetFlags(nullptr);
-    auto record = MakeRecord(request);
-    auto recordNew = MakeRecord(new NotificationRequest(*request));
-    AdvancedNotificationReminderFlagsService::GetInstance()->PrepareSnoozeReminderFlags(record,
-        recordNew);
-    EXPECT_EQ(recordNew->request->GetFlags(), nullptr);
-    EXPECT_NE(recordNew->request->GetDeviceFlags(), nullptr);
-    EXPECT_EQ((*recordNew->request->GetDeviceFlags())[NotificationConstant::CURRENT_DEVICE_TYPE],
-        nullptr);
+    AdvancedNotificationReminderFlagsService::GetInstance()->RecomputeSnoozeReminderFlags(nullptr,
+        MakeBundle(), nullptr);
+    auto record = MakeRecord(new NotificationRequest());
+    record->request = nullptr;
+    AdvancedNotificationReminderFlagsService::GetInstance()->RecomputeSnoozeReminderFlags(record,
+        MakeBundle(), nullptr);
 }
 
 /**
- * @tc.name: PrepareSnoozeReminderFlags_00101
- * @tc.desc: Test PrepareSnoozeReminderFlags copies flags and device flags to new record.
+ * @tc.name: RecomputeSnoozeReminderFlags_00101
+ * @tc.desc: Test RecomputeSnoozeReminderFlags recomputes stale flags from the slot state and
+ *           leaves the snoozed source request untouched (deep-decoupled device flags).
  * @tc.type: FUNC
  * @tc.require: issue
  */
-HWTEST_F(AnsReminderFlagsServiceTest, PrepareSnoozeReminderFlags_00101, Function | SmallTest | Level1)
+HWTEST_F(AnsReminderFlagsServiceTest, RecomputeSnoozeReminderFlags_00101, Function | SmallTest | Level1)
 {
     sptr<NotificationRequest> request = new NotificationRequest();
+    request->SetOwnerUid(TEST_UID);
+    // Stale flags inherited from publish time: all reminder ways open.
     request->SetFlags(std::make_shared<NotificationFlags>(ALL_REMINDER_BITS));
     auto deviceFlags = std::make_shared<
         std::map<std::string, std::shared_ptr<NotificationFlags>>>();
-    (*deviceFlags)["headset"] = std::make_shared<NotificationFlags>(ALL_REMINDER_BITS);
+    (*deviceFlags)[NotificationConstant::CURRENT_DEVICE_TYPE] =
+        std::make_shared<NotificationFlags>(ALL_REMINDER_BITS);
     request->SetDeviceFlags(deviceFlags);
-    auto record = MakeRecord(request);
+    // Copy-constructed snooze request shares its flags objects with the source.
     auto recordNew = MakeRecord(new NotificationRequest(*request));
-    AdvancedNotificationReminderFlagsService::GetInstance()->PrepareSnoozeReminderFlags(record,
-        recordNew);
+
+    sptr<NotificationSlot> slot = new NotificationSlot(NotificationConstant::SlotType::SOCIAL_COMMUNICATION);
+    slot->SetReminderMode(0);
+    AdvancedNotificationReminderFlagsService::GetInstance()->RecomputeSnoozeReminderFlags(recordNew,
+        MakeBundle(), slot);
+
+    // Flags are recomputed from the (silent) slot instead of copying the stale ones.
     EXPECT_NE(recordNew->request->GetFlags(), nullptr);
-    EXPECT_EQ(recordNew->request->GetFlags()->GetReminderFlags(), ALL_REMINDER_BITS);
+    EXPECT_NE(recordNew->request->GetFlags(), request->GetFlags());
+    EXPECT_EQ(recordNew->request->GetFlags()->IsSoundEnabled(), NotificationConstant::FlagStatus::CLOSE);
+    EXPECT_EQ(recordNew->request->GetFlags()->IsBannerEnabled(), NotificationConstant::FlagStatus::CLOSE);
+    // The snoozed source request is not polluted by the recomputation.
+    EXPECT_EQ(request->GetFlags()->GetReminderFlags(), ALL_REMINDER_BITS);
+    EXPECT_EQ((*request->GetDeviceFlags())[NotificationConstant::CURRENT_DEVICE_TYPE]->GetReminderFlags(),
+        ALL_REMINDER_BITS);
+    // Device flags map is decoupled and the current-device entry mirrors the recomputed flags.
+    EXPECT_NE(recordNew->request->GetDeviceFlags(), deviceFlags);
     EXPECT_EQ((*recordNew->request->GetDeviceFlags())[NotificationConstant::CURRENT_DEVICE_TYPE],
         recordNew->request->GetFlags());
-    EXPECT_NE(recordNew->request->GetDeviceFlags(), deviceFlags);
 }
 
 /**
- * @tc.name: PrepareSnoozeReminderFlags_00102
- * @tc.desc: Test PrepareSnoozeReminderFlags skips null device flag entries when copying.
+ * @tc.name: RecomputeSnoozeReminderFlags_00103
+ * @tc.desc: Test RecomputeSnoozeReminderFlags with null slot initializes fresh default flags instead
+ *           of copying the stale ones, and the current-device entry mirrors the fresh flags.
  * @tc.type: FUNC
  * @tc.require: issue
  */
-HWTEST_F(AnsReminderFlagsServiceTest, PrepareSnoozeReminderFlags_00102, Function | SmallTest | Level1)
+HWTEST_F(AnsReminderFlagsServiceTest, RecomputeSnoozeReminderFlags_00103, Function | SmallTest | Level1)
 {
     sptr<NotificationRequest> request = new NotificationRequest();
-    request->SetFlags(std::make_shared<NotificationFlags>(ALL_REMINDER_BITS));
-    auto deviceFlags = std::make_shared<
-        std::map<std::string, std::shared_ptr<NotificationFlags>>>();
-    (*deviceFlags)["headset"] = std::make_shared<NotificationFlags>(ALL_REMINDER_BITS);
-    (*deviceFlags)["phone"] = nullptr;
-    request->SetDeviceFlags(deviceFlags);
-    auto record = MakeRecord(request);
-    auto recordNew = MakeRecord(new NotificationRequest(*request));
-    AdvancedNotificationReminderFlagsService::GetInstance()->PrepareSnoozeReminderFlags(record,
-        recordNew);
-    EXPECT_EQ(recordNew->request->GetDeviceFlags()->size(), 2);  // headset + current device
-    EXPECT_NE(recordNew->request->GetDeviceFlags()->count("headset"), 0);
-    EXPECT_NE((*recordNew->request->GetDeviceFlags())["headset"], nullptr);
-    EXPECT_EQ((*recordNew->request->GetDeviceFlags())["headset"]->GetReminderFlags(),
-        ALL_REMINDER_BITS);
+    request->SetOwnerUid(TEST_UID);
+    auto staleFlags = std::make_shared<NotificationFlags>(ALL_REMINDER_BITS);
+    request->SetFlags(staleFlags);
+    auto recordNew = MakeRecord(request);
+
+    AdvancedNotificationReminderFlagsService::GetInstance()->RecomputeSnoozeReminderFlags(recordNew,
+        MakeBundle(), nullptr);
+
+    EXPECT_NE(recordNew->request->GetFlags(), nullptr);
+    EXPECT_NE(recordNew->request->GetFlags(), staleFlags);
+    EXPECT_EQ(recordNew->request->GetFlags()->GetReminderFlags(), 0);
+    EXPECT_EQ(recordNew->request->GetDeviceFlags()->size(), 1);
+    EXPECT_EQ((*recordNew->request->GetDeviceFlags())[NotificationConstant::CURRENT_DEVICE_TYPE],
+        recordNew->request->GetFlags());
+    EXPECT_EQ(staleFlags->GetReminderFlags(), ALL_REMINDER_BITS);
+}
+
+/**
+ * @tc.name: RecomputeSnoozeReminderFlags_00104
+ * @tc.desc: Test RecomputeSnoozeReminderFlags restores reminder ways from an all-open slot after
+ *           the stale flags were closed at snooze time.
+ * @tc.type: FUNC
+ * @tc.require: issue
+ */
+HWTEST_F(AnsReminderFlagsServiceTest, RecomputeSnoozeReminderFlags_00104, Function | SmallTest | Level1)
+{
+    sptr<NotificationRequest> request = new NotificationRequest();
+    request->SetOwnerUid(TEST_UID);
+    auto staleFlags = std::make_shared<NotificationFlags>(0);
+    request->SetFlags(staleFlags);
+    auto recordNew = MakeRecord(request);
+
+    sptr<NotificationSlot> slot = new NotificationSlot(NotificationConstant::SlotType::SOCIAL_COMMUNICATION);
+    slot->SetReminderMode(ALL_REMINDER_BITS);
+    AdvancedNotificationReminderFlagsService::GetInstance()->RecomputeSnoozeReminderFlags(recordNew,
+        MakeBundle(), slot);
+
+    EXPECT_EQ(recordNew->request->GetFlags()->IsSoundEnabled(), NotificationConstant::FlagStatus::OPEN);
+    EXPECT_EQ(recordNew->request->GetFlags()->IsBannerEnabled(), NotificationConstant::FlagStatus::OPEN);
+    EXPECT_EQ(recordNew->request->GetFlags()->IsVibrationEnabled(),
+        NotificationConstant::FlagStatus::OPEN);
+    EXPECT_EQ(recordNew->request->GetFlags()->IsLockScreenEnabled(),
+        NotificationConstant::FlagStatus::OPEN);
+    EXPECT_EQ(staleFlags->GetReminderFlags(), 0);
 }
 
 /**
@@ -1258,47 +1300,25 @@ HWTEST_F(AnsReminderFlagsServiceTest, HandleFlagsWithRequest_00200, Function | S
 }
 
 /**
- * @tc.name: PrepareSnoozeReminderFlags_00200
- * @tc.desc: Test snooze copies priority device flags skipping null entries.
+ * @tc.name: RecomputeSnoozeReminderFlags_00102
+ * @tc.desc: Test snooze recompute keeps empty priority device flags when source is null.
  * @tc.type: FUNC
  * @tc.require: issue
  */
-HWTEST_F(AnsReminderFlagsServiceTest, PrepareSnoozeReminderFlags_00200, Function | SmallTest | Level1)
+HWTEST_F(AnsReminderFlagsServiceTest, RecomputeSnoozeReminderFlags_00102, Function | SmallTest | Level1)
 {
     sptr<NotificationRequest> request = new NotificationRequest();
+    request->SetOwnerUid(TEST_UID);
     request->SetFlags(std::make_shared<NotificationFlags>(ALL_REMINDER_BITS));
-    auto priorityDeviceFlags = std::make_shared<
-        std::map<std::string, std::shared_ptr<NotificationFlags>>>();
-    (*priorityDeviceFlags)["headset"] = std::make_shared<NotificationFlags>(ALL_REMINDER_BITS);
-    (*priorityDeviceFlags)["phone"] = nullptr;
-    request->SetPriorityDeviceFlags(priorityDeviceFlags);
-    auto record = MakeRecord(request);
     auto recordNew = MakeRecord(new NotificationRequest(*request));
-    AdvancedNotificationReminderFlagsService::GetInstance()->PrepareSnoozeReminderFlags(record,
-        recordNew);
-    EXPECT_NE(recordNew->request->GetPriorityDeviceFlags(), nullptr);
-    EXPECT_EQ(recordNew->request->GetPriorityDeviceFlags()->size(), 1);  // headset, phone skipped
-    EXPECT_NE((*recordNew->request->GetPriorityDeviceFlags())["headset"], nullptr);
-    EXPECT_EQ((*recordNew->request->GetPriorityDeviceFlags())["headset"]->GetReminderFlags(),
-        ALL_REMINDER_BITS);
-}
 
-/**
- * @tc.name: PrepareSnoozeReminderFlags_00201
- * @tc.desc: Test snooze keeps empty priority device flags when source null.
- * @tc.type: FUNC
- * @tc.require: issue
- */
-HWTEST_F(AnsReminderFlagsServiceTest, PrepareSnoozeReminderFlags_00201, Function | SmallTest | Level1)
-{
-    sptr<NotificationRequest> request = new NotificationRequest();
-    request->SetFlags(std::make_shared<NotificationFlags>(ALL_REMINDER_BITS));
-    auto record = MakeRecord(request);
-    auto recordNew = MakeRecord(new NotificationRequest(*request));
-    AdvancedNotificationReminderFlagsService::GetInstance()->PrepareSnoozeReminderFlags(record,
-        recordNew);
+    sptr<NotificationSlot> slot = new NotificationSlot(NotificationConstant::SlotType::SOCIAL_COMMUNICATION);
+    slot->SetReminderMode(0);
+    AdvancedNotificationReminderFlagsService::GetInstance()->RecomputeSnoozeReminderFlags(recordNew,
+        MakeBundle(), slot);
+
     EXPECT_NE(recordNew->request->GetPriorityDeviceFlags(), nullptr);
-    EXPECT_EQ(recordNew->request->GetPriorityDeviceFlags()->size(), 0);
+    EXPECT_EQ(recordNew->request->GetPriorityDeviceFlags()->count("headset"), 0);
 }
 #endif
 }  // namespace Notification
