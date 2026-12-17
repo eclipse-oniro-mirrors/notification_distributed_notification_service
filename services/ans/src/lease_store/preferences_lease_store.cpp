@@ -32,6 +32,7 @@ constexpr const char* KEY_UID = "uid";
 constexpr const char* KEY_PID = "pid";
 constexpr const char* KEY_BUNDLE_NAME = "bundleName";
 constexpr const char* KEY_USER_ID = "userId";
+constexpr const char* KEY_PROCESS_TYPE = "processType";
 
 /**
  * @brief Reads an optional integer field of a persisted record; stored data, JSON int, above min.
@@ -93,6 +94,7 @@ bool PreferencesLeaseStore::Save(const std::vector<Domain::LeaseRecord>& records
         item[KEY_PID] = record.pid;
         item[KEY_BUNDLE_NAME] = record.bundleName;
         item[KEY_USER_ID] = record.userId;
+        item[KEY_PROCESS_TYPE] = record.processType;
         array.emplace_back(item);
     }
     int32_t result = NotificationPreferences::GetInstance()->SetKvToDb(
@@ -150,6 +152,12 @@ bool PreferencesLeaseStore::Load(std::vector<Domain::LeaseRecord>& records)
             continue;
         }
         record.bundleName = item.value(KEY_BUNDLE_NAME, std::string {});
+        if (item.contains(KEY_PROCESS_TYPE) &&
+            !ReadInt32Field(item, KEY_PROCESS_TYPE, 0, record.processType)) {
+            ANS_LOGW("skip lease record with an invalid processType field");
+            malformed = true;
+            continue;
+        }
         records.emplace_back(record);
     }
     if (malformed) {

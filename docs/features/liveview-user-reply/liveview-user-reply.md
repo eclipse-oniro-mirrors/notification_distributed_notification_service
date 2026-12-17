@@ -670,7 +670,7 @@ sequenceDiagram
 队列返回后，IPC 线程在提交前做两次同步跨进程查询，都不占主服务队列：
 
 - **按钮 Want**：`PendingWant::GetWant` 是对元能力的同步 IPC，原先在主服务队列内执行，现移到 IPC 线程（经入口注入 `WantResolver` 端口隔离）。主队列只把按钮的 WantAgent 句柄带出来。
-- **目标进程**（OPEN-023）：受理时不推导进程名，也不查 BMS。`AbilityInfo.process` 对绝大多数应用是空的（stage 模型的 ability 通常不声明 `process`），声明了也只是运行时进程名的后缀，无法用来在 appmgr 的列表里精确匹配。目标进程的 pid 由 `ProcessRunGuard` 在连接建立后解析：该 uid 只有一个进程时直接取它，否则由 ability 管理器按 `ElementName + uid` 给出目标 ability 所在的进程。查不到只是不保活，操作不受影响。
+- **目标进程**（OPEN-023）：受理时不推导进程名，也不查 BMS。`AbilityInfo.process` 对绝大多数应用是空的（stage 模型的 ability 通常不声明 `process`），声明了也只是运行时进程名的后缀，无法用来在 appmgr 的列表里精确匹配。目标进程的 pid 由 `ProcessRunGuard` 在连接建立后解析：优先按 `ElementName + uid + appIndex` 向元能力查询目标 Ability 的进程；元能力查不到时才在 appmgr 列表中取该 uid 恰好唯一的进程（仅一个候选才采用，多候选不猜），扩展进程查询放在最后兜底。每次取租约都重新解析，避免复用过期 pid；查不到只是不保活，操作不受影响。
 
 ### 4.3 目标 Ability 的来源与安全校验
 
@@ -951,6 +951,8 @@ T3 取 0：空闲窗口内复用会重新 `Lock` 重挂超时，保留唤醒锁�
 | 状态 | `SA_START_APP` / `SA_STOP_APP` | 同左 | 同左 |
 | `saId`、`saName` | 通知服务的 SA | 输入法自己的 | 通知服务的 |
 | `pid` | 扩展进程 pid | 目标进程 pid | 目标应用进程 pid |
+| `bundleName` | 不带 | 不带 | 不带（包名由 RSS 侧白名单管控，本服务不上报） |
+| `processType` | 不带 | 不带 | `AppExecFwk::ProcessType` 数值字符串，普通 UIAbility 为 `0`（normal） |
 | `extensionType` | `NOTIFICATION_SUBSCRIBER` | `INPUTMETHOD` | 待与资源调度确认（OPEN-016） |
 | `uid` | 不带 | 目标 uid | 目标应用 uid |
 | `resourceFlags`、`isApply` | `BLUETOOTH`、`"1"` | 不带 | 暂不带（OPEN-016） |
@@ -1673,7 +1675,7 @@ frameworks/
 **租约与持久化**
 
 8. 租约落盘用 `NotificationPreferences::SetKvToDb/GetKvFromDb`，键 `liveview_reply_lease`，值为 JSON 数组，无 schema 变更；`PreferencesLeaseStore` 由服务入口创建并注入 `AppOperationRunnerHolder`，store 本身不含业务 key。
-9. 目标进程不再靠进程名推导：stage 模型的 `AbilityInfo.process` 通常为空，声明了也只是运行时进程名的后缀，按 `(uid, 进程名)` 在 appmgr 列表里精确匹配会失败，多进程应用的保活因此静默降级。现在 pid 缓存按 ability 建（查询前只知道 ability），运行保障租约仍按 `uid + 运行时进程名` 建，同一进程的多个 ability 共用一个标记。pid 缓存由 `ProcessRunGuard::known_` 持有，连接死亡且已无租约时清除该进程的全部缓存，条目正常空闲释放不清除；冷启动（pid ≤ 0）必须清缓存，避免复用过期 pid。
+9. 目标进程不再靠进程名推导：stage 模型的 `AbilityInfo.process` 通常为空，声明了也只是运行时进程名的后缀，按 `(uid, 进程名)` 在 appmgr 列表里精确匹配会失败，多进程应用的保活因此静默降级。现在每次取运行保障租约都重新解析 pid：优先由元能力按 `ElementName + uid + appIndex` 返回目标 Ability 的进程；元能力无记录时才回退到 appmgr 列表中唯一的同 uid/同 appIndex 进程，多候选不猜测；扩展进程查询仅作最后兜底。pid 缓存（`ProcessRunGuard::known_`，key 含 appIndex）只用于内存记录与失效清理，不再直接决定上报 pid；解析到不同 pid 时经 `AcquireLease` 的 `ForceRelease` 归还旧 pid 标记并重新上报 `SA_START_APP`。
 10. 停服时提交归还：`RunAssuranceLease::Shutdown` 在一个 IO 任务里逐个提交 `SA_STOP_APP`，记录**全部保留**给下次启动对账（异步提交没有送达确认，ARCH-DEC-045）。
 
 **策略与接口精简**
@@ -1901,7 +1903,7 @@ runner->Submit(request, [](int64_t, AppOperationResult r) {
 | OPEN-033 | C++ 对象未由 JS 提供的字段取值 | 待与 SE 对齐 | `operationType_` 设为 REPLY、`jumpType_` 为 -1，服务端不读 |
 | OPEN-011 | 联调应用 | 待外部输入 | 未执行端到端联调 |
 | OPEN-014 | 保活效果验证 | 待上板 | 见 12.3 |
-| OPEN-016 | 调度控制上报参数对齐 + 安全协议依赖的两项确认 | 待资源调度确认 | `extensionType`/`uid`/`resourceFlags` 暂不带；"多余上报无害"未确认 |
+| OPEN-016 | 调度控制上报参数对齐 + 安全协议依赖的两项确认 | 待资源调度确认 | 上报带 `processType`，不带 `bundleName`（包名白名单由 RSS 侧管控）；RSS 侧需在 `suspend_manager_config.json` 的 `control_process_type` 中放行 `normal`/`extension`；`extensionType`/`resourceFlags` 暂不带；"多余上报无害"未确认 |
 | OPEN-015/007/017/019 | 各时限、重试参数、空闲保留时长 | 已决，数值待上板调优与 SE 确认 | 见 3.5、5.3、5.10、5.11 |
 | OPEN-031/012 | 通知服务进程权限 | 按既有经验视为具备，上板核对保留 | 见 10.1 |
 

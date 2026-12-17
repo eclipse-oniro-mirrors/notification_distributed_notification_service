@@ -139,6 +139,18 @@ public:
     int32_t GetAppIndexByUid(const int32_t uid);
 
     /**
+     * @brief Queries the abilities that match an implicit want (action/uri/entities/type). When the
+     *        want element carries a bundleName, only that bundle is searched.
+     * @param want Indicates the matching want.
+     * @param flags Indicates the information contained in the returned AbilityInfo objects.
+     * @param userId Indicates the user ID.
+     * @param abilityInfos Indicates the matched abilities, sorted by priority descending.
+     * @return Returns true when the query succeeded, even when no ability matched.
+     */
+    bool QueryAbilityInfosV9(const AAFwk::Want& want, int32_t flags, int32_t userId,
+        std::vector<AppExecFwk::AbilityInfo>& abilityInfos);
+
+    /**
      * @brief GetBundleInfoV9.
      * @param bundle bundle name.
      * @param flag query condation.

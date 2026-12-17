@@ -31,6 +31,8 @@ struct SaControlAppInfo {
     int32_t pid {-1};
     /** ExtensionAbilityType when the target is an extension; -1 omits the field (plain application). */
     int32_t extensionType {-1};
+    /** AppExecFwk::ProcessType value of the target process: NORMAL=0, EXTENSION=1. */
+    int32_t processType {0};
 };
 
 /**

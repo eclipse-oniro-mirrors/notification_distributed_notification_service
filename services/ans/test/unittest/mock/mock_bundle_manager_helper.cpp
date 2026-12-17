@@ -217,6 +217,12 @@ int32_t BundleManagerHelper::GetAppIndexByUid(const int32_t uid)
     return 0;
 }
 
+bool BundleManagerHelper::QueryAbilityInfosV9(const AAFwk::Want& want, int32_t flags, int32_t userId,
+    std::vector<AppExecFwk::AbilityInfo>& abilityInfos)
+{
+    return false;
+}
+
 bool BundleManagerHelper::GetBundleInfoV9(const std::string bundle, const int32_t flag,
     AppExecFwk::BundleInfo &bundleInfo, const int32_t userId)
 {

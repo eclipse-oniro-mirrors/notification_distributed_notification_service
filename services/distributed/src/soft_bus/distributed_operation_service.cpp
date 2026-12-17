@@ -31,6 +31,7 @@
 #include "ans_inner_errors.h"
 #include "distributed_operation_helper.h"
 #include "ability_manager_helper.h"
+#include "want_agent_helper.h"
 #include "distributed_liveview_all_scenarios_extension_wrapper.h"
 #ifdef SCREENLOCK_MGR_ENABLE
 #include "screenlock_manager.h"
@@ -155,13 +156,7 @@ static ErrCode GetNotificationButtonWantPtr(const std::string& hashCode, const s
         return ERR_ANS_INNER_INVALID_PARAM;
     }
 
-    std::shared_ptr<AbilityRuntime::WantAgent::PendingWant> pendingWantPtr = wantAgentPtr->GetPendingWant();
-    if (pendingWantPtr == nullptr) {
-        ANS_LOGE("Check pendingWantPtr is null.");
-        return ERR_ANS_INNER_INVALID_PARAM;
-    }
-
-    wantPtr = pendingWantPtr->GetWant(pendingWantPtr->GetTarget());
+    wantPtr = AbilityRuntime::WantAgent::WantAgentHelper::GetWantFromProxy(wantAgentPtr);
     if (wantPtr == nullptr) {
         ANS_LOGE("Check wantPtr is null.");
         return ERR_ANS_INNER_INVALID_PARAM;
@@ -184,13 +179,7 @@ static std::shared_ptr<AAFwk::Want> GetNotificationWantPtr(const std::string& ha
         return nullptr;
     }
 
-    std::shared_ptr<AbilityRuntime::WantAgent::PendingWant> pendingWantPtr = wantAgentPtr->GetPendingWant();
-    if (pendingWantPtr == nullptr) {
-        ANS_LOGE("Check pendingWantPtr is null.");
-        return nullptr;
-    }
-
-    return pendingWantPtr->GetWant(pendingWantPtr->GetTarget());
+    return AbilityRuntime::WantAgent::WantAgentHelper::GetWantFromProxy(wantAgentPtr);
 }
 
 void DistributedOperationService::ReplyOperationResponse(const std::string& hashCode,

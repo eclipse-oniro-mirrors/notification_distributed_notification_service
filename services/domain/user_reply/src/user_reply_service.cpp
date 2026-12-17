@@ -70,17 +70,10 @@ ErrCode CheckRecordReplyable(const sptr<NotificationRequest>& request,
     return ERR_OK;
 }
 
-ErrCode ResolveWant(const std::shared_ptr<AAFwk::Want>& want, std::string& abilityName, std::string& moduleName)
+ErrCode ValidateWantSecurity(const std::shared_ptr<AAFwk::Want>& want, const std::string& ownerBundleName)
 {
     if (want == nullptr) {
         ANS_LOGE("reply button has no want.");
-        return ERR_ANS_INNER_DISTRIBUTED_OPERATION_FAILED;
-    }
-    abilityName = want->GetAbilityNameRef();
-    moduleName = want->GetModuleNameRef();
-    if (abilityName.empty()) {
-        // Must be explicit: an implicit want lets the system pick the target.
-        ANS_LOGE("reply button want has no ability name.");
         return ERR_ANS_INNER_DISTRIBUTED_OPERATION_FAILED;
     }
     if (!want->GetDeviceIdRef().empty()) {
@@ -88,9 +81,12 @@ ErrCode ResolveWant(const std::shared_ptr<AAFwk::Want>& want, std::string& abili
         ANS_LOGE("reply button want targets another device.");
         return ERR_ANS_INNER_DISTRIBUTED_OPERATION_FAILED;
     }
-    if (want->GetBoolParam(AAFwk::Want::PARAM_RESV_CALL_TO_FOREGROUND, false)) {
-        // Background only: the call flag would bring the page to the foreground.
-        ANS_LOGE("reply button want requests foreground.");
+    const std::string& wantBundleName = want->GetBundleNameRef();
+    if (!wantBundleName.empty() && wantBundleName != ownerBundleName) {
+        // The record owner is the only application the reply may call. An explicit target for
+        // another application is a configuration error, never silently redirected.
+        ANS_LOGE("reply button want bundle %{public}s differs from owner bundle %{public}s.",
+            wantBundleName.c_str(), ownerBundleName.c_str());
         return ERR_ANS_INNER_DISTRIBUTED_OPERATION_FAILED;
     }
     return ERR_OK;
@@ -98,10 +94,11 @@ ErrCode ResolveWant(const std::shared_ptr<AAFwk::Want>& want, std::string& abili
 } // namespace
 
 ErrCode UserReplyService::Trigger(const sptr<NotificationOperationInfo>& operationInfo, RecordSource recordSource,
-    WantResolver wantResolver, RecordQueueRunner runOnRecordQueue, RunnerSource runnerSource, ResultCallback callback)
+    WantResolver wantResolver, RecordQueueRunner runOnRecordQueue, AppIndexResolver appIndexResolver,
+    TargetResolver targetResolver, RunnerSource runnerSource, ResultCallback callback)
 {
-    if (operationInfo == nullptr || !recordSource || !wantResolver || !runOnRecordQueue || !runnerSource ||
-        !callback) {
+    if (operationInfo == nullptr || !recordSource || !wantResolver || !runOnRecordQueue || !appIndexResolver ||
+        !targetResolver || !runnerSource || !callback) {
         ANS_LOGE("user reply input is incomplete.");
         return ERR_ANS_INNER_INVALID_PARAM;
     }
@@ -125,6 +122,18 @@ ErrCode UserReplyService::Trigger(const sptr<NotificationOperationInfo>& operati
     if (resolveResult != ERR_OK) {
         return resolveResult;
     }
+    // A recovered live view may carry an invalid appIndex (an old persisted row can store -1). The
+    // owner uid is still authoritative, so ask the bundle manager for the real index. This is a
+    // synchronous IPC and therefore runs here, on the IPC thread, never on the record queue.
+    if (request.target.appIndex < 0) {
+        request.target.appIndex = appIndexResolver(record.ownerUid);
+        ANS_LOGI("user reply resolved appIndex %{public}d by owner uid %{public}d", request.target.appIndex,
+            record.ownerUid);
+    }
+    if (request.target.appIndex < 0) {
+        ANS_LOGE("user reply appIndex is still invalid, owner uid %{public}d", record.ownerUid);
+        return ERR_ANS_INNER_DISTRIBUTED_OPERATION_FAILED;
+    }
 
     // Off the record owner's queue: want resolution is a synchronous ability manager call.
     std::shared_ptr<AAFwk::Want> want;
@@ -132,7 +141,7 @@ ErrCode UserReplyService::Trigger(const sptr<NotificationOperationInfo>& operati
     if (resolveResult != ERR_OK) {
         return resolveResult;
     }
-    resolveResult = ResolveTarget(want, request);
+    resolveResult = ResolveTarget(want, record, request, targetResolver);
     if (resolveResult != ERR_OK) {
         return resolveResult;
     }
@@ -199,13 +208,32 @@ ErrCode UserReplyService::SelectButton(const sptr<NotificationOperationInfo>& op
     return ERR_OK;
 }
 
-ErrCode UserReplyService::ResolveTarget(const std::shared_ptr<AAFwk::Want>& want, AppOperationRequest& request)
+ErrCode UserReplyService::ResolveTarget(const std::shared_ptr<AAFwk::Want>& want, const UserReplyRecord& record,
+    AppOperationRequest& request, const TargetResolver& targetResolver)
 {
-    std::string abilityName;
-    std::string moduleName;
-    ErrCode result = ResolveWant(want, abilityName, moduleName);
+    ErrCode result = ValidateWantSecurity(want, record.ownerBundleName);
     if (result != ERR_OK) {
         return result;
+    }
+    std::string abilityName = want->GetAbilityNameRef();
+    std::string moduleName = want->GetModuleNameRef();
+    if (abilityName.empty()) {
+        // The want carries no explicit ability: resolve it from action/uri/entities/type. The query
+        // is constrained to the notification owner bundle by the service-provided resolver, and the
+        // result is validated again here before it can reach the call connection.
+        ResolvedTarget resolved;
+        result = targetResolver(want, record, resolved);
+        if (result != ERR_OK) {
+            return result;
+        }
+        if (resolved.bundleName != record.ownerBundleName || resolved.abilityName.empty() ||
+            resolved.moduleName.empty()) {
+            ANS_LOGE("resolved reply target is invalid, bundle %{public}s ability %{public}s",
+                resolved.bundleName.c_str(), resolved.abilityName.c_str());
+            return ERR_ANS_INNER_DISTRIBUTED_OPERATION_FAILED;
+        }
+        abilityName = resolved.abilityName;
+        moduleName = resolved.moduleName;
     }
     request.target.moduleName = moduleName;
     request.target.abilityName = abilityName;

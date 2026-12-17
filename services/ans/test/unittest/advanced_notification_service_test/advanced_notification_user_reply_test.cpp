@@ -83,6 +83,21 @@ protected:
         return []() -> std::shared_ptr<Domain::AppOperationRunner> { return nullptr; };
     }
 
+    /** @brief The request's stored appIndex is valid in these cases; this resolver must not run. */
+    static Domain::UserReplyService::AppIndexResolver NoAppIndexResolver()
+    {
+        return [](int32_t) -> int32_t { return 0; };
+    }
+
+    /** @brief A target resolver that reports failure: the cases here never need an implicit target. */
+    static Domain::UserReplyService::TargetResolver NoTargetResolver()
+    {
+        return [](const std::shared_ptr<AAFwk::Want>&, const Domain::UserReplyRecord&,
+            Domain::ResolvedTarget&) -> ErrCode {
+            return static_cast<ErrCode>(ERR_ANS_INNER_DISTRIBUTED_OPERATION_FAILED);
+        };
+    }
+
     sptr<AdvancedNotificationService> service_;
 };
 
@@ -214,7 +229,8 @@ HWTEST_F(AdvancedNotificationUserReplyTest, TriggerUserReply_1600007RecordMissin
     auto callback = [&callbackCalled](ErrCode) { callbackCalled = true; };
 
     EXPECT_EQ(Domain::UserReplyService::Trigger(info, recordSource, NoWantResolver(), queue,
-        NoRunner(), callback), ERR_ANS_INNER_NOTIFICATION_NOT_EXISTS);
+        NoAppIndexResolver(), NoTargetResolver(), NoRunner(), callback),
+        ERR_ANS_INNER_NOTIFICATION_NOT_EXISTS);
     EXPECT_FALSE(callbackCalled);
 }
 
@@ -238,7 +254,8 @@ HWTEST_F(AdvancedNotificationUserReplyTest, TriggerUserReply_1600010RecordNotRep
     auto callback = [&callbackCalled](ErrCode) { callbackCalled = true; };
 
     EXPECT_EQ(Domain::UserReplyService::Trigger(info, recordSource, NoWantResolver(), queue,
-        NoRunner(), callback), ERR_ANS_INNER_DISTRIBUTED_OPERATION_FAILED);
+        NoAppIndexResolver(), NoTargetResolver(), NoRunner(), callback),
+        ERR_ANS_INNER_DISTRIBUTED_OPERATION_FAILED);
     EXPECT_FALSE(callbackCalled);
 }
 
@@ -290,7 +307,8 @@ HWTEST_F(AdvancedNotificationUserReplyTest, TriggerUserReply_WantResolvedOffReco
     auto callback = [&callbackCalled](ErrCode) { callbackCalled = true; };
 
     EXPECT_EQ(Domain::UserReplyService::Trigger(info, recordSource, wantResolver, queue,
-        NoRunner(), callback), ERR_ANS_INNER_DISTRIBUTED_OPERATION_FAILED);
+        NoAppIndexResolver(), NoTargetResolver(), NoRunner(), callback),
+        ERR_ANS_INNER_DISTRIBUTED_OPERATION_FAILED);
     EXPECT_EQ(wantResolverCalls, 1);
     EXPECT_FALSE(wantResolvedOnQueue);
     EXPECT_FALSE(callbackCalled);

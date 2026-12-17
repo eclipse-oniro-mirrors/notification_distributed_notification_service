@@ -20,6 +20,7 @@
 #include "ability_manager_client.h"
 #include "ability_running_info.h"
 #include "ans_log_wrapper.h"
+#include "app_mgr_constants.h"
 #include "app_mgr_interface.h"
 #include "element_name.h"
 #include "extension_manager_client.h"
@@ -39,6 +40,13 @@ bool Matches(const AppExecFwk::ElementName& element, const ElementTarget& target
 {
     return element.GetBundleName() == target.bundleName && element.GetAbilityName() == target.abilityName &&
         (target.moduleName.empty() || element.GetModuleName() == target.moduleName);
+}
+
+bool MatchesAppIndex(int32_t recordAppIndex, const ElementTarget& target)
+{
+    // Some ability manager versions leave the clone index unset for the main instance. Only reject a
+    // mismatch when both sides carry a concrete index.
+    return target.appIndex < 0 || recordAppIndex < 0 || recordAppIndex == target.appIndex;
 }
 
 class ProcessQueryAdapterImpl : public IProcessQueryAdapter {
@@ -62,7 +70,8 @@ public:
             return ERR_INVALID_OPERATION;
         }
         for (const auto& info : infos) {
-            processes.push_back(ProcessInfo {info.uid_, info.pid_, info.processName_});
+            processes.push_back(ProcessInfo {info.uid_, info.pid_, info.processName_, info.appCloneIndex,
+                static_cast<int32_t>(info.processType_)});
         }
         return ERR_OK;
     }
@@ -79,8 +88,10 @@ public:
         for (const auto& info : infos) {
             // The ability manager answers with the process of the ability's own record, so no process
             // name has to be derived from the bundle's configuration.
-            if (info.pid > 0 && info.uid == target.uid && Matches(info.ability, target)) {
-                process = ProcessInfo {info.uid, info.pid, info.processName};
+            if (info.pid > 0 && info.uid == target.uid && Matches(info.ability, target) &&
+                MatchesAppIndex(info.appCloneIndex, target)) {
+                process = ProcessInfo {info.uid, info.pid, info.processName, info.appCloneIndex,
+                    static_cast<int32_t>(AppExecFwk::ProcessType::NORMAL)};
                 break;
             }
         }
@@ -99,7 +110,8 @@ public:
         }
         for (const auto& info : infos) {
             if (info.pid > 0 && info.uid == target.uid && Matches(info.extension, target)) {
-                process = ProcessInfo {info.uid, info.pid, info.processName};
+                process = ProcessInfo {info.uid, info.pid, info.processName, -1,
+                    static_cast<int32_t>(AppExecFwk::ProcessType::EXTENSION)};
                 break;
             }
         }

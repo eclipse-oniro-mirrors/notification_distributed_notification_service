@@ -399,8 +399,9 @@ HWTEST_F(ProcessRunGuardBranchTest, Hold_NoRetryBudget_DegradesAtOnce_001, Funct
 
 /**
  * @tc.name: Invalidate_WithoutHandle_KeepsCacheWhileLeased_001
- * @tc.desc: An operation without a lease reference gives nothing back on Invalidate; the cached
- *           pid is kept while another operation still holds the lease and dropped once nobody does.
+ * @tc.desc: An operation without a lease reference gives nothing back on Invalidate; each hold resolves
+ *           the pid afresh, the cache entry is kept while another operation still holds the lease and
+ *           dropped once nobody does.
  * @tc.type: FUNC
  * @tc.require: issue
  */
@@ -411,7 +412,7 @@ HWTEST_F(ProcessRunGuardBranchTest, Invalidate_WithoutHandle_KeepsCacheWhileLeas
     LeaseHandle b = Hold(outcomes);
     ASSERT_NE(a, nullptr);
     ASSERT_NE(b, nullptr);
-    EXPECT_EQ(query->queries.size(), 1u);
+    EXPECT_EQ(query->queries.size(), 2u);
     guard->Invalidate(PROCESS, nullptr);
     EXPECT_TRUE(guard->HasLiveLease(PROCESS));
     EXPECT_EQ(guard->KnownCount(), 1u);

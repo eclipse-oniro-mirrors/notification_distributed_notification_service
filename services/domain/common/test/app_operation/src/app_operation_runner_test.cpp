@@ -111,6 +111,8 @@ HWTEST_F(AppOperationRunnerTest, FullFlow_AppAccepts_001, Function | SmallTest |
     EXPECT_EQ(f->call->StartCount(), 1u);
     ASSERT_EQ(f->report->starts.size(), 1u);
     EXPECT_EQ(f->report->starts[0].second, PID);
+    ASSERT_EQ(f->report->startInfos.size(), 1u);
+    EXPECT_EQ(f->report->startInfos[0].processType, 0);
     EXPECT_EQ(f->store->saveCalls, 1);
     ASSERT_EQ(f->store->records_.size(), 1u);
     EXPECT_EQ(f->call->SendCount(), 1u);
@@ -139,6 +141,7 @@ HWTEST_F(AppOperationRunnerTest, FullFlow_AppAccepts_001, Function | SmallTest |
     f->Elapse(30000);
     ASSERT_EQ(f->report->stops.size(), 1u);
     EXPECT_EQ(f->report->stops[0].second, PID);
+    ASSERT_EQ(f->report->stopInfos.size(), 1u);
     EXPECT_TRUE(f->store->records_.empty());
     ASSERT_EQ(f->call->releases.size(), 1u);
     EXPECT_EQ(f->call->releases[0], conn);
@@ -398,6 +401,34 @@ HWTEST_F(AppOperationRunnerTest, Disconnect_BeforeDispatch_ReconnectsOnce, Funct
 }
 
 /**
+ * @tc.name: Disconnect_BeforeSendResult_ReconnectsOnce
+ * @tc.desc: The application dies after DispatchMessage built the result channel but before
+ *           SendRequest reports SENT. The disconnect event reaches the runner first; the request
+ *           was never dispatched, so it reconnects once instead of failing.
+ * @tc.type: FUNC
+ * @tc.require: issue
+ */
+HWTEST_F(AppOperationRunnerTest, Disconnect_BeforeSendResult_ReconnectsOnce, Function | SmallTest | Level1)
+{
+    EXPECT_EQ(runner->Submit(MakeRequest(1), results->Callback()), AppOperationSubmitStatus::OK);
+    f->Drain();
+    int64_t first = f->call->createdConnections[0];
+    f->call->beforeSend = [call = f->call.get(), first]() {
+        call->SimulateDisconnect(first, 0);
+    };
+    f->call->SimulateConnect(first, MakeRemote());
+    f->Drain();
+    EXPECT_TRUE(results->items.empty());
+    EXPECT_EQ(f->call->StartCount(), 2u);  // reconnected once, not failed
+    int64_t second = f->call->createdConnections[1];
+    f->call->SimulateConnect(second, MakeRemote());
+    f->Drain();
+    ASSERT_EQ(f->call->sends.size(), 2u);
+    AppReports(0);
+    EXPECT_TRUE(results->Has(1, AppOperationResult::OK));
+}
+
+/**
  * @tc.name: SendFails_DeadConnection_ReconnectsOnce_001
  * @tc.desc: The send reports a dead object: the operation reconnects once through a fresh entry and
  *           the second dispatch completes.
@@ -557,7 +588,7 @@ HWTEST_F(AppOperationRunnerTest, PidSelection_ResolvesTheAbilityAmongSeveralProc
     EXPECT_EQ(f->query->queries.size(), 0u);
     f->call->SimulateConnect(f->call->createdConnections[0], MakeRemote());
     f->Drain();
-    EXPECT_EQ(f->query->queries.size(), 1u);
+    EXPECT_EQ(f->query->queries.size(), 0u);
     EXPECT_EQ(f->query->abilityQueries.size(), 1u);
     ASSERT_EQ(f->report->starts.size(), 1u);
     EXPECT_EQ(f->report->starts[0], std::make_pair(UID, PID));

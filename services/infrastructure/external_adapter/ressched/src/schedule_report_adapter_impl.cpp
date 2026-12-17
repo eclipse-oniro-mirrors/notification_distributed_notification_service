@@ -47,6 +47,7 @@ public:
             { "saName", SA_NAME },
             { "pid", std::to_string(info.pid) },
             { "uid", std::to_string(info.uid) },
+            { "processType", std::to_string(info.processType) },
         };
         if (info.extensionType >= 0) {
             payload["extensionType"] = std::to_string(info.extensionType);

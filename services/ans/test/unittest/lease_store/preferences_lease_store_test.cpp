@@ -36,13 +36,15 @@ namespace Notification {
 namespace {
 int32_t g_keySequence = 0;
 
-Domain::LeaseRecord MakeRecord(int32_t uid, int32_t pid, const std::string& bundleName, int32_t userId)
+Domain::LeaseRecord MakeRecord(int32_t uid, int32_t pid, const std::string& bundleName, int32_t userId,
+    int32_t processType = 0)
 {
     Domain::LeaseRecord record;
     record.uid = uid;
     record.pid = pid;
     record.bundleName = bundleName;
     record.userId = userId;
+    record.processType = processType;
     return record;
 }
 } // namespace
@@ -138,7 +140,7 @@ HWTEST_F(PreferencesLeaseStoreTest, Save_ThenLoad_RoundTrip_001, Function | Smal
 {
     PreferencesLeaseStore writer(key_);
     std::vector<Domain::LeaseRecord> written {MakeRecord(20020123, 4321, "com.example.app", 100),
-        MakeRecord(0, 1, "", -1)};
+        MakeRecord(0, 1, "", -1, 1)};
     EXPECT_TRUE(writer.Save(written));
 
     PreferencesLeaseStore reader(key_);
@@ -149,10 +151,12 @@ HWTEST_F(PreferencesLeaseStoreTest, Save_ThenLoad_RoundTrip_001, Function | Smal
     EXPECT_EQ(records[0].pid, 4321);
     EXPECT_EQ(records[0].bundleName, "com.example.app");
     EXPECT_EQ(records[0].userId, 100);
+    EXPECT_EQ(records[0].processType, 0);
     EXPECT_EQ(records[1].uid, 0);
     EXPECT_EQ(records[1].pid, 1);
     EXPECT_TRUE(records[1].bundleName.empty());
     EXPECT_EQ(records[1].userId, -1);
+    EXPECT_EQ(records[1].processType, 1);
 }
 
 /**
@@ -292,10 +296,12 @@ HWTEST_F(PreferencesLeaseStoreTest, Load_MissingOptionalFields_Default_001, Func
     EXPECT_EQ(records[0].pid, 8);
     EXPECT_EQ(records[0].userId, -1);
     EXPECT_TRUE(records[0].bundleName.empty());
+    EXPECT_EQ(records[0].processType, 0);
     EXPECT_EQ(records[1].uid, 9);
     EXPECT_EQ(records[1].pid, 10);
     EXPECT_EQ(records[1].userId, 100);
     EXPECT_EQ(records[1].bundleName, "com.example.app");
+    EXPECT_EQ(records[1].processType, 0);
 }
 
 /**

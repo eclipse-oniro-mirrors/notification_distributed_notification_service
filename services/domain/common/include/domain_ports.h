@@ -65,6 +65,7 @@ struct LeaseRecord {
     int32_t pid {-1};
     std::string bundleName;
     int32_t userId {-1};
+    int32_t processType {0};
 };
 
 /**

@@ -112,9 +112,15 @@ protected:
             task();
             return static_cast<int32_t>(ERR_OK);
         };
+        auto appIndexResolver = [](int32_t) -> int32_t { return 0; };
+        auto targetResolver = [](const std::shared_ptr<AAFwk::Want>&, const UserReplyRecord&,
+            ResolvedTarget&) -> ErrCode {
+            return static_cast<ErrCode>(ERR_ANS_INNER_DISTRIBUTED_OPERATION_FAILED);
+        };
         auto runnerSource = [this]() -> std::shared_ptr<AppOperationRunner> { return runner; };
         auto callback = [&callbackCalled](ErrCode) { callbackCalled = true; };
-        return UserReplyService::Trigger(info, recordSource, wantResolver, queue, runnerSource, callback);
+        return UserReplyService::Trigger(info, recordSource, wantResolver, queue, appIndexResolver, targetResolver,
+            runnerSource, callback);
     }
 
     std::unique_ptr<Fixture> f;

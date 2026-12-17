@@ -226,6 +226,11 @@ public:
     }
     Infra::CallSendStatus SendToCallee(const sptr<IRemoteObject>& remote, MessageParcel& data, bool async) override
     {
+        if (beforeSend) {
+            auto hook = std::move(beforeSend);
+            beforeSend = nullptr;
+            hook();
+        }
         // Read back the wire layout the caller wrote: the method name, then the body (the int32
         // "present" flag is consumed by ReadParcelable), then the result channel.
         SendRecord record;
@@ -281,6 +286,8 @@ public:
     std::vector<Infra::CallStartResult> startResults;
     std::vector<Infra::CallSendStatus> sendResults;
     std::vector<bool> releaseResults;
+    /** @brief One-shot hook run at the start of the next SendToCallee, before the result is returned. */
+    std::function<void()> beforeSend;
     bool repeatLastStart {false};
     bool repeatLastSend {false};
     bool repeatLastRelease {false};
@@ -306,6 +313,7 @@ public:
         int32_t uid;
         int32_t pid;
         std::string processName;
+        int32_t appIndex {-1};
     };
 
     ErrCode QueryRunningProcesses(const std::string& bundleName, int32_t userId,
@@ -327,13 +335,21 @@ public:
     ErrCode QueryAbilityProcess(const Infra::ElementTarget& target, Infra::ProcessInfo& process) override
     {
         abilityQueries.push_back(target.abilityName);
-        return FindElement(abilities_, target, process);
+        ErrCode err = FindElement(abilities_, target, process);
+        if (err == ERR_OK && process.pid > 0) {
+            process.processType = 0;  // AppExecFwk::ProcessType::NORMAL
+        }
+        return err;
     }
 
     ErrCode QueryExtensionProcess(const Infra::ElementTarget& target, Infra::ProcessInfo& process) override
     {
         extensionQueries.push_back(target.abilityName);
-        return FindElement(extensions_, target, process);
+        ErrCode err = FindElement(extensions_, target, process);
+        if (err == ERR_OK && process.pid > 0) {
+            process.processType = 1;  // AppExecFwk::ProcessType::EXTENSION
+        }
+        return err;
     }
 
     /** The answer once the scripted results are exhausted (or immediately when none is scripted). */
@@ -358,10 +374,14 @@ private:
             return elementQueryError;
         }
         for (const ElementRecord& record : records) {
-            if (record.abilityName == target.abilityName && record.uid == target.uid) {
-                process = Infra::ProcessInfo {record.uid, record.pid, record.processName};
-                break;
+            if (record.abilityName != target.abilityName || record.uid != target.uid) {
+                continue;
             }
+            if (target.appIndex >= 0 && record.appIndex >= 0 && record.appIndex != target.appIndex) {
+                continue;
+            }
+            process = Infra::ProcessInfo {record.uid, record.pid, record.processName, record.appIndex};
+            break;
         }
         return ERR_OK;
     }
@@ -374,12 +394,16 @@ public:
     {
         if (status == Infra::SaControlAppStatus::START) {
             starts.push_back(std::make_pair(info.uid, info.pid));
+            startInfos.push_back(info);
             return;
         }
         stops.push_back(std::make_pair(info.uid, info.pid));
+        stopInfos.push_back(info);
     }
     std::vector<std::pair<int32_t, int32_t>> starts;
     std::vector<std::pair<int32_t, int32_t>> stops;
+    std::vector<Infra::SaControlAppInfo> startInfos;
+    std::vector<Infra::SaControlAppInfo> stopInfos;
 };
 
 /** @brief Configurable running lock. */
