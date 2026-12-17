@@ -22,20 +22,21 @@ import UIExtensionContentSession from '@ohos.app.ability.UIExtensionContentSessi
 import { MeasureOptions } from '@ohos.measure';
 import common from '@ohos.app.ability.common';
 import uiextension from '@ohos.arkui.uiExtension';
+import uiMaterial from '@ohos.arkui.uiMaterial';
 
 const TAG = 'NotificationDialog_Service ';
+const defaultUiMaterial = new uiMaterial.ImmersiveMaterial({style: uiMaterial.ImmersiveStyle.ULTRA_THICK});
 
 let storage = LocalStorage.getShared();
 
 @Extend(Button) function customizeButton() {
   .type(ButtonType.Normal)
-  .fontColor('#E6FFFFFF')
   .fontSize(getLimitFontSize(16, getFontSizeScale(getContext(this) as common.UIAbilityContext, 2)))
   .fontWeight(FontWeight.Medium)
   .height(40)
   .width('50%')
   .borderRadius(20)
-  .backgroundColor('#33F1F3F5')
+  .backgroundColor($r('sys.color.comp_background_tertiary'))
   .flexGrow(Constants.FLEX_GROW)
   .outline({ width: 0.5, color: '#26FFFFFF', radius: 20 })
 }
@@ -50,8 +51,9 @@ struct NotificationDialogPage {
     autoCancel: false,
     alignment: DialogAlignment.Center,
     customStyle: true,
+    systemMaterial: defaultUiMaterial,
     cornerRadius: 0,
-    maskColor: '#CC000000',
+    maskColor: EnableNotificationDialog.TRANSPARANT_COLOR,
     onWillDismiss: (dismissDialogAction: DismissDialogAction) => {
       console.info(TAG, `dialog onWillDismiss reason= : ${JSON.stringify(dismissDialogAction.reason)}`);
     }
@@ -98,7 +100,7 @@ struct PermissionDialog {
                   Text($r('app.string.group_label_notification', this.appName))
                     .fontSize(getLimitFontSize(20, getFontSizeScale(getContext(this) as common.UIAbilityContext, 2)))
                     .lineHeight(27)
-                    .fontColor('#E6FFFFFF')
+                    .fontColor($r('sys.color.font_primary'))
                     .fontWeight(FontWeight.Bold)
                     .heightAdaptivePolicy(TextHeightAdaptivePolicy.MAX_LINES_FIRST)
                     .maxLines(2)
@@ -127,7 +129,7 @@ struct PermissionDialog {
                   .fontSize(14)
                   .width('100%')
                   .fontWeight(FontWeight.Medium)
-                  .fontColor('#E6FFFFFF')
+                  .fontColor($r('sys.color.font_primary'))
                   .textAlign(this.contentOverLine ? TextAlign.Start : TextAlign.Center)
                 }
                 .margin({ left: 24, right: 24 })
@@ -150,15 +152,18 @@ struct PermissionDialog {
                       await this.enableNotification(true);
                     })
                     .customizeButton()
+                    .fontColor(Color.White)
+                    .backgroundColor($r('sys.color.font_emphasize'))
                     .margin({right: 8})
                   Button($r('app.string.BAN'))
                     .onClick(async (): Promise<void> => {
                       await this.enableNotification(false);
                     })
                     .customizeButton()
+                    .fontColor($r('sys.color.ohos_id_color_warning'))
                     .margin({left: 8})
                 }
-                .margin({ left: 24, right: 24, top: 24, bottom: 24 })
+                .margin({ left: 16, right: 16, top: 24, bottom: 16 })
               }
             }
           }
@@ -166,11 +171,10 @@ struct PermissionDialog {
         }
         .width(440)
         .borderRadius(24)
-        .backgroundEffect({ radius: 40, color: '#1AFFFFFF' })
-        .outline({ width: 0.5, color: '#26FFFFFF', radius: 24 })
+        .systemMaterial(defaultUiMaterial)
+        .outline({ color: '#26FFFFFF', radius: 24 })
         .clip(true)
       }
-      .backgroundEffect({ radius: 40})
       .width('100%')
       .height('100%')
     }
