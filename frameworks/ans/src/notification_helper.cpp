@@ -507,6 +507,14 @@ ErrCode NotificationHelper::GetAllActiveNotifications(
     return InnerErrorToNative(result);
 }
 
+ErrCode NotificationHelper::GetNotificationsByFilter(const NotificationBundleOption &bundleOption,
+    const NotificationQueryFilter &filter, std::vector<sptr<Notification>> &notifications)
+{
+    InnerErrorCode result = AnsNotification::GetInstance()->GetNotificationsByFilter(
+        bundleOption, filter, notifications);
+    return InnerErrorToNative(result);
+}
+
 ErrCode NotificationHelper::GetActiveNotificationByFilter(
     const LiveViewFilter &filter, sptr<NotificationRequest> &request)
 {

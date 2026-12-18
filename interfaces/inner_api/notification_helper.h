@@ -29,6 +29,7 @@
 #include "notification_extension_subscription_info.h"
 #include "notification_live_view_content.h"
 #include "notification_parameters.h"
+#include "notification_query_filter.h"
 #include "notification_request.h"
 #include "notification_silent_auth.h"
 #include "notification_slot.h"
@@ -759,6 +760,18 @@ public:
      */
     static ErrCode GetAllActiveNotifications(
         const std::vector<std::string> key, std::vector<sptr<Notification>> &notification);
+
+    /**
+     * @brief Obtains the active notifications of the specified application that match the query filter.
+     * This method can be called only by a native process holding ohos.permission.NOTIFICATION_CONTROLLER.
+     *
+     * @param bundleOption Indicates the bundle name and uid of the application. Both of them are required.
+     * @param filter Indicates the query conditions. An empty groupName means that the result is not filtered by group.
+     * @param notifications Indicates the active notifications matching the conditions.
+     * @return Returns ERR_OK on success, others on failure.
+     */
+    static ErrCode GetNotificationsByFilter(const NotificationBundleOption &bundleOption,
+        const NotificationQueryFilter &filter, std::vector<sptr<Notification>> &notifications);
 
     /**
      * @brief Obtains the active notifications by filter.

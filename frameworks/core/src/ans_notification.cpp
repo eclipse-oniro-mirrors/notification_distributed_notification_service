@@ -1227,6 +1227,32 @@ InnerErrorCode AnsNotification::GetAllActiveNotifications(
     return static_cast<InnerErrorCode>(proxy->GetSpecialActiveNotifications(key, notification));
 }
 
+InnerErrorCode AnsNotification::GetNotificationsByFilter(const NotificationBundleOption &bundleOption,
+    const NotificationQueryFilter &filter, std::vector<sptr<Notification>> &notifications)
+{
+    ANS_LOGD("Bundle name %{public}s, uid %{public}d, group name %{public}s.",
+        bundleOption.GetBundleName().c_str(), bundleOption.GetUid(), filter.GetGroupName().c_str());
+    notifications.clear();
+    if (bundleOption.GetBundleName().empty() || bundleOption.GetUid() <= 0) {
+        ANS_LOGE("Invalid bundle name or uid.");
+        return ERR_ANS_INNER_INVALID_PARAM;
+    }
+
+    sptr<IAnsManager> proxy = GetAnsManagerProxy();
+    if (!proxy) {
+        ANS_LOGE("GetAnsManagerProxy fail.");
+        return ERR_ANS_INNER_SERVICE_NOT_CONNECTED;
+    }
+
+    sptr<NotificationBundleOption> bo(new (std::nothrow) NotificationBundleOption(bundleOption));
+    sptr<NotificationQueryFilter> queryFilter(new (std::nothrow) NotificationQueryFilter(filter));
+    if (bo == nullptr || queryFilter == nullptr) {
+        ANS_LOGE("null bundleOption or queryFilter");
+        return ERR_ANS_INNER_NO_MEMORY;
+    }
+    return static_cast<InnerErrorCode>(proxy->GetNotificationsByFilter(bo, queryFilter, notifications));
+}
+
 InnerErrorCode AnsNotification::GetActiveNotificationByFilter(const LiveViewFilter &filter,
     sptr<NotificationRequest> &request)
 {

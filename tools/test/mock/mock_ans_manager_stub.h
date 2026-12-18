@@ -137,6 +137,12 @@ public:
         return ERR_ANS_INVALID_PARAM;
     }
 
+    ErrCode GetNotificationsByFilter(const sptr<NotificationBundleOption>& bundleOption,
+        const sptr<NotificationQueryFilter>& filter, std::vector<sptr<Notification>>& notifications) override
+    {
+        return ERR_ANS_INVALID_PARAM;
+    }
+
     ErrCode CanPublishAsBundle(const std::string& representativeBundle, bool& canPublish) override
     {
         return ERR_ANS_INVALID_PARAM;

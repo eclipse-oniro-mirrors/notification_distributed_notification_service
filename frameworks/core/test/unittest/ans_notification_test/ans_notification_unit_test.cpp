@@ -4123,5 +4123,61 @@ HWTEST_F(AnsNotificationUnitTest, SetTargetDeviceAbility_Invalid, Function | Med
     EXPECT_EQ(ret2, ERR_ANS_INNER_INVALID_PARAM);
 }
 
+/*
+ * @tc.name: GetNotificationsByFilter_0100
+ * @tc.desc: test GetNotificationsByFilter with an empty bundle name or an invalid uid.
+ * @tc.type: FUNC
+ * @tc.require: issue
+ */
+HWTEST_F(AnsNotificationUnitTest, GetNotificationsByFilter_0100, Function | MediumTest | Level1)
+{
+    NotificationQueryFilter filter;
+    std::vector<sptr<Notification>> notifications;
+    NotificationBundleOption emptyBundle("", 100);
+    InnerErrorCode ret1 = ans_->GetNotificationsByFilter(emptyBundle, filter, notifications);
+    EXPECT_EQ(ret1, ERR_ANS_INNER_INVALID_PARAM);
+
+    NotificationBundleOption invalidUidBundle("testBundle", 0);
+    InnerErrorCode ret2 = ans_->GetNotificationsByFilter(invalidUidBundle, filter, notifications);
+    EXPECT_EQ(ret2, ERR_ANS_INNER_INVALID_PARAM);
+}
+
+/*
+ * @tc.name: GetNotificationsByFilter_0200
+ * @tc.desc: test GetNotificationsByFilter ErrCode ERR_ANS_INNER_SERVICE_NOT_CONNECTED.
+ * @tc.type: FUNC
+ * @tc.require: issue
+ */
+HWTEST_F(AnsNotificationUnitTest, GetNotificationsByFilter_0200, Function | MediumTest | Level1)
+{
+    NotificationBundleOption bundleOption("testBundle", 100);
+    NotificationQueryFilter filter;
+    sptr<NotificationRequest> request = new (std::nothrow) NotificationRequest();
+    std::vector<sptr<Notification>> notifications;
+    notifications.push_back(new (std::nothrow) Notification(request));
+    InnerErrorCode ret = ans_->GetNotificationsByFilter(bundleOption, filter, notifications);
+    EXPECT_EQ(ret, ERR_ANS_INNER_SERVICE_NOT_CONNECTED);
+    EXPECT_TRUE(notifications.empty());
+}
+
+/*
+ * @tc.name: GetNotificationsByFilter_0300
+ * @tc.desc: test GetNotificationsByFilter forwards the bundle option and filter to the service proxy.
+ * @tc.type: FUNC
+ * @tc.require: issue
+ */
+HWTEST_F(AnsNotificationUnitTest, GetNotificationsByFilter_0300, Function | MediumTest | Level1)
+{
+    SetMockProxy();
+    NotificationBundleOption bundleOption("testBundle", 100);
+    NotificationQueryFilter filter;
+    filter.SetGroupName("testGroup");
+    std::vector<sptr<Notification>> notifications;
+    EXPECT_CALL(*mockProxy_, GetNotificationsByFilter(testing::_, testing::_, testing::_))
+        .WillOnce(testing::Return(ERR_ANS_INNER_OK));
+    InnerErrorCode ret = ans_->GetNotificationsByFilter(bundleOption, filter, notifications);
+    EXPECT_EQ(ret, ERR_ANS_INNER_OK);
+}
+
 }  // namespace Notification
 }  // namespace OHOS
