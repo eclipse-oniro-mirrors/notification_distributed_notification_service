@@ -3350,8 +3350,7 @@ HWTEST_F(NotificationRequestTest, SetDistributedFlagBit_0200, Level1)
 #ifdef ANS_FEATURE_PRIORITY_NOTIFICATION
 /**
  * @tc.name: SetPriorityDistributedFlagBit_0100
- * @tc.desc: Test SetPriorityDistributedFlagBit seeds current entry from normal flags
- *           and sets/clears bit on the current entry.
+ * @tc.desc: Test SetPriorityDistributedFlagBit does not seed current entry from normal flags.
  * @tc.type: FUNC
  * @tc.require: issue
  */
@@ -3375,16 +3374,16 @@ HWTEST_F(NotificationRequestTest, SetPriorityDistributedFlagBit_0100, Level1)
     auto currentIter = priorityDeviceFlags->find(NotificationConstant::CURRENT_DEVICE_TYPE);
     ASSERT_NE(currentIter, priorityDeviceFlags->end());
     ASSERT_NE(currentIter->second, nullptr);
-    EXPECT_EQ(currentIter->second->GetReminderFlags(), allFlags);
+    EXPECT_EQ(currentIter->second->GetReminderFlags(), 0);
 
     notificationRequest.SetPriorityDistributedFlagBit(NotificationConstant::ReminderFlag::SOUND_FLAG, false);
-    EXPECT_EQ(currentIter->second->GetReminderFlags(), allFlags & ~soundFlag);
+    EXPECT_EQ(currentIter->second->GetReminderFlags(), 0);
 }
 
 /**
  * @tc.name: SetPriorityDistributedFlagBit_0200
  * @tc.desc: Test SetPriorityDistributedFlagBit clear propagation skips headset/glasses/current
- *           and honors unaffectDevice.
+ *           and honors unaffectDevice, current entry is not seeded from normal flags.
  * @tc.type: FUNC
  * @tc.require: issue
  */
@@ -3419,11 +3418,74 @@ HWTEST_F(NotificationRequestTest, SetPriorityDistributedFlagBit_0200, Level1)
     auto currentIter = result->find(NotificationConstant::CURRENT_DEVICE_TYPE);
     ASSERT_NE(currentIter, result->end());
     ASSERT_NE(currentIter->second, nullptr);
-    EXPECT_EQ(currentIter->second->GetReminderFlags(), allFlags & ~soundFlag);
+    EXPECT_EQ(currentIter->second->GetReminderFlags(), 0);
     EXPECT_EQ((*result)["wearable"]->GetReminderFlags(), 0);
     EXPECT_EQ((*result)["tablet"]->GetReminderFlags(), bannerFlag);
     EXPECT_EQ((*result)[NotificationConstant::HEADSET_DEVICE_TYPE]->GetReminderFlags(), lightScreenFlag);
     EXPECT_EQ((*result)[NotificationConstant::GLASSES_DEVICE_TYPE]->GetReminderFlags(), vibrationFlag);
+}
+
+/**
+ * @tc.name: SetPriorityDistributedFlagBit_0300
+ * @tc.desc: Test SetPriorityDistributedFlagBit with initReminderFlags seeds current entry
+ *           from the given priority reminder mode instead of normal flags.
+ * @tc.type: FUNC
+ * @tc.require: issue
+ */
+HWTEST_F(NotificationRequestTest, SetPriorityDistributedFlagBit_0300, Level1)
+{
+    const uint32_t soundFlag = static_cast<uint32_t>(NotificationConstant::ReminderFlag::SOUND_FLAG);
+    const uint32_t lockscreenFlag = static_cast<uint32_t>(NotificationConstant::ReminderFlag::LOCKSCREEN_FLAG);
+    const uint32_t bannerFlag = static_cast<uint32_t>(NotificationConstant::ReminderFlag::BANNER_FLAG);
+    const uint32_t lightScreenFlag = static_cast<uint32_t>(NotificationConstant::ReminderFlag::LIGHTSCREEN_FLAG);
+    const uint32_t vibrationFlag = static_cast<uint32_t>(NotificationConstant::ReminderFlag::VIBRATION_FLAG);
+    const uint32_t statusIconFlag = static_cast<uint32_t>(NotificationConstant::ReminderFlag::STATUSBAR_ICON_FLAG);
+    const uint32_t badgeFlag = static_cast<uint32_t>(NotificationConstant::ReminderFlag::BADGENUMBER_SHOW_FLAG);
+    const uint32_t allFlags = soundFlag | lockscreenFlag | bannerFlag | lightScreenFlag | vibrationFlag |
+        statusIconFlag;
+    const uint32_t priorityMode = soundFlag | badgeFlag;
+
+    NotificationRequest notificationRequest(10);
+    notificationRequest.SetFlags(std::make_shared<NotificationFlags>(allFlags));
+
+    notificationRequest.SetPriorityDistributedFlagBit(NotificationConstant::ReminderFlag::SOUND_FLAG, true, {},
+        priorityMode);
+    auto priorityDeviceFlags = notificationRequest.GetPriorityDeviceFlags();
+    ASSERT_NE(priorityDeviceFlags, nullptr);
+    auto currentIter = priorityDeviceFlags->find(NotificationConstant::CURRENT_DEVICE_TYPE);
+    ASSERT_NE(currentIter, priorityDeviceFlags->end());
+    ASSERT_NE(currentIter->second, nullptr);
+    EXPECT_EQ(currentIter->second->GetReminderFlags(), priorityMode);
+
+    notificationRequest.SetPriorityDistributedFlagBit(NotificationConstant::ReminderFlag::SOUND_FLAG, false, {},
+        priorityMode);
+    EXPECT_EQ(currentIter->second->GetReminderFlags(), priorityMode & ~soundFlag);
+}
+
+/**
+ * @tc.name: SetPriorityDistributedFlagBit_0400
+ * @tc.desc: Test SetPriorityDistributedFlagBit set-bit call no longer writes the bit to the
+ *           current entry; the current entry only receives clears through device propagation.
+ * @tc.type: FUNC
+ * @tc.require: issue
+ */
+HWTEST_F(NotificationRequestTest, SetPriorityDistributedFlagBit_0400, Level1)
+{
+    const uint32_t lockscreenFlag = static_cast<uint32_t>(NotificationConstant::ReminderFlag::LOCKSCREEN_FLAG);
+
+    NotificationRequest notificationRequest(10);
+    notificationRequest.SetPriorityDistributedFlagBit(NotificationConstant::ReminderFlag::LOCKSCREEN_FLAG, true, {},
+        lockscreenFlag);
+    auto priorityDeviceFlags = notificationRequest.GetPriorityDeviceFlags();
+    ASSERT_NE(priorityDeviceFlags, nullptr);
+    auto currentIter = priorityDeviceFlags->find(NotificationConstant::CURRENT_DEVICE_TYPE);
+    ASSERT_NE(currentIter, priorityDeviceFlags->end());
+    ASSERT_NE(currentIter->second, nullptr);
+    EXPECT_EQ(currentIter->second->GetReminderFlags(), lockscreenFlag);
+
+    notificationRequest.SetPriorityDistributedFlagBit(NotificationConstant::ReminderFlag::SOUND_FLAG, true, {},
+        lockscreenFlag);
+    EXPECT_EQ(currentIter->second->GetReminderFlags(), lockscreenFlag);
 }
 #endif
 

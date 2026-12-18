@@ -65,7 +65,7 @@ static void SetReminderFlagBit(const sptr<NotificationRequest> &request, uint32_
 {
     bool status = (reminderMode & bit) != 0;
     if (isPriority) {
-        request->SetPriorityDistributedFlagBit(bit, status, unaffected);
+        request->SetPriorityDistributedFlagBit(bit, status, unaffected, reminderMode);
     } else {
         request->SetDistributedFlagBit(bit, status, unaffected);
     }
@@ -380,16 +380,13 @@ void AdvancedNotificationReminderFlagsService::RecomputeSnoozeReminderFlags(
         return;
     }
     const sptr<NotificationRequest> &request = recordNew->request;
+    // The snoozed request shares its device-flag maps with the source notification (shallow copy).
+    // Deep-copy first, otherwise the in-place bit clears below also modify the source notification.
     PrepareSnoozeDeviceFlag(request, nullptr, false);
 #ifdef ANS_FEATURE_PRIORITY_NOTIFICATION
     PrepareSnoozeDeviceFlag(request, nullptr, true);
 #endif
     SetRequestBySlotType(request, bundleOption, slot);
-    std::shared_ptr<NotificationFlags> flags = request->GetFlags();
-    auto deviceFlags = request->GetDeviceFlags();
-    if (flags != nullptr && deviceFlags != nullptr) {
-        (*deviceFlags)[NotificationConstant::CURRENT_DEVICE_TYPE] = flags;
-    }
 }
 
 void AdvancedNotificationReminderFlagsService::PrepareSnoozeDeviceFlag(const sptr<NotificationRequest> &request,
