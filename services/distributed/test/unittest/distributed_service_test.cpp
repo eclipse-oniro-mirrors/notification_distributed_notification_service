@@ -22,9 +22,11 @@
 #include "distributed_publish_service.h"
 #include "distributed_send_adapter.h"
 #include "distributed_service.h"
+#include "remove_all_distributed_box.h"
 #include "tlv_box.h"
 #undef private
 #include "mock_invoke_counting.h"
+#include "mock_send_recording.h"
 #include "remove_box.h"
 
 using namespace testing::ext;
@@ -283,6 +285,20 @@ HWTEST_F(DistributedServiceTest, HandleMatchSync_0100, Function | SmallTest | Le
  * @tc.desc   : test handle device status change.
  */
 #ifdef DISTRIBUTED_FEATURE_MASTER
+static void ResetPeerResetState(DistributedService &service)
+{
+    std::lock_guard<ffrt::mutex> lock(service.peerResetMutex_);
+    service.peerResetDevices_.clear();
+    service.peerResettingDevices_.clear();
+    service.peerResetDeviceGen_.clear();
+}
+
+static bool IsPeerResetMarked(DistributedService &service, const std::string &deviceId)
+{
+    std::lock_guard<ffrt::mutex> lock(service.peerResetMutex_);
+    return service.peerResetDevices_.count(deviceId) != 0;
+}
+
 HWTEST_F(DistributedServiceTest, DistributedServiceTest_StatusChange_0100, Function | SmallTest | Level1)
 {
     DistributedDeviceInfo deviceItem;
@@ -311,6 +327,140 @@ HWTEST_F(DistributedServiceTest, DistributedServiceTest_StatusChange_0100, Funct
     DistributedDeviceService::GetInstance().AddDeviceInfo(deviceItem);
     DistributedService::GetInstance().HandleStatusChange(changeInfo);
     EXPECT_NE(0, MockInvokeCounting::GetInstance().MockGetCount());
+}
+
+/**
+ * @tc.name      : HandleMatchByType_Reset_0100
+ * @tc.number    : HandleMatchByType_Reset_0100
+ * @tc.desc      : First match resets peer stale notifications excluding liveview, second match does not.
+ */
+HWTEST_F(DistributedServiceTest, HandleMatchByType_Reset_0100, Function | SmallTest | Level1)
+{
+    auto &service = DistributedService::GetInstance();
+    ResetPeerResetState(service);
+    MockSendRecording::GetInstance().Reset();
+
+    DistributedDeviceInfo device;
+    device.deviceId_ = "resetTestDevice";
+    device.deviceType_ = DistributedHardware::DmDeviceType::DEVICE_TYPE_PAD;
+    DistributedDeviceService::GetInstance().AddDeviceInfo(device);
+
+    service.HandleMatchByType(MatchType::MATCH_ACK, device);
+    int32_t resetCount = 0;
+    int32_t resetIndex = -1;
+    int32_t ackIndex = -1;
+    const auto &records = MockSendRecording::GetInstance().GetRecords();
+    for (size_t i = 0; i < records.size(); i++) {
+        const auto &package = records[i];
+        if (package->messageType_ == NotificationEventType::NOTIFICATION_MATCH_SYNC) {
+            ackIndex = static_cast<int32_t>(i);
+        }
+        if (package->messageType_ != NotificationEventType::REMOVE_ALL_DISTRIBUTED_NOTIFICATIONS) {
+            continue;
+        }
+        resetCount++;
+        resetIndex = static_cast<int32_t>(i);
+        RemoveAllDistributedNotificationsBox box(package->boxInfo_->box_);
+        int32_t operationType = 0;
+        int32_t operationReason = 0;
+        int32_t slotType = 0;
+        ASSERT_EQ(box.GetOperationType(operationType), true);
+        ASSERT_EQ(box.GetOperationReason(operationReason), true);
+        ASSERT_EQ(box.GetSlotType(slotType), true);
+        ASSERT_EQ(operationType, NotificationConstant::DistributedDeleteType::EXCLUDE_ONE_SLOT);
+        ASSERT_EQ(operationReason, static_cast<int32_t>(NotificationConstant::DISTRIBUTED_RELEASE_DELETE));
+        ASSERT_EQ(slotType, NotificationConstant::SlotType::LIVE_VIEW);
+    }
+    ASSERT_EQ(resetCount, 1);
+    ASSERT_EQ(ackIndex >= 0, true);
+    ASSERT_EQ(resetIndex < ackIndex, true);
+
+    MockSendRecording::GetInstance().Reset();
+    service.HandleMatchByType(MatchType::MATCH_ACK, device);
+    for (const auto &package : MockSendRecording::GetInstance().GetRecords()) {
+        ASSERT_NE(package->messageType_, NotificationEventType::REMOVE_ALL_DISTRIBUTED_NOTIFICATIONS);
+    }
+    ResetPeerResetState(service);
+}
+
+/**
+ * @tc.name      : HandleMatchByType_ResetRetry_0100
+ * @tc.number    : HandleMatchByType_ResetRetry_0100
+ * @tc.desc      : Reset send failure is retried on next match and invalid matchType is rejected.
+ */
+HWTEST_F(DistributedServiceTest, HandleMatchByType_ResetRetry_0100, Function | SmallTest | Level1)
+{
+    auto &service = DistributedService::GetInstance();
+    ResetPeerResetState(service);
+    MockSendRecording::GetInstance().Reset();
+
+    DistributedDeviceInfo device;
+    device.deviceId_ = "resetRetryDevice";
+    device.deviceType_ = DistributedHardware::DmDeviceType::DEVICE_TYPE_PAD;
+    DistributedDeviceService::GetInstance().AddDeviceInfo(device);
+
+    auto countResetRecords = []() {
+        int32_t count = 0;
+        for (const auto &package : MockSendRecording::GetInstance().GetRecords()) {
+            if (package->messageType_ == NotificationEventType::REMOVE_ALL_DISTRIBUTED_NOTIFICATIONS) {
+                count++;
+            }
+        }
+        return count;
+    };
+
+    // send failure: not marked, next match retries
+    MockSendRecording::GetInstance().SetSendResult(-1);
+    service.HandleMatchByType(MatchType::MATCH_SYN, device);
+    ASSERT_EQ(countResetRecords(), 1);
+    MockSendRecording::GetInstance().Reset();
+    MockSendRecording::GetInstance().SetSendResult(-1);
+    service.HandleMatchByType(MatchType::MATCH_SYN, device);
+    ASSERT_EQ(countResetRecords(), 1);
+
+    // send success: marked, further match skips reset
+    MockSendRecording::GetInstance().Reset();
+    service.HandleMatchByType(MatchType::MATCH_SYN, device);
+    ASSERT_EQ(countResetRecords(), 1);
+    MockSendRecording::GetInstance().Reset();
+    service.HandleMatchByType(MatchType::MATCH_SYN, device);
+    ASSERT_EQ(countResetRecords(), 0);
+
+    // invalid match type rejected without sending anything
+    MockSendRecording::GetInstance().Reset();
+    ResetPeerResetState(service);
+    service.HandleMatchByType(99, device);
+    ASSERT_EQ(MockSendRecording::GetInstance().GetRecords().empty(), true);
+
+    MockSendRecording::GetInstance().Reset();
+    ResetPeerResetState(service);
+    DistributedDeviceService::GetInstance().DeleteDeviceInfo("resetRetryDevice");
+}
+
+/**
+ * @tc.name      : DestroyService_ClearReset_0100
+ * @tc.number    : DestroyService_ClearReset_0100
+ * @tc.desc      : DestroyService clears the peer reset marker state.
+ */
+HWTEST_F(DistributedServiceTest, DestroyService_ClearReset_0100, Function | SmallTest | Level1)
+{
+    auto &service = DistributedService::GetInstance();
+    service.isDestroyed_.store(false);
+    ResetPeerResetState(service);
+    MockSendRecording::GetInstance().Reset();
+
+    DistributedDeviceInfo device;
+    device.deviceId_ = "destroyResetDevice";
+    device.deviceType_ = DistributedHardware::DmDeviceType::DEVICE_TYPE_PAD;
+    DistributedDeviceService::GetInstance().AddDeviceInfo(device);
+    service.HandleMatchByType(MatchType::MATCH_SYN, device);
+    ASSERT_EQ(IsPeerResetMarked(service, "destroyResetDevice"), true);
+
+    service.DestroyService();
+    ASSERT_EQ(IsPeerResetMarked(service, "destroyResetDevice"), false);
+    service.isDestroyed_.store(false);
+    DistributedDeviceService::GetInstance().DeleteDeviceInfo("destroyResetDevice");
+    MockSendRecording::GetInstance().Reset();
 }
 #endif
 /**

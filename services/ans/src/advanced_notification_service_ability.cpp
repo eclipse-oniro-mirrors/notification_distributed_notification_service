@@ -218,6 +218,7 @@ void AdvancedNotificationServiceAbility::OnAddSystemAbility(int32_t systemAbilit
     } else if (systemAbilityId == DISTRIBUTED_HARDWARE_DEVICEMANAGER_SA_ID) {
 #ifdef ALL_SCENARIO_COLLABORATION
         DistributedDeviceManager::GetInstance().RegisterDms(true);
+        DistributedDeviceManager::GetInstance().InitTrustList(true);
 #endif
     } else if (systemAbilityId == ALL_CONNECT_SA_ID) {
 #ifdef ALL_SCENARIO_COLLABORATION

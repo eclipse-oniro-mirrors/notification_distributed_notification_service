@@ -36,6 +36,32 @@
 
 namespace OHOS {
 namespace Notification {
+static bool ShouldRemoveDistributedNotification(const sptr<NotificationRequest>& request,
+    const NotificationConstant::SlotType& slotType,
+    const NotificationConstant::DistributedDeleteType& deleteType,
+    const std::string& deviceId)
+{
+    if (deleteType == NotificationConstant::DistributedDeleteType::EXCLUDE_ONE_SLOT &&
+        request->GetSlotType() == slotType) {
+        ANS_LOGD("key:%{public}s,ty:%{public}d", request->GetKey().c_str(), request->GetSlotType());
+        return false;
+    }
+    if (deleteType == NotificationConstant::DistributedDeleteType::SLOT &&
+        request->GetSlotType() != slotType) {
+        ANS_LOGD("key:%{public}s,ty:%{public}d", request->GetKey().c_str(), request->GetSlotType());
+        return false;
+    }
+    if (deviceId.empty()) {
+        return true;
+    }
+    auto extendInfo = request->GetExtendInfo();
+    if (extendInfo == nullptr) {
+        return false;
+    }
+    auto key = ANS_EXTENDINFO_INFO_PRE + ANS_EXTENDINFO_DEVICE_ID;
+    return extendInfo->GetStringParam(key) == deviceId;
+}
+
 ErrCode AdvancedNotificationService::Cancel(int32_t notificationId,
     const std::string &label, const std::string &instanceKey)
 {
@@ -1257,7 +1283,7 @@ ErrCode AdvancedNotificationService::RemoveDistributedNotifications(
             return RemoveAllDistributedNotifications(removeReason);
         case NotificationConstant::DistributedDeleteType::SLOT:
         case NotificationConstant::DistributedDeleteType::EXCLUDE_ONE_SLOT:
-            return RemoveDistributedNotifications(slotType, removeReason, deleteType);
+            return RemoveDistributedNotifications(slotType, removeReason, deleteType, deviceId);
         case NotificationConstant::DistributedDeleteType::HASHCODES:
             return RemoveDistributedNotifications(hashcodes, removeReason);
         case NotificationConstant::DistributedDeleteType::DEVICE_ID:
@@ -1430,7 +1456,7 @@ void AdvancedNotificationService::RemoveDistributedNotificationsByBundle(
 
 ErrCode AdvancedNotificationService::RemoveDistributedNotifications(
     const NotificationConstant::SlotType& slotType, const int32_t removeReason,
-    const NotificationConstant::DistributedDeleteType& deleteType)
+    const NotificationConstant::DistributedDeleteType& deleteType, const std::string& deviceId)
 {
     auto submitResult = notificationSvrQueue_.Submit(std::bind([=]() {
         std::vector<sptr<Notification>> notifications;
@@ -1444,14 +1470,7 @@ ErrCode AdvancedNotificationService::RemoveDistributedNotifications(
             if (request == nullptr) {
                 continue;
             }
-            if (deleteType == NotificationConstant::DistributedDeleteType::EXCLUDE_ONE_SLOT &&
-                request->GetSlotType() == slotType) {
-                ANS_LOGD("key:%{public}s,ty:%{public}d", request->GetKey().c_str(), request->GetSlotType());
-                continue;
-            }
-            if (deleteType == NotificationConstant::DistributedDeleteType::SLOT &&
-                request->GetSlotType() != slotType) {
-                ANS_LOGD("key:%{public}s,ty:%{public}d", request->GetKey().c_str(), request->GetSlotType());
+            if (!ShouldRemoveDistributedNotification(request, slotType, deleteType, deviceId)) {
                 continue;
             }
 

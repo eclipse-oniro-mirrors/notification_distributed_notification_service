@@ -24,8 +24,9 @@
 #include "distributed_data_define.h"
 #include "ffrt.h"
 
-#include <set>
+#include <functional>
 #include <mutex>
+#include <set>
 #include <unordered_set>
 
 namespace OHOS {
@@ -51,7 +52,7 @@ public:
     int32_t InitDans();
     int32_t ReleaseLocalDevice();
     void OnAllConnectOnline();
-    void OnDeviceOnline(const DmDeviceInfo &deviceInfo);
+    bool OnDeviceOnline(const DmDeviceInfo &deviceInfo);
     void OnDeviceOffline(const DmDeviceInfo &deviceInfo);
     void OnDeviceChanged(const DmDeviceInfo &deviceInfo);
     void DeviceStatusChange(const DeviceStatueChangeInfo& changeInfo);
@@ -72,6 +73,7 @@ private:
     bool SetLocalType(nlohmann::json &configJson);
     bool SetSupportPeerDevice(nlohmann::json &configJson);
     bool SetMaxTitleLength(nlohmann::json &configJson);
+    void RecoverDeviceStatus(const DmDeviceInfo &deviceInfo, const std::string &udid);
 
     ffrt::mutex mapLock_;
     std::atomic<bool> dansRunning_ = false;
@@ -79,6 +81,7 @@ private:
     std::shared_ptr<NotificationLoadUtils> dansHandler_;
     std::map<std::string, DistributedDeviceInfo> deviceMap_;
     DistributedDeviceConfig deviceConfig_;
+    std::function<void(const DeviceStatueChangeInfo&)> statusChangeObserver_ = nullptr;
 };
 }
 }

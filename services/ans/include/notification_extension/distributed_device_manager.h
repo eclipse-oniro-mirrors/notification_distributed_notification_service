@@ -1,5 +1,5 @@
 /*
- * Copyright (C) 2024 Huawei Device Co., Ltd.
+ * Copyright (c) 2024 Huawei Device Co., Ltd.
  * Licensed under the Apache License, Version 2.0 (the "License");
  * you may not use this file except in compliance with the License.
  * You may obtain a copy of the License at
@@ -15,6 +15,9 @@
 
 #ifndef NOTIFICATION_DISTRIBUTED_DEVICE_MANAGER_H
 #define NOTIFICATION_DISTRIBUTED_DEVICE_MANAGER_H
+
+#include <atomic>
+#include <memory>
 
 #include "device_manager_callback.h"
 
@@ -37,11 +40,13 @@ public:
 
 class DistributedDeviceManager {
 public:
-    void InitTrustList();
+    void InitTrustList(bool force = false);
     bool RegisterDms(bool forceInit);
+    void OnDmsRemoteDied();
     static DistributedDeviceManager& GetInstance();
 private:
     std::atomic<bool> hasInit = false;
+    std::atomic<bool> trustListInited_ = false;
     std::shared_ptr<DmsInitCallback> initCallback_;
     std::shared_ptr<DmsStateCallback> stateCallback_;
 };

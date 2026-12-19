@@ -19,6 +19,7 @@
 #include "event_report.h"
 #include "notification_analytics_util.h"
 #include "distributed_device_data_service.h"
+#include "distributed_device_status.h"
 
 #include <utility>
 
@@ -249,15 +250,15 @@ int32_t DistributedExtensionService::TransDeviceIdToUdid(const std::string& netw
     return ERR_OK;
 }
 
-void DistributedExtensionService::OnDeviceOnline(const DmDeviceInfo &deviceInfo)
+bool DistributedExtensionService::OnDeviceOnline(const DmDeviceInfo &deviceInfo)
 {
     std::string name = TransDeviceTypeToName(deviceInfo.deviceTypeId);
     if (deviceConfig_.supportPeerDevice.find(name) == deviceConfig_.supportPeerDevice.end()) {
         ANS_LOGE("The current device type not support %{public}d.", deviceInfo.deviceTypeId);
-        return;
+        return true;
     }
     if (distributedQueue_ == nullptr) {
-        return;
+        return false;
     }
     std::function<void()> onlineTask = std::bind([&, deviceInfo]() {
         if (InitDans() != 0) {
@@ -273,19 +274,23 @@ void DistributedExtensionService::OnDeviceOnline(const DmDeviceInfo &deviceInfo)
             ANS_LOGE("Dans handler is null ptr.");
             return;
         }
-        std::lock_guard<ffrt::mutex> lock(mapLock_);
-        DistributedDeviceDataService::GetInstance().ResetTargetDevice(
-            DeviceTypeToTypeString(deviceInfo.deviceTypeId), deviceInfo.deviceId);
-        handler(deviceInfo.deviceId, udid, deviceInfo.deviceTypeId, deviceInfo.networkId, deviceInfo.extraData);
-        std::string reason = "deviceType: " + std::to_string(deviceInfo.deviceTypeId) +
-            " ; deviceId: " + StringAnonymous(deviceInfo.deviceId) + " ; networkId: " +
-            StringAnonymous(deviceInfo.networkId);
-        HADotCallback(PUBLISH_ERROR_EVENT_CODE, 0, EventSceneId::SCENE_1, reason);
-        DistributedDeviceInfo device = DistributedDeviceInfo(deviceInfo.deviceId, deviceInfo.deviceName,
-            deviceInfo.networkId, deviceInfo.deviceTypeId);
-        deviceMap_.insert(std::make_pair(deviceInfo.deviceId, device));
+        {
+            std::lock_guard<ffrt::mutex> lock(mapLock_);
+            DistributedDeviceDataService::GetInstance().ResetTargetDevice(
+                DeviceTypeToTypeString(deviceInfo.deviceTypeId), deviceInfo.deviceId);
+            handler(deviceInfo.deviceId, udid, deviceInfo.deviceTypeId, deviceInfo.networkId, deviceInfo.extraData);
+            std::string reason = "deviceType: " + std::to_string(deviceInfo.deviceTypeId) +
+                " ; deviceId: " + StringAnonymous(deviceInfo.deviceId) + " ; networkId: " +
+                StringAnonymous(deviceInfo.networkId);
+            HADotCallback(PUBLISH_ERROR_EVENT_CODE, 0, EventSceneId::SCENE_1, reason);
+            DistributedDeviceInfo device = DistributedDeviceInfo(deviceInfo.deviceId, deviceInfo.deviceName,
+                deviceInfo.networkId, deviceInfo.deviceTypeId);
+            deviceMap_.insert(std::make_pair(deviceInfo.deviceId, device));
+        }
+        RecoverDeviceStatus(deviceInfo, udid);
     });
     distributedQueue_->submit(onlineTask);
+    return true;
 }
 
 void DistributedExtensionService::HaOperationCallback(const std::string& deviceType, int32_t sceneType,
@@ -413,14 +418,38 @@ void DistributedExtensionService::OnDeviceChanged(const DmDeviceInfo &deviceInfo
 
 void DistributedExtensionService::OnAllConnectOnline()
 {
-    DeviceStatueChangeInfo changeInfo;
+    DeviceStatueChangeInfo changeInfo{};
     changeInfo.enableChange = true;
     changeInfo.changeType = DeviceStatueChangeType::ALL_CONNECT_STATUS_CHANGE;
     DeviceStatusChange(changeInfo);
 }
 
+void DistributedExtensionService::RecoverDeviceStatus(const DmDeviceInfo &deviceInfo, const std::string &udid)
+{
+    std::string deviceType = DeviceTypeToTypeString(deviceInfo.deviceTypeId);
+    if (deviceType.empty()) {
+        return;
+    }
+    auto deviceStatus = DelayedSingleton<DistributedDeviceStatus>::GetInstance();
+    bool recovered = deviceStatus->RecoverUsingStatus(deviceType, udid, [this, deviceType, udid]() {
+        DeviceStatueChangeInfo changeInfo{};
+        changeInfo.changeType = DeviceStatueChangeType::DEVICE_USING_ONLINE;
+        changeInfo.deviceId = udid;
+        ANS_LOGI("Dans recover using status %{public}s %{public}s.", deviceType.c_str(),
+            StringAnonymous(udid).c_str());
+        DeviceStatusChange(changeInfo);
+    });
+    if (!recovered) {
+        ANS_LOGI("Dans no using status to recover %{public}s %{public}s.", deviceType.c_str(),
+            StringAnonymous(udid).c_str());
+    }
+}
+
 void DistributedExtensionService::DeviceStatusChange(const DeviceStatueChangeInfo& changeInfo)
 {
+    if (statusChangeObserver_ != nullptr) {
+        statusChangeObserver_(changeInfo);
+    }
     if (distributedQueue_ == nullptr) {
         return;
     }

@@ -48,6 +48,9 @@ void DistributedSendAdapter::DoSendPackage(const std::shared_ptr<PackageInfo>& p
     ANS_LOGI("Dans adapter send %{public}s %{public}u %{public}d %{public}d %{public}d.",
         StringAnonymous(packageInfo->deviceInfo_.deviceId_).c_str(), packageInfo->deviceInfo_.deviceType_,
         packageInfo->messageType_, packageInfo->dataType_, result);
+    if (packageInfo->onSendResult_ != nullptr) {
+        packageInfo->onSendResult_(result);
+    }
 
     std::shared_ptr<PackageInfo> nextPackageInfo;
     std::lock_guard<ffrt::mutex> lock(lock_);

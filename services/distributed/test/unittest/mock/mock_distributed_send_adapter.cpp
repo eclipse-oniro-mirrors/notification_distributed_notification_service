@@ -16,6 +16,7 @@
 #include "distributed_send_adapter.h"
 
 #include "mock_invoke_counting.h"
+#include "mock_send_recording.h"
 
 namespace OHOS {
 namespace Notification {
@@ -47,6 +48,10 @@ void DistributedSendAdapter::SendPackage(const std::shared_ptr<PackageInfo>& pac
         return;
     }
     MockInvokeCounting::GetInstance().MockSetCount();
+    MockSendRecording::GetInstance().Record(packageInfo);
+    if (packageInfo->onSendResult_ != nullptr) {
+        packageInfo->onSendResult_(MockSendRecording::GetInstance().GetSendResult());
+    }
 }
 }
 }

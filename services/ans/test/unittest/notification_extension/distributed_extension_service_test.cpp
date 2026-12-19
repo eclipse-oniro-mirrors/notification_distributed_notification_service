@@ -15,12 +15,18 @@
 
 #include "gtest/gtest.h"
 
+#include <functional>
+#include <thread>
+
 #define private public
 #include "ans_inner_errors.h"
 #include "distributed_data_define.h"
 #include "distributed_extension_service.h"
 #include "distributed_device_manager.h"
+#include "distributed_device_status.h"
 #include "mock_device_manager_impl.h"
+#include "securec.h"
+#include "singleton.h"
 
 namespace OHOS {
 namespace Notification {
@@ -45,6 +51,29 @@ void DistributedExtensionServiceTest::SetUpTestCase()
 void DistributedExtensionServiceTest::TearDownTestCase()
 {
     GTEST_LOG_(INFO) << "TearDown case";
+}
+
+static void DrainDistributedQueue(DistributedExtensionService &extension)
+{
+    if (extension.distributedQueue_ == nullptr) {
+        return;
+    }
+    for (int32_t i = 0; i < 2; i++) {
+        std::function<void()> task = []() {};
+        ffrt::task_handle handler = extension.distributedQueue_->submit_h(task);
+        extension.distributedQueue_->wait(handler);
+    }
+}
+
+static int32_t CountUsingOnlineRecords(const std::string &udid)
+{
+    int32_t count = 0;
+    for (const auto &record : DeviceCheck::GetStatusChangeRecords()) {
+        if (record.changeType == DeviceStatueChangeType::DEVICE_USING_ONLINE && record.deviceId == udid) {
+            count++;
+        }
+    }
+    return count;
 }
 
 /**
@@ -197,12 +226,12 @@ HWTEST_F(DistributedExtensionServiceTest, extension_00005, Function | SmallTest 
 
     DeviceTrigger::MockRegisterDevStateCallback(true);
     DistributedDeviceManager::GetInstance().hasInit.store(false);
-    DistributedDeviceManager::GetInstance().InitTrustList();
+    DistributedDeviceManager::GetInstance().InitTrustList(true);
     result = DistributedDeviceManager::GetInstance().RegisterDms(true);
     ASSERT_EQ(result, false);
     DistributedDeviceManager::GetInstance().hasInit.store(true);
     DeviceTrigger::MockGetTrustedDeviceList(true);
-    DistributedDeviceManager::GetInstance().InitTrustList();
+    DistributedDeviceManager::GetInstance().InitTrustList(true);
     DeviceTrigger::MockGetTrustedDeviceList(false);
     DeviceTrigger::MockRegisterDevStateCallback(false);
     result = DistributedDeviceManager::GetInstance().RegisterDms(true);
@@ -248,6 +277,208 @@ HWTEST_F(DistributedExtensionServiceTest, extension_00006, Function | SmallTest 
     DeviceTrigger::MockConfigScene(-1);
     result = DistributedExtensionService::GetInstance().initConfig();
     ASSERT_EQ(result, true);
+}
+
+/**
+ * @tc.name: Distributed extension service
+ * @tc.desc: InitTrustList is idempotent, force refresh resets marker and failure allows retry.
+ * @tc.type: FUNC
+ * @tc.require: issue
+ */
+HWTEST_F(DistributedExtensionServiceTest, extension_00007, Function | SmallTest | Level1)
+{
+    auto &manager = DistributedDeviceManager::GetInstance();
+    auto &extension = DistributedExtensionService::GetInstance();
+    extension.deviceConfig_.supportPeerDevice.insert("Watch");
+    DeviceTrigger::MockInitDeviceManager(false);
+    DeviceTrigger::MockRegisterDevStateCallback(false);
+    DeviceTrigger::MockGetTrustedDeviceList(false);
+    manager.OnDmsRemoteDied();
+    ASSERT_EQ(manager.trustListInited_.load(), false);
+
+    // not registered yet: InitTrustList skips
+    manager.InitTrustList();
+    ASSERT_EQ(manager.trustListInited_.load(), false);
+    ASSERT_EQ(manager.RegisterDms(true), true);
+    manager.InitTrustList();
+    ASSERT_EQ(manager.trustListInited_.load(), true);
+
+    // default call is a no-op after successful init even if trust list fetch would fail
+    DeviceTrigger::MockGetTrustedDeviceList(true);
+    manager.InitTrustList();
+    ASSERT_EQ(manager.trustListInited_.load(), true);
+
+    // force refresh failure resets marker and next non-force call retries
+    manager.InitTrustList(true);
+    ASSERT_EQ(manager.trustListInited_.load(), false);
+    DeviceTrigger::MockGetTrustedDeviceList(false);
+    manager.InitTrustList();
+    ASSERT_EQ(manager.trustListInited_.load(), true);
+}
+
+/**
+ * @tc.name: Distributed extension service
+ * @tc.desc: DMS remote died resets init state so InitTrustList can re-register and re-init.
+ * @tc.type: FUNC
+ * @tc.require: issue
+ */
+HWTEST_F(DistributedExtensionServiceTest, extension_00008, Function | SmallTest | Level1)
+{
+    auto &manager = DistributedDeviceManager::GetInstance();
+    auto &extension = DistributedExtensionService::GetInstance();
+    extension.deviceConfig_.supportPeerDevice.insert("Watch");
+    DeviceTrigger::MockInitDeviceManager(false);
+    DeviceTrigger::MockRegisterDevStateCallback(false);
+    DeviceTrigger::MockGetTrustedDeviceList(false);
+    manager.OnDmsRemoteDied();
+    ASSERT_EQ(manager.RegisterDms(true), true);
+    manager.InitTrustList();
+    ASSERT_EQ(manager.trustListInited_.load(), true);
+
+    DeviceTrigger::TriggerOnRemoteDied();
+    ASSERT_EQ(manager.hasInit.load(), false);
+    ASSERT_EQ(manager.trustListInited_.load(), false);
+    ASSERT_EQ(manager.RegisterDms(true), true);
+    manager.InitTrustList();
+    ASSERT_EQ(manager.trustListInited_.load(), true);
+}
+
+/**
+ * @tc.name: Distributed extension service
+ * @tc.desc: Queue not ready keeps trust list un-inited so later call retries.
+ * @tc.type: FUNC
+ * @tc.require: issue
+ */
+HWTEST_F(DistributedExtensionServiceTest, extension_00009, Function | SmallTest | Level1)
+{
+    auto &manager = DistributedDeviceManager::GetInstance();
+    auto &extension = DistributedExtensionService::GetInstance();
+    extension.deviceConfig_.supportPeerDevice.insert("Watch");
+    DeviceTrigger::MockInitDeviceManager(false);
+    DeviceTrigger::MockRegisterDevStateCallback(false);
+    DeviceTrigger::MockGetTrustedDeviceList(false);
+    manager.OnDmsRemoteDied();
+
+    auto savedQueue = extension.distributedQueue_;
+    extension.distributedQueue_ = nullptr;
+    ASSERT_EQ(manager.RegisterDms(true), true);
+    manager.InitTrustList();
+    ASSERT_EQ(manager.trustListInited_.load(), false);
+    extension.distributedQueue_ = savedQueue;
+    manager.InitTrustList();
+    ASSERT_EQ(manager.trustListInited_.load(), true);
+}
+
+/**
+ * @tc.name: Distributed extension service
+ * @tc.desc: Concurrent InitTrustList calls are safe.
+ * @tc.type: FUNC
+ * @tc.require: issue
+ */
+HWTEST_F(DistributedExtensionServiceTest, extension_00010, Function | SmallTest | Level1)
+{
+    auto &manager = DistributedDeviceManager::GetInstance();
+    auto &extension = DistributedExtensionService::GetInstance();
+    extension.deviceConfig_.supportPeerDevice.insert("Watch");
+    DeviceTrigger::MockInitDeviceManager(false);
+    DeviceTrigger::MockRegisterDevStateCallback(false);
+    DeviceTrigger::MockGetTrustedDeviceList(false);
+    manager.OnDmsRemoteDied();
+    ASSERT_EQ(manager.RegisterDms(true), true);
+
+    std::thread t1([&manager]() { manager.InitTrustList(true); });
+    std::thread t2([&manager]() { manager.InitTrustList(true); });
+    t1.join();
+    t2.join();
+    ASSERT_EQ(manager.trustListInited_.load(), true);
+}
+
+/**
+ * @tc.name: Distributed extension service
+ * @tc.desc: Recover using status dropped before DANS loaded (issue #4584).
+ * @tc.type: FUNC
+ * @tc.require: issue
+ */
+HWTEST_F(DistributedExtensionServiceTest, extension_00011, Function | SmallTest | Level1)
+{
+    auto &extension = DistributedExtensionService::GetInstance();
+    // simulate restart: DANS not loaded
+    extension.dansRunning_.store(false);
+    extension.dansHandler_.reset();
+    extension.deviceMap_.clear();
+    DeviceCheck::ResetDeviceData();
+    DeviceCheck::ResetStatusChangeRecords();
+
+    const std::string udid = "remoteNetWorkIdUdid";
+    auto deviceStatus = DelayedSingleton<DistributedDeviceStatus>::GetInstance();
+    ASSERT_EQ(deviceStatus->SetDeviceStatus("tablet", 1, 1, udid, 100), ERR_OK);
+    ASSERT_EQ(deviceStatus->IsDeviceUsing("tablet", udid), true);
+    // drop the direct USING event emitted before DANS is ready
+    DrainDistributedQueue(extension);
+    DeviceCheck::ResetStatusChangeRecords();
+
+    extension.deviceConfig_.supportPeerDevice.insert("Tablet");
+
+    DmDeviceInfo padDevice;
+    ASSERT_EQ(memset_s(&padDevice, sizeof(padDevice), 0, sizeof(padDevice)), EOK);
+    ASSERT_EQ(strcpy_s(padDevice.deviceId, sizeof(padDevice.deviceId) - 1, "padDeviceId"), EOK);
+    ASSERT_EQ(strcpy_s(padDevice.networkId, sizeof(padDevice.networkId) - 1, "remoteNetWorkId"), EOK);
+    padDevice.deviceTypeId = DmDeviceType::DEVICE_TYPE_PAD;
+    extension.OnDeviceOnline(padDevice);
+    DrainDistributedQueue(extension);
+    ASSERT_EQ(CountUsingOnlineRecords(udid), 1);
+
+    // second online: using replayed again
+    extension.OnDeviceOnline(padDevice);
+    DrainDistributedQueue(extension);
+    ASSERT_EQ(CountUsingOnlineRecords(udid), 2);
+
+    // cleanup
+    extension.deviceConfig_.supportPeerDevice.erase("Tablet");
+    deviceStatus->SetDeviceStatus("tablet", 0, 1, udid, 100);
+    extension.OnDeviceOffline(padDevice);
+    DrainDistributedQueue(extension);
+    DeviceCheck::ResetStatusChangeRecords();
+    DeviceCheck::ResetDeviceData();
+}
+
+/**
+ * @tc.name: Distributed extension service
+ * @tc.desc: No recovery replay when no using state stored.
+ * @tc.type: FUNC
+ * @tc.require: issue
+ */
+HWTEST_F(DistributedExtensionServiceTest, extension_00012, Function | SmallTest | Level1)
+{
+    auto &extension = DistributedExtensionService::GetInstance();
+    extension.dansRunning_.store(false);
+    extension.dansHandler_.reset();
+    extension.deviceMap_.clear();
+    DeviceCheck::ResetDeviceData();
+    ASSERT_EQ(extension.InitDans(), 0);
+    ASSERT_EQ(extension.dansRunning_.load(), true);
+    DeviceCheck::ResetStatusChangeRecords();
+
+    const std::string udid = "noUsingUdid";
+    auto deviceStatus = DelayedSingleton<DistributedDeviceStatus>::GetInstance();
+    ASSERT_EQ(deviceStatus->SetDeviceStatus("tablet", 0, 1, udid, 100), ERR_OK);
+    // drop the CLOSE event emitted while clearing USING
+    DrainDistributedQueue(extension);
+    DeviceCheck::ResetStatusChangeRecords();
+
+    DmDeviceInfo padDevice;
+    ASSERT_EQ(memset_s(&padDevice, sizeof(padDevice), 0, sizeof(padDevice)), EOK);
+    ASSERT_EQ(strcpy_s(padDevice.deviceId, sizeof(padDevice.deviceId) - 1, "padDeviceId"), EOK);
+    ASSERT_EQ(strcpy_s(padDevice.networkId, sizeof(padDevice.networkId) - 1, "remoteNetWorkId"), EOK);
+    padDevice.deviceTypeId = DmDeviceType::DEVICE_TYPE_PAD;
+    extension.RecoverDeviceStatus(padDevice, udid);
+    DrainDistributedQueue(extension);
+    ASSERT_EQ(CountUsingOnlineRecords(udid), 0);
+
+    // cleanup
+    DeviceCheck::ResetStatusChangeRecords();
+    extension.dansRunning_.store(false);
+    extension.dansHandler_.reset();
 }
 }
 }

@@ -89,6 +89,12 @@ void DistributedSubscribeService::SubscribeNotification(const DistributedDeviceI
         StringAnonymous(peerDevice.deviceId_).c_str(), peerDevice.deviceType_, userId, result);
 }
 
+bool DistributedSubscribeService::HasSubscriber(const std::string &deviceId)
+{
+    std::lock_guard<ffrt::mutex> lock(mapLock_);
+    return subscriberMap_.find(deviceId) != subscriberMap_.end();
+}
+
 void DistributedSubscribeService::UnSubscribeNotification(const std::string &deviceId, uint16_t deviceType,
     bool releaseDevice)
 {
