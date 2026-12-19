@@ -967,7 +967,7 @@ HWTEST_F(AdvancedNotificationQueryTest, GetNotificationsByFilter_WithGroupName_0
 
 /**
  * @tc.name: GetNotificationsByFilter_SkipInvalidRecord_00001
- * @tc.desc: Test GetNotificationsByFilter skips the records without request or notification.
+ * @tc.desc: Test GetNotificationsByFilter skips the records without request, notification or bundle option.
  * @tc.type: FUNC
  * @tc.require: I00001
  */
@@ -979,13 +979,17 @@ HWTEST_F(AdvancedNotificationQueryTest, GetNotificationsByFilter_SkipInvalidReco
     auto matched = CreateActiveNotificationRecord(service, "testBundle", uid, "", true);
     auto nullRequest = CreateActiveNotificationRecord(service, "testBundle", uid, "", false);
     auto nullNotification = CreateActiveNotificationRecord(service, "testBundle", uid, "", true);
+    auto nullBundleOption = CreateActiveNotificationRecord(service, "testBundle", uid, "", true);
     ASSERT_NE(matched, nullptr);
     ASSERT_NE(nullRequest, nullptr);
     ASSERT_NE(nullNotification, nullptr);
+    ASSERT_NE(nullBundleOption, nullptr);
     matched->request->SetGroupName("groupA");
     nullNotification->notification = nullptr;
+    nullBundleOption->bundleOption = nullptr;
     service->notificationList_.push_back(nullRequest);
     service->notificationList_.push_back(nullNotification);
+    service->notificationList_.push_back(nullBundleOption);
     service->notificationList_.push_back(matched);
 
     auto bundleOption = CreateQueryBundleOption("testBundle", uid);

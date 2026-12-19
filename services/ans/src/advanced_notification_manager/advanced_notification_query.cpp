@@ -256,12 +256,12 @@ ErrCode AdvancedNotificationService::GetNotificationsByFilter(const sptr<Notific
     std::string bundleName = bundleOption->GetBundleName();
     int32_t uid = bundleOption->GetUid();
     std::string groupName = filter->GetGroupName();
-    auto submitResult = notificationSvrQueue_.SyncSubmit(std::bind([&]() {
+    auto submitResult = notificationSvrQueue_.SyncSubmit([&]() {
         ANS_LOGD("called");
         notifications.clear();
-        for (auto record : notificationList_) {
+        for (const auto &record : notificationList_) {
             if (record->request == nullptr || record->notification == nullptr ||
-                record->notification->request_ == nullptr) {
+                record->bundleOption == nullptr || record->notification->request_ == nullptr) {
                 continue;
             }
             if (IsTransientLiveView(record)) {
@@ -276,7 +276,7 @@ ErrCode AdvancedNotificationService::GetNotificationsByFilter(const sptr<Notific
             }
             notifications.push_back(record->notification);
         }
-    }));
+    });
     ANS_COND_DO_ERR(submitResult != ERR_OK, return submitResult, "Get notifications by filter.");
     return ERR_OK;
 }
