@@ -63,6 +63,8 @@ public:
     MOCK_METHOD3(GetAllNotificationsBySlotType, ErrCode(std::vector<sptr<Notification>>&, int32_t, int32_t userId));
     MOCK_METHOD2(GetSpecialActiveNotifications,
         ErrCode(const std::vector<std::string>&, std::vector<sptr<Notification>>&));
+    MOCK_METHOD3(GetNotificationsByFilter, ErrCode(
+        const sptr<NotificationBundleOption>&, const sptr<NotificationQueryFilter>&, std::vector<sptr<Notification>>&));
     MOCK_METHOD6(GetActiveNotificationByFilter, ErrCode(
         const sptr<NotificationBundleOption>&,
         int32_t,

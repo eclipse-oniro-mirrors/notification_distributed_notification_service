@@ -342,6 +342,22 @@ HWTEST_F(NotificationHelperTest, GetActiveNotifications_00001, Function | SmallT
 }
 
 /**
+ * @tc.name: GetNotificationsByFilter_00001
+ * @tc.desc: Test GetNotificationsByFilter with an invalid bundle option.
+ * @tc.type: FUNC
+ * @tc.require: issueI5WRQ2
+ */
+HWTEST_F(NotificationHelperTest, GetNotificationsByFilter_00001, Function | SmallTest | Level1)
+{
+    NotificationBundleOption bundleOption;
+    NotificationQueryFilter filter;
+    std::vector<sptr<Notification>> notifications;
+    NotificationHelper notificationHelper;
+    ErrCode ret = notificationHelper.GetNotificationsByFilter(bundleOption, filter, notifications);
+    EXPECT_EQ(ret, (int)ERR_ANS_INVALID_PARAM);
+}
+
+/**
  * @tc.name: CanPublishNotificationAsBundle_00001
  * @tc.desc: Test CanPublishNotificationAsBundle parameters.
  * @tc.type: FUNC

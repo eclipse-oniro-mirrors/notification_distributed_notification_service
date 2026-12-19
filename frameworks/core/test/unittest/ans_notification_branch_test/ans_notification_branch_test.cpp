@@ -995,6 +995,12 @@ public:
         return ERR_ANS_INNER_INVALID_PARAM;
     }
 
+    ErrCode GetNotificationsByFilter(const sptr<NotificationBundleOption>& bundleOption,
+        const sptr<NotificationQueryFilter>& filter, std::vector<sptr<Notification>>& notifications) override
+    {
+        return ERR_ANS_INNER_INVALID_PARAM;
+    }
+
     ErrCode SetHashCodeRule(const uint32_t type) override
     {
         return ERR_ANS_INNER_INVALID_PARAM;

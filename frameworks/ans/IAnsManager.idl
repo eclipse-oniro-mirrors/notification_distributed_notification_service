@@ -36,6 +36,7 @@ sequenceable OHOS.Notification.NotificationOperationInfo;
 sequenceable OHOS.Notification.Notification;
 sequenceable OHOS.Notification.NotificationButtonOption;
 sequenceable OHOS.Notification.NotificationCheckRequest;
+sequenceable OHOS.Notification.NotificationQueryFilter;
 sequenceable OHOS.Notification.NotificationClassification;
 sequenceable OHOS.Notification.NotificationRingtoneInfo;
 sequenceable OHOS.Notification.NotificationDistributedBundle;
@@ -506,4 +507,9 @@ interface OHOS.Notification.IAnsManager {
     void TriggerUserReply([in] String operationName,
         [in] null_sptr<NotificationOperationInfo> operationInfo,
         [in] IAnsOperationCallback operationCallback);
+
+    void GetNotificationsByFilter(
+        [in] sptr<NotificationBundleOption> bundleOption,
+        [in] sptr<NotificationQueryFilter> filter,
+        [out] sptr<Notification>[] notifications);
 }

@@ -31,6 +31,7 @@
 #include "notification_extension_subscription_info.h"
 #include "notification_local_live_view_subscriber.h"
 #include "notification_parameters.h"
+#include "notification_query_filter.h"
 #include "notification_subscribe_info.h"
 #include "notification_subscriber.h"
 #include "notification_statistics.h"
@@ -720,6 +721,17 @@ public:
      */
     InnerErrorCode GetAllActiveNotifications(
         const std::vector<std::string> key, std::vector<sptr<Notification>> &notification);
+
+    /**
+     * @brief Obtains the active notifications of the specified application that match the query filter.
+     *
+     * @param bundleOption Indicates the bundle name and uid of the application. Both of them are required.
+     * @param filter Indicates the query conditions. An empty groupName means that the result is not filtered by group.
+     * @param notifications Indicates the active notifications matching the conditions.
+     * @return Returns ERR_OK on success, others on failure.
+     */
+    InnerErrorCode GetNotificationsByFilter(const NotificationBundleOption &bundleOption,
+        const NotificationQueryFilter &filter, std::vector<sptr<Notification>> &notifications);
 
     /**
      * @brief Obtains the live view notification extra info by the extraInfoKeys. To call this method

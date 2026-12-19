@@ -23,6 +23,7 @@
 #include "notification_request.h"
 #include "notification_record.h"
 #include "notification_parameters.h"
+#include "notification_query_filter.h"
 #include "notification_content.h"
 #include "notification_live_view_content.h"
 #include "notification_local_live_view_content.h"
@@ -809,6 +810,267 @@ HWTEST_F(AdvancedNotificationQueryTest, GetNotificationRequestByHashCode_NullReq
 
     EXPECT_EQ(ret, ERR_OK);
     EXPECT_EQ(request.GetRefPtr(), nullptr);
+}
+
+static sptr<NotificationBundleOption> CreateQueryBundleOption(const std::string &bundleName, int32_t uid)
+{
+    return new (std::nothrow) NotificationBundleOption(bundleName, uid);
+}
+
+static sptr<NotificationQueryFilter> CreateQueryFilter(const std::string &groupName)
+{
+    sptr<NotificationQueryFilter> filter = new (std::nothrow) NotificationQueryFilter();
+    filter->SetGroupName(groupName);
+    return filter;
+}
+
+/**
+ * @tc.name: GetNotificationsByFilter_NotNativeCaller_00001
+ * @tc.desc: Test GetNotificationsByFilter when the caller is not a native process.
+ * @tc.type: FUNC
+ * @tc.require: I00001
+ */
+HWTEST_F(AdvancedNotificationQueryTest, GetNotificationsByFilter_NotNativeCaller_00001,
+    Function | SmallTest | Level1)
+{
+    MockGetTokenTypeFlag(Security::AccessToken::ATokenTypeEnum::TOKEN_HAP);
+    auto service = GetService();
+    auto bundleOption = CreateQueryBundleOption("testBundle", 100);
+    auto filter = CreateQueryFilter("");
+    std::vector<sptr<Notification>> notifications;
+
+    auto result = service->GetNotificationsByFilter(bundleOption, filter, notifications);
+    EXPECT_EQ(result, ERR_ANS_INNER_NON_SYSTEM_APP);
+    EXPECT_TRUE(notifications.empty());
+
+    MockGetTokenTypeFlag(Security::AccessToken::ATokenTypeEnum::TOKEN_NATIVE);
+}
+
+/**
+ * @tc.name: GetNotificationsByFilter_PermissionDenied_00001
+ * @tc.desc: Test GetNotificationsByFilter when the caller has no NOTIFICATION_CONTROLLER permission.
+ * @tc.type: FUNC
+ * @tc.require: I00001
+ */
+HWTEST_F(AdvancedNotificationQueryTest, GetNotificationsByFilter_PermissionDenied_00001,
+    Function | SmallTest | Level1)
+{
+    MockIsVerfyPermisson(false);
+    auto service = GetService();
+    auto bundleOption = CreateQueryBundleOption("testBundle", 100);
+    auto filter = CreateQueryFilter("");
+    std::vector<sptr<Notification>> notifications;
+
+    auto result = service->GetNotificationsByFilter(bundleOption, filter, notifications);
+    EXPECT_EQ(result, ERR_ANS_INNER_PERMISSION_DENIED);
+}
+
+/**
+ * @tc.name: GetNotificationsByFilter_InvalidParam_00001
+ * @tc.desc: Test GetNotificationsByFilter with an empty bundle name, an invalid uid or a null parameter.
+ * @tc.type: FUNC
+ * @tc.require: I00001
+ */
+HWTEST_F(AdvancedNotificationQueryTest, GetNotificationsByFilter_InvalidParam_00001,
+    Function | SmallTest | Level1)
+{
+    auto service = GetService();
+    auto filter = CreateQueryFilter("");
+    auto validBundleOption = CreateQueryBundleOption("testBundle", 100);
+    std::vector<sptr<Notification>> notifications;
+
+    auto result = service->GetNotificationsByFilter(CreateQueryBundleOption("", 100), filter, notifications);
+    EXPECT_EQ(result, ERR_ANS_INNER_INVALID_PARAM);
+
+    result = service->GetNotificationsByFilter(CreateQueryBundleOption("testBundle", 0), filter, notifications);
+    EXPECT_EQ(result, ERR_ANS_INNER_INVALID_PARAM);
+
+    result = service->GetNotificationsByFilter(nullptr, filter, notifications);
+    EXPECT_EQ(result, ERR_ANS_INNER_INVALID_PARAM);
+
+    result = service->GetNotificationsByFilter(validBundleOption, nullptr, notifications);
+    EXPECT_EQ(result, ERR_ANS_INNER_INVALID_PARAM);
+}
+
+/**
+ * @tc.name: GetNotificationsByFilter_WithoutGroupName_00001
+ * @tc.desc: Test GetNotificationsByFilter returns all active notifications of the bundle when groupName is not set.
+ * @tc.type: FUNC
+ * @tc.require: I00001
+ */
+HWTEST_F(AdvancedNotificationQueryTest, GetNotificationsByFilter_WithoutGroupName_00001,
+    Function | SmallTest | Level1)
+{
+    auto service = GetService();
+    const int32_t uid = 100;
+    auto matchedGroupA = CreateActiveNotificationRecord(service, "testBundle", uid, "", true);
+    auto matchedGroupB = CreateActiveNotificationRecord(service, "testBundle", uid, "", true);
+    auto otherBundle = CreateActiveNotificationRecord(service, "otherBundle", uid, "", true);
+    auto otherUid = CreateActiveNotificationRecord(service, "testBundle", uid + 1, "", true);
+    ASSERT_NE(matchedGroupA, nullptr);
+    ASSERT_NE(matchedGroupB, nullptr);
+    ASSERT_NE(otherBundle, nullptr);
+    ASSERT_NE(otherUid, nullptr);
+    matchedGroupA->request->SetGroupName("groupA");
+    matchedGroupB->request->SetGroupName("groupB");
+    service->notificationList_.push_back(matchedGroupA);
+    service->notificationList_.push_back(otherBundle);
+    service->notificationList_.push_back(matchedGroupB);
+    service->notificationList_.push_back(otherUid);
+
+    auto bundleOption = CreateQueryBundleOption("testBundle", uid);
+    auto filter = CreateQueryFilter("");
+    std::vector<sptr<Notification>> notifications;
+    auto result = service->GetNotificationsByFilter(bundleOption, filter, notifications);
+    EXPECT_EQ(result, ERR_OK);
+    ASSERT_EQ(notifications.size(), 2);
+    EXPECT_EQ(notifications[0].GetRefPtr(), matchedGroupA->notification.GetRefPtr());
+    EXPECT_EQ(notifications[1].GetRefPtr(), matchedGroupB->notification.GetRefPtr());
+}
+
+/**
+ * @tc.name: GetNotificationsByFilter_WithGroupName_00001
+ * @tc.desc: Test GetNotificationsByFilter only returns the notifications whose group name matches exactly.
+ * @tc.type: FUNC
+ * @tc.require: I00001
+ */
+HWTEST_F(AdvancedNotificationQueryTest, GetNotificationsByFilter_WithGroupName_00001,
+    Function | SmallTest | Level1)
+{
+    auto service = GetService();
+    const int32_t uid = 100;
+    auto matched = CreateActiveNotificationRecord(service, "testBundle", uid, "", true);
+    auto otherGroup = CreateActiveNotificationRecord(service, "testBundle", uid, "", true);
+    auto prefixGroup = CreateActiveNotificationRecord(service, "testBundle", uid, "", true);
+    auto noGroup = CreateActiveNotificationRecord(service, "testBundle", uid, "", true);
+    ASSERT_NE(matched, nullptr);
+    ASSERT_NE(otherGroup, nullptr);
+    ASSERT_NE(prefixGroup, nullptr);
+    ASSERT_NE(noGroup, nullptr);
+    matched->request->SetGroupName("groupA");
+    otherGroup->request->SetGroupName("groupB");
+    prefixGroup->request->SetGroupName("groupAExtra");
+    service->notificationList_.push_back(otherGroup);
+    service->notificationList_.push_back(prefixGroup);
+    service->notificationList_.push_back(noGroup);
+    service->notificationList_.push_back(matched);
+
+    auto bundleOption = CreateQueryBundleOption("testBundle", uid);
+    auto filter = CreateQueryFilter("groupA");
+    std::vector<sptr<Notification>> notifications;
+    notifications.push_back(otherGroup->notification);
+    auto result = service->GetNotificationsByFilter(bundleOption, filter, notifications);
+    EXPECT_EQ(result, ERR_OK);
+    ASSERT_EQ(notifications.size(), 1);
+    EXPECT_EQ(notifications[0].GetRefPtr(), matched->notification.GetRefPtr());
+}
+
+/**
+ * @tc.name: GetNotificationsByFilter_SkipInvalidRecord_00001
+ * @tc.desc: Test GetNotificationsByFilter skips the records without request, notification or bundle option.
+ * @tc.type: FUNC
+ * @tc.require: I00001
+ */
+HWTEST_F(AdvancedNotificationQueryTest, GetNotificationsByFilter_SkipInvalidRecord_00001,
+    Function | SmallTest | Level1)
+{
+    auto service = GetService();
+    const int32_t uid = 100;
+    auto matched = CreateActiveNotificationRecord(service, "testBundle", uid, "", true);
+    auto nullRequest = CreateActiveNotificationRecord(service, "testBundle", uid, "", false);
+    auto nullNotification = CreateActiveNotificationRecord(service, "testBundle", uid, "", true);
+    auto nullBundleOption = CreateActiveNotificationRecord(service, "testBundle", uid, "", true);
+    ASSERT_NE(matched, nullptr);
+    ASSERT_NE(nullRequest, nullptr);
+    ASSERT_NE(nullNotification, nullptr);
+    ASSERT_NE(nullBundleOption, nullptr);
+    matched->request->SetGroupName("groupA");
+    nullNotification->notification = nullptr;
+    nullBundleOption->bundleOption = nullptr;
+    service->notificationList_.push_back(nullRequest);
+    service->notificationList_.push_back(nullNotification);
+    service->notificationList_.push_back(nullBundleOption);
+    service->notificationList_.push_back(matched);
+
+    auto bundleOption = CreateQueryBundleOption("testBundle", uid);
+    auto filter = CreateQueryFilter("groupA");
+    std::vector<sptr<Notification>> notifications;
+    auto result = service->GetNotificationsByFilter(bundleOption, filter, notifications);
+    EXPECT_EQ(result, ERR_OK);
+    ASSERT_EQ(notifications.size(), 1);
+    EXPECT_EQ(notifications[0].GetRefPtr(), matched->notification.GetRefPtr());
+}
+
+/**
+ * @tc.name: GetNotificationsByFilter_SkipTransientLiveView_00001
+ * @tc.desc: Test GetNotificationsByFilter skips db-recovered system live views but keeps published ones.
+ * @tc.type: FUNC
+ * @tc.require: I00001
+ */
+HWTEST_F(AdvancedNotificationQueryTest, GetNotificationsByFilter_SkipTransientLiveView_00001,
+    Function | SmallTest | Level1)
+{
+    auto service = GetService();
+    const int32_t uid = 100;
+    auto recovered = CreateActiveNotificationRecord(service, "testBundle", uid, "", true);
+    auto published = CreateActiveNotificationRecord(service, "testBundle", uid, "", true);
+    ASSERT_NE(recovered, nullptr);
+    ASSERT_NE(published, nullptr);
+    MakeRecordSystemLiveView(recovered);
+    recovered->isRecovered = true;
+    MakeRecordSystemLiveView(published);
+    service->notificationList_.push_back(recovered);
+    service->notificationList_.push_back(published);
+
+    auto bundleOption = CreateQueryBundleOption("testBundle", uid);
+    auto filter = CreateQueryFilter("");
+    std::vector<sptr<Notification>> notifications;
+    auto result = service->GetNotificationsByFilter(bundleOption, filter, notifications);
+    EXPECT_EQ(result, ERR_OK);
+    ASSERT_EQ(notifications.size(), 1);
+    EXPECT_EQ(notifications[0].GetRefPtr(), published->notification.GetRefPtr());
+}
+
+/**
+ * @tc.name: GetNotificationsByFilter_NoMatch_00001
+ * @tc.desc: Test GetNotificationsByFilter returns ERR_OK and an empty list when nothing matches.
+ * @tc.type: FUNC
+ * @tc.require: I00001
+ */
+HWTEST_F(AdvancedNotificationQueryTest, GetNotificationsByFilter_NoMatch_00001,
+    Function | SmallTest | Level1)
+{
+    auto service = GetService();
+    auto record = CreateActiveNotificationRecord(service, "testBundle", 100, "", true);
+    ASSERT_NE(record, nullptr);
+    record->request->SetGroupName("groupA");
+    service->notificationList_.push_back(record);
+
+    auto bundleOption = CreateQueryBundleOption("testBundle", 100);
+    auto filter = CreateQueryFilter("groupNotExist");
+    std::vector<sptr<Notification>> notifications;
+    auto result = service->GetNotificationsByFilter(bundleOption, filter, notifications);
+    EXPECT_EQ(result, ERR_OK);
+    EXPECT_TRUE(notifications.empty());
+}
+
+/**
+ * @tc.name: GetNotificationsByFilter_QueueInvalid_00001
+ * @tc.desc: Test GetNotificationsByFilter when the ffrt queue is invalid.
+ * @tc.type: FUNC
+ * @tc.require: I00001
+ */
+HWTEST_F(AdvancedNotificationQueryTest, GetNotificationsByFilter_QueueInvalid_00001,
+    Function | SmallTest | Level1)
+{
+    auto service = GetService();
+    service->notificationSvrQueue_.Reset();
+    auto bundleOption = CreateQueryBundleOption("testBundle", 100);
+    auto filter = CreateQueryFilter("");
+    std::vector<sptr<Notification>> notifications;
+
+    auto result = service->GetNotificationsByFilter(bundleOption, filter, notifications);
+    EXPECT_EQ(result, ERR_ANS_INNER_INVALID_PARAM);
 }
 
 }  // namespace Notification

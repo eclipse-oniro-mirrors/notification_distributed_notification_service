@@ -233,6 +233,54 @@ ErrCode AdvancedNotificationService::GetSpecialActiveNotifications(
     return ERR_OK;
 }
 
+ErrCode AdvancedNotificationService::GetNotificationsByFilter(const sptr<NotificationBundleOption> &bundleOption,
+    const sptr<NotificationQueryFilter> &filter, std::vector<sptr<Notification>> &notifications)
+{
+    ANS_LOGD("called");
+    if (!AccessTokenHelper::VerifyNativeToken(IPCSkeleton::GetCallingTokenID())) {
+        ANS_LOGE("Caller is not a native process.");
+        return ERR_ANS_INNER_NON_SYSTEM_APP;
+    }
+
+    if (!AccessTokenHelper::CheckPermission(OHOS_PERMISSION_NOTIFICATION_CONTROLLER)) {
+        ANS_LOGE("AccessTokenHelper::CheckPermission failed.");
+        return ERR_ANS_INNER_PERMISSION_DENIED;
+    }
+
+    if (bundleOption == nullptr || filter == nullptr ||
+        bundleOption->GetBundleName().empty() || bundleOption->GetUid() <= 0) {
+        ANS_LOGE("Invalid bundle option or query filter.");
+        return ERR_ANS_INNER_INVALID_PARAM;
+    }
+
+    std::string bundleName = bundleOption->GetBundleName();
+    int32_t uid = bundleOption->GetUid();
+    std::string groupName = filter->GetGroupName();
+    auto submitResult = notificationSvrQueue_.SyncSubmit([&]() {
+        ANS_LOGD("called");
+        notifications.clear();
+        for (const auto &record : notificationList_) {
+            if (record->request == nullptr || record->notification == nullptr ||
+                record->bundleOption == nullptr || record->notification->request_ == nullptr) {
+                continue;
+            }
+            if (IsTransientLiveView(record)) {
+                continue;
+            }
+            if ((record->bundleOption->GetBundleName() != bundleName) ||
+                (record->bundleOption->GetUid() != uid)) {
+                continue;
+            }
+            if (!groupName.empty() && (record->request->GetGroupName() != groupName)) {
+                continue;
+            }
+            notifications.push_back(record->notification);
+        }
+    });
+    ANS_COND_DO_ERR(submitResult != ERR_OK, return submitResult, "Get notifications by filter.");
+    return ERR_OK;
+}
+
 ErrCode AdvancedNotificationService::GetActiveNotificationByFilter(
     const sptr<NotificationBundleOption> &bundleOption, int32_t notificationId, const std::string &label,
     int32_t userId, const std::vector<std::string> &extraInfoKeys, sptr<NotificationRequest> &request)
