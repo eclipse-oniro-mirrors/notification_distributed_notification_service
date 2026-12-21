@@ -28,19 +28,24 @@ struct ProcessInfo {
     int32_t uid {-1};
     int32_t pid {-1};
     std::string processName;
+    /** Clone/instance index when appmgr reports one; -1 when not applicable. */
+    int32_t appIndex {-1};
+    /** AppExecFwk::ProcessType of the process: NORMAL=0, EXTENSION=1; -1 when unknown. */
+    int32_t processType {0};
 };
 
 /**
  * @brief The ability or extension whose hosting process is wanted.
  *
  * The element names it; uid selects the application instance (a clone owns another uid than the main
- * application). An empty moduleName matches any module.
+ * application). An empty moduleName matches any module. appIndex selects a clone/instance when known.
  */
 struct ElementTarget {
     std::string bundleName;
     std::string moduleName;
     std::string abilityName;
     int32_t uid {-1};
+    int32_t appIndex {-1};
 };
 
 /**

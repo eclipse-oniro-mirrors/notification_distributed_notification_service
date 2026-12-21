@@ -77,6 +77,8 @@ HWTEST_F(RunAssuranceLeaseTest, Acquire_RecordsBeforeItReports, Function | Small
     EXPECT_EQ(store->records_[0].uid, UID);
     ASSERT_EQ(report->starts.size(), 1u);
     EXPECT_EQ(report->starts[0], std::make_pair(UID, PID));
+    ASSERT_EQ(report->startInfos.size(), 1u);
+    EXPECT_EQ(report->startInfos[0].processType, 0);
     EXPECT_EQ(marks->PersistedCount(), 1u);
 }
 
@@ -134,7 +136,7 @@ HWTEST_F(RunAssuranceLeaseTest, Shutdown_GivesBackEverything_KeepsRecords, Funct
     ASSERT_EQ(marks->PersistedCount(), 1u);
     marks->Shutdown();
     rt->Drain();
-    EXPECT_EQ(report->stops.size(), 1u);
+    ASSERT_EQ(report->stops.size(), 1u);
     EXPECT_EQ(marks->PersistedCount(), 0u);  // in memory: gone
     ASSERT_EQ(store->records_.size(), 1u);   // on disk: kept for the next start
     EXPECT_EQ(store->records_[0].pid, PID);

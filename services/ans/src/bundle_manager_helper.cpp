@@ -394,6 +394,25 @@ int32_t __attribute__((weak)) BundleManagerHelper::GetAppIndexByUid(const int32_
     return appIndex;
 }
 
+bool __attribute__((weak)) BundleManagerHelper::QueryAbilityInfosV9(const AAFwk::Want& want, int32_t flags,
+    int32_t userId, std::vector<AppExecFwk::AbilityInfo>& abilityInfos)
+{
+    std::lock_guard<ffrt::mutex> lock(connectionMutex_);
+    Connect();
+    if (nullptr == bundleMgr_) {
+        ANS_LOGE("QueryAbilityInfosV9 failed, bundle manager is not connected.");
+        return false;
+    }
+    std::string identity = IPCSkeleton::ResetCallingIdentity();
+    ErrCode ret = bundleMgr_->QueryAbilityInfosV9(want, flags, userId, abilityInfos);
+    IPCSkeleton::SetCallingIdentity(identity);
+    if (ret != ERR_OK) {
+        ANS_LOGE("QueryAbilityInfosV9 failed, ret = %{public}d", ret);
+        return false;
+    }
+    return true;
+}
+
 int32_t __attribute__((weak)) BundleManagerHelper::GetDefaultUidByBundleName(
     const std::string &bundle, const int32_t userId, const int32_t appIndex)
 {

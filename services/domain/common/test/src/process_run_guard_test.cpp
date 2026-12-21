@@ -97,6 +97,10 @@ HWTEST_F(ProcessRunGuardTest, Hold_UnknownPid_QueriesThenMarks, Function | Small
     EXPECT_EQ(guard->QueryCount(), 1u);
     ASSERT_EQ(report->starts.size(), 1u);
     EXPECT_EQ(report->starts[0], std::make_pair(UID, PID));
+    ASSERT_EQ(report->startInfos.size(), 1u);
+    EXPECT_EQ(report->startInfos[0].uid, UID);
+    EXPECT_EQ(report->startInfos[0].pid, PID);
+    EXPECT_EQ(report->startInfos[0].processType, 0);
 }
 
 /**
@@ -137,8 +141,8 @@ HWTEST_F(ProcessRunGuardTest, Hold_SharesAHeldLease_NoSecondReport, Function | S
 
 /**
  * @tc.name: Hold_AfterExpiry_MarksAgain
- * @tc.desc: The lease expired while the connection stayed: the next hold re-marks with the pid it
- *           already knows (no query).
+ * @tc.desc: The lease expired while the connection stayed: the next hold resolves the process again
+ *           and re-marks it with the current pid.
  * @tc.type: FUNC
  * @tc.require: issue
  */
@@ -153,7 +157,7 @@ HWTEST_F(ProcessRunGuardTest, Hold_AfterExpiry_MarksAgain, Function | SmallTest 
     LeaseHandle b = Hold(outcomes);
     ASSERT_NE(b, nullptr);
     EXPECT_TRUE(outcomes[1]);
-    EXPECT_EQ(guard->QueryCount(), 1u);
+    EXPECT_EQ(guard->QueryCount(), 2u);
     EXPECT_EQ(report->starts.size(), 2u);
 }
 
@@ -230,7 +234,7 @@ HWTEST_F(ProcessRunGuardTest, Shutdown_ForwardsToTheMarks, Function | SmallTest 
 /**
  * @tc.name: KnownCache_StaysBoundedAndKeepsLeasedProcesses
  * @tc.desc: Beyond the soft cap idle cache entries are evicted; the entry of a process with a live
- *           lease survives, so its pid is still reused without another query.
+ *           lease survives until the lease ends.
  * @tc.type: FUNC
  * @tc.require: issue
  */
@@ -250,13 +254,7 @@ HWTEST_F(ProcessRunGuardTest, KnownCache_StaysBoundedAndKeepsLeasedProcesses, Fu
         rt->Elapse(1000);  // release the one-shot mark so its cache entry becomes evictable
     }
     EXPECT_LE(guard->KnownCount(), cap);
-
-    query->processes_ = {TARGET};
-    size_t queries = guard->QueryCount();
-    LeaseHandle second = Hold(outcomes);
-    ASSERT_NE(second, nullptr);
-    EXPECT_EQ(guard->QueryCount(), queries);
-    guard->Release(second);
+    EXPECT_TRUE(guard->HasLiveLease(PROCESS));
     guard->Release(first);
 }
 
@@ -280,6 +278,127 @@ HWTEST_F(ProcessRunGuardTest, Hold_SeveralProcessesOfOneUid_ResolvesByAbility, F
     ASSERT_EQ(query->abilityQueries.size(), 1u);
     EXPECT_TRUE(query->extensionQueries.empty());
     guard->Release(h);
+}
+
+/**
+ * @tc.name: Hold_AbilityPidWinsOverOnlyAppmgrProcess
+ * @tc.desc: Even when appmgr lists exactly one process for the uid, the pid of the ability's own record
+ *           is authoritative: never keep alive a different process of the same application.
+ * @tc.type: FUNC
+ * @tc.require: issue
+ */
+HWTEST_F(ProcessRunGuardTest, Hold_AbilityPidWinsOverOnlyAppmgrProcess, Function | SmallTest | Level1)
+{
+    constexpr int32_t ABILITY_PID = 7777;
+    query->processes_ = {TARGET};
+    query->abilities_ = {Record {"EntryAbility", UID, ABILITY_PID, "com.example.app:ability"}};
+    std::vector<bool> outcomes;
+    LeaseHandle h = Hold(outcomes);
+    ASSERT_NE(h, nullptr);
+    EXPECT_TRUE(outcomes[0]);
+    ASSERT_EQ(report->starts.size(), 1u);
+    EXPECT_EQ(report->starts[0], std::make_pair(UID, ABILITY_PID));
+    ASSERT_EQ(report->startInfos.size(), 1u);
+    EXPECT_EQ(report->startInfos[0].processType, 0);
+    EXPECT_EQ(query->abilityQueries.size(), 1u);
+    EXPECT_TRUE(query->queries.empty());
+    guard->Release(h);
+}
+
+/**
+ * @tc.name: Hold_UniqueProcessFallbackWhenAbilityManagerEmpty
+ * @tc.desc: When the ability manager has no record, a single process of the uid is still used.
+ * @tc.type: FUNC
+ * @tc.require: issue
+ */
+HWTEST_F(ProcessRunGuardTest, Hold_UniqueProcessFallbackWhenAbilityManagerEmpty, Function | SmallTest | Level1)
+{
+    query->processes_ = {TARGET};
+    query->abilities_ = {};
+    std::vector<bool> outcomes;
+    LeaseHandle h = Hold(outcomes);
+    ASSERT_NE(h, nullptr);
+    EXPECT_TRUE(outcomes[0]);
+    ASSERT_EQ(report->starts.size(), 1u);
+    EXPECT_EQ(report->starts[0], std::make_pair(UID, PID));
+    EXPECT_EQ(query->abilityQueries.size(), 1u);
+    EXPECT_EQ(query->queries.size(), 1u);
+    guard->Release(h);
+}
+
+/**
+ * @tc.name: Hold_AmbiguousProcessesWithoutAbility_DoesNotMark
+ * @tc.desc: Multiple processes of one uid and no ability record must not guess a pid.
+ * @tc.type: FUNC
+ * @tc.require: issue
+ */
+HWTEST_F(ProcessRunGuardTest, Hold_AmbiguousProcessesWithoutAbility_DoesNotMark, Function | SmallTest | Level1)
+{
+    query->processes_ = SEVERAL_PROCESSES;
+    query->abilities_ = {};
+    query->extensions_ = {};
+    std::vector<bool> outcomes;
+    LeaseHandle h = Hold(outcomes);
+    EXPECT_EQ(h, nullptr);
+    ASSERT_EQ(outcomes.size(), 1u);
+    EXPECT_FALSE(outcomes[0]);
+    EXPECT_EQ(report->starts.size(), 0u);
+    EXPECT_EQ(query->abilityQueries.size(), 1u);
+    EXPECT_EQ(query->queries.size(), 1u);
+    EXPECT_EQ(query->extensionQueries.size(), 1u);
+}
+
+/**
+ * @tc.name: Hold_AppIndexSelectsMatchingAbility
+ * @tc.desc: When the same ability name exists for several app indexes, the requested index decides.
+ * @tc.type: FUNC
+ * @tc.require: issue
+ */
+HWTEST_F(ProcessRunGuardTest, Hold_AppIndexSelectsMatchingAbility, Function | SmallTest | Level1)
+{
+    query->processes_ = SEVERAL_PROCESSES;
+    query->abilities_ = {Record {"EntryAbility", UID, MAIN_PID, "com.example.app", 0},
+        Record {"EntryAbility", UID, REMOTE_PID, "com.example.app:remote", 1}};
+    ProcessRunGuard::Process indexed {UID, 100, "com.example.app", "entry", "EntryAbility", 1};
+    std::vector<bool> outcomes;
+    LeaseHandle h = HoldFor(indexed, outcomes);
+    ASSERT_NE(h, nullptr);
+    EXPECT_TRUE(outcomes[0]);
+    ASSERT_EQ(report->starts.size(), 1u);
+    EXPECT_EQ(report->starts[0], std::make_pair(UID, REMOTE_PID));
+    guard->Release(h);
+}
+
+/**
+ * @tc.name: Hold_StaleLeaseOnOldPid_ReleasesOldAndMarksNew
+ * @tc.desc: The ability's process changed while its old lease was still held: the old mark is given
+ *           back and the new pid is marked instead of continuing with the stale pid.
+ * @tc.type: FUNC
+ * @tc.require: issue
+ */
+HWTEST_F(ProcessRunGuardTest, Hold_StaleLeaseOnOldPid_ReleasesOldAndMarksNew, Function | SmallTest | Level1)
+{
+    constexpr int32_t NEW_PID = 5432;
+    query->abilities_ = {Record {"EntryAbility", UID, PID, "com.example.app"}};
+    std::vector<bool> outcomes;
+    LeaseHandle a = Hold(outcomes);
+    ASSERT_NE(a, nullptr);
+    ASSERT_EQ(report->starts.size(), 1u);
+    EXPECT_EQ(report->starts[0], std::make_pair(UID, PID));
+
+    query->abilities_ = {Record {"EntryAbility", UID, NEW_PID, "com.example.app"}};
+    LeaseHandle b = Hold(outcomes);
+    rt->Drain();
+    ASSERT_NE(b, nullptr);
+    EXPECT_TRUE(outcomes[1]);
+    ASSERT_EQ(report->stops.size(), 1u);
+    EXPECT_EQ(report->stops[0], std::make_pair(UID, PID));
+    ASSERT_EQ(report->starts.size(), 2u);
+    EXPECT_EQ(report->starts[1], std::make_pair(UID, NEW_PID));
+    ASSERT_EQ(store->records_.size(), 1u);
+    EXPECT_EQ(store->records_[0].pid, NEW_PID);
+    guard->Release(a);
+    guard->Release(b);
 }
 
 /**
@@ -336,6 +455,24 @@ HWTEST_F(ProcessRunGuardTest, Hold_ExtensionTarget_ResolvesByExtension, Function
     EXPECT_TRUE(outcomes[0]);
     ASSERT_EQ(report->starts.size(), 1u);
     EXPECT_EQ(report->starts[0], std::make_pair(UID, REMOTE_PID));
+    guard->Release(h);
+}
+
+/**
+ * @tc.name: Hold_ExtensionProcessTypeReported
+ * @tc.desc: An extension target reports processType EXTENSION (1) with the run-assurance event.
+ * @tc.type: FUNC
+ * @tc.require: issue
+ */
+HWTEST_F(ProcessRunGuardTest, Hold_ExtensionProcessTypeReported, Function | SmallTest | Level1)
+{
+    query->processes_ = {};
+    query->extensions_ = {Record {"ReplyExtension", UID, REMOTE_PID, "com.example.app:form"}};
+    std::vector<bool> outcomes;
+    LeaseHandle h = HoldFor(Ability("ReplyExtension"), outcomes);
+    ASSERT_NE(h, nullptr);
+    ASSERT_EQ(report->startInfos.size(), 1u);
+    EXPECT_EQ(report->startInfos[0].processType, 1);
     guard->Release(h);
 }
 

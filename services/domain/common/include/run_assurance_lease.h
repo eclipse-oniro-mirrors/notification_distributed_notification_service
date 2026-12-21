@@ -61,6 +61,8 @@ public:
         int32_t userId {-1};
         std::string bundleName;
         std::string processName;
+        /** AppExecFwk::ProcessType value, used by resource schedule config filtering. */
+        int32_t processType {0};
     };
 
     struct Deps {

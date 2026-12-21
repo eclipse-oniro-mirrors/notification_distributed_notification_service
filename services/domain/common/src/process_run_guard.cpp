@@ -28,7 +28,7 @@ ProcessRunGuard::ProcessRunGuard(Deps deps, Config config) : deps_(std::move(dep
 std::string ProcessRunGuard::MakeCacheKey(const Process& process)
 {
     return "ability|" + std::to_string(process.uid) + "|" + process.bundleName + "|" + process.moduleName + "|" +
-        process.abilityName;
+        process.abilityName + "|" + std::to_string(process.appIndex);
 }
 
 std::string ProcessRunGuard::MakeLeaseKey(int32_t uid, const std::string& processName)
@@ -50,15 +50,12 @@ bool ProcessRunGuard::IsHeld(const LeaseHandle& handle) const
 
 void ProcessRunGuard::Hold(const Process& process, int64_t idleTtlMs, Held done)
 {
+    // Always resolve the current pid for this Call: the process may have been replaced since the
+    // last operation, and a stale pid would mark the wrong process in resource schedule.
     std::string cacheKey = MakeCacheKey(process);
-    auto it = known_.find(cacheKey);
-    if (it != known_.end() && it->second.pid > 0) {
-        AcquireLease(it->second, idleTtlMs, std::move(done));
-        return;
-    }
     std::weak_ptr<ProcessRunGuard> weak = shared_from_this();
     QueryProcess(process, [weak, process, cacheKey, idleTtlMs, done = std::move(done)](int32_t pid,
-        const std::string& processName) {
+        const std::string& processName, int32_t processType) {
         std::shared_ptr<ProcessRunGuard> self = weak.lock();
         if (!self) {
             return;
@@ -70,7 +67,7 @@ void ProcessRunGuard::Hold(const Process& process, int64_t idleTtlMs, Held done)
             done(nullptr, false);
             return;
         }
-        Known known {process.uid, process.userId, pid, process.bundleName, processName};
+        Known known {process.uid, process.userId, pid, process.bundleName, processName, processType};
         self->RememberProcess(cacheKey, known);
         self->AcquireLease(known, idleTtlMs, done);
     });
@@ -120,7 +117,7 @@ void ProcessRunGuard::AcquireLease(const Known& known, int64_t idleTtlMs, Held d
     // many abilities of it are being talked to.
     auto open = [runAssurance = deps_.runAssurance, known]() {
         return runAssurance->Open(RunAssuranceLease::Target {known.uid, known.pid, known.userId,
-            known.bundleName, known.processName});
+            known.bundleName, known.processName, known.processType});
     };
     if (live && leasePid == known.pid) {
         // Still held for this very pid: only a reference, nothing is reported.
@@ -188,7 +185,7 @@ void ProcessRunGuard::Shutdown()
 }
 
 void ProcessRunGuard::QueryProcess(const Process& process,
-    std::function<void(int32_t pid, const std::string& processName)> done)
+    std::function<void(int32_t pid, const std::string& processName, int32_t processType)> done)
 {
     std::shared_ptr<Infra::IProcessQueryAdapter> query = deps_.processQuery;
     auto found = std::make_shared<Infra::ProcessInfo>();
@@ -197,33 +194,69 @@ void ProcessRunGuard::QueryProcess(const Process& process,
         config_.queryRetryIntervalMs);
     std::weak_ptr<ProcessRunGuard> weak = shared_from_this();
     deps_.retrier->Start("queryProcess", [query, process, found]() -> int32_t {
-        std::vector<Infra::ProcessInfo> processes;
-        ErrCode err = query->QueryRunningProcesses(process.bundleName, process.userId, processes);
-        if (err != ERR_OK) {
-            return err;
-        }
-        // Cheapest first: an application that runs a single process is identified by its uid alone,
-        // a clone included (a clone owns a uid of its own).
-        *found = FindUniqueProcess(processes, process.uid);
-        if (found->pid > 0) {
+        // The ability being called is the authoritative identity: ask ability manager first, so a
+        // multi-process application is resolved to the ability's own process rather than a process
+        // that merely shares its uid.
+        Infra::ElementTarget target {process.bundleName, process.moduleName, process.abilityName, process.uid,
+            process.appIndex};
+        ErrCode abilityErr = query->QueryAbilityProcess(target, *found);
+        if (abilityErr == ERR_OK && found->pid > 0 && found->uid == process.uid) {
+            ANS_LOGI("resolved pid %{public}d of uid %{public}d for %{public}s/%{public}s by ability",
+                found->pid, found->uid, process.bundleName.c_str(), process.abilityName.c_str());
             return ERR_OK;
         }
-        // The uid owns no process in the list, or several: the ability manager names the process of
-        // exactly this ability of this uid.
-        Infra::ElementTarget target {process.bundleName, process.moduleName, process.abilityName, process.uid};
-        err = query->QueryAbilityProcess(target, *found);
-        if (err != ERR_OK) {
-            return err;
+        if (abilityErr != ERR_OK) {
+            ANS_LOGW("ability process query failed %{public}d for %{public}s/%{public}s, trying appmgr",
+                abilityErr, process.bundleName.c_str(), process.abilityName.c_str());
+        } else {
+            ANS_LOGW("ability %{public}s/%{public}s of uid %{public}d not found by ability manager, trying appmgr",
+                process.bundleName.c_str(), process.abilityName.c_str(), process.uid);
         }
-        if (found->pid <= 0 || found->uid != process.uid) {
-            err = query->QueryExtensionProcess(target, *found);
-            if (err != ERR_OK) {
-                return err;
+
+        ErrCode runningErr = ERR_OK;
+        std::vector<Infra::ProcessInfo> processes;
+        runningErr = query->QueryRunningProcesses(process.bundleName, process.userId, processes);
+        if (runningErr == ERR_OK) {
+            // Cheapest fallback: an application that runs a single process is identified by its uid alone,
+            // a clone included (a clone owns a uid of its own).
+            *found = FindUniqueProcess(processes, process.uid, process.appIndex);
+            if (found->pid > 0) {
+                ANS_LOGI("resolved pid %{public}d of uid %{public}d for %{public}s/%{public}s by unique process",
+                    found->pid, found->uid, process.bundleName.c_str(), process.abilityName.c_str());
+                return ERR_OK;
             }
+            if (processes.size() > 1) {
+                ANS_LOGW("ability %{public}s/%{public}s of uid %{public}d has %{public}zu processes, "
+                    "cannot select by uid alone", process.bundleName.c_str(), process.abilityName.c_str(),
+                    process.uid, processes.size());
+            }
+        } else {
+            ANS_LOGW("running process query failed %{public}d for %{public}s, trying extension query",
+                runningErr, process.bundleName.c_str());
+        }
+
+        ErrCode extensionErr = query->QueryExtensionProcess(target, *found);
+        if (extensionErr == ERR_OK && found->pid > 0 && found->uid == process.uid) {
+            ANS_LOGI("resolved pid %{public}d of uid %{public}d for %{public}s/%{public}s by extension",
+                found->pid, found->uid, process.bundleName.c_str(), process.abilityName.c_str());
+            return ERR_OK;
+        }
+        if (extensionErr != ERR_OK) {
+            ANS_LOGW("extension process query failed %{public}d for %{public}s/%{public}s",
+                extensionErr, process.bundleName.c_str(), process.abilityName.c_str());
         }
         if (found->uid != process.uid) {
             // The answer belongs to another application instance: not this target.
             *found = Infra::ProcessInfo {process.uid, -1, ""};
+        }
+        if (found->pid <= 0 && abilityErr != ERR_OK) {
+            return abilityErr;
+        }
+        if (found->pid <= 0 && runningErr != ERR_OK) {
+            return runningErr;
+        }
+        if (found->pid <= 0 && extensionErr != ERR_OK) {
+            return extensionErr;
         }
         return ERR_OK;
     }, [weak, done, found](int32_t err) {
@@ -232,7 +265,8 @@ void ProcessRunGuard::QueryProcess(const Process& process,
                 ANS_LOGW("process query failed %{public}d, continue without pid", err);
             }
             bool foundRunning = err == Retrier::OK && found->pid > 0;
-            done(foundRunning ? found->pid : -1, foundRunning ? found->processName : "");
+            done(foundRunning ? found->pid : -1, foundRunning ? found->processName : "",
+                foundRunning ? found->processType : -1);
         }
     }, std::move(intervals), [](int32_t r) { return r != Retrier::OK; });
 }

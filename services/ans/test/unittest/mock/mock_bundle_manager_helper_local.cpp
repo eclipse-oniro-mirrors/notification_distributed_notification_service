@@ -249,6 +249,12 @@ bool BundleManagerHelper::CheckCurrentUserIdApp(const std::string &bundleName, c
     return true;
 }
 
+bool BundleManagerHelper::QueryAbilityInfosV9(const AAFwk::Want& want, int32_t flags, int32_t userId,
+    std::vector<AppExecFwk::AbilityInfo>& abilityInfos)
+{
+    return false;
+}
+
 bool BundleManagerHelper::IsAncoApp(const std::string &bundleName, int32_t uid)
 {
     return g_isAncoApp;

@@ -37,6 +37,11 @@ namespace {
 constexpr int64_t INVALID_CONNECTION_ID = -1;
 /** The only message code the Callee stub accepts. */
 constexpr uint32_t CALLEE_MESSAGE_CODE = 1;
+/**
+ * Binder BR_DEAD_REPLY, reported by the binder invoker when the peer process is gone. It is not an
+ * IpcStatusCode value, so the generic IPC error enumeration does not name it.
+ */
+constexpr int32_t IPC_ERR_SERVICE_DIED = 29189;
 
 struct CallConnectionRecord {
     sptr<AAFwk::IAbilityConnection> object;
@@ -274,7 +279,8 @@ private:
         // The message never reached the callee (dead handle or undeliverable transaction), which is
         // what makes "reconnect once and resend" safe.
         if (result == ERR_DEAD_OBJECT || result == IPC_PROXY_DEAD_OBJECT_ERR || result == IPC_INVOKER_CONNECT_ERR ||
-            result == IPC_INVOKER_TRANSLATE_ERR || result == IPC_INVOKER_WRITE_TRANS_ERR) {
+            result == IPC_INVOKER_TRANSLATE_ERR || result == IPC_INVOKER_WRITE_TRANS_ERR ||
+            result == IPC_ERR_SERVICE_DIED) {
             return CallSendStatus::REMOTE_DEAD;
         }
         return CallSendStatus::FAILED;

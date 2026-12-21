@@ -353,10 +353,17 @@ void AppOperationRunner::OnConnectionDead(int64_t requestId, int64_t connectionE
     // The process is gone: give this operation's "start using" reference back (ARCH-DEC-040).
     runGuard_->Invalidate(MakeProcess(op->request.target), op->runAssuranceLease);
     op->runAssuranceLease = nullptr;
-    if (op->resultChannel != nullptr) {
-        // Dispatched: the request is in the application and its report will never come.
+    if (op->state == OperationState::WAIT_RESULT) {
+        // Dispatched and confirmed by SendRequest: the request is in the application and its report
+        // will never come.
         FinishOperation(op, failure == PoolFailure::TIMEOUT ? AppOperationResult::TIMEOUT : AppOperationResult::FAILED);
         return;
+    }
+    // Still CONNECTING: DispatchMessage may have built a result channel, but SendRequest has not
+    // reported SENT yet. Nothing provably entered the application, so the request may retry.
+    if (op->resultChannel != nullptr) {
+        op->resultChannel->Invalidate();
+        op->resultChannel = nullptr;
     }
     if (op->remainingRetries > 0) {
         // Never dispatched: a request that provably did not enter the application may try again.
@@ -528,7 +535,7 @@ std::string AppOperationRunner::MakeConnectionKey(const AppOperationTarget& targ
 ProcessRunGuard::Process AppOperationRunner::MakeProcess(const AppOperationTarget& target)
 {
     return ProcessRunGuard::Process {target.uid, target.userId, target.bundleName, target.moduleName,
-        target.abilityName};
+        target.abilityName, target.appIndex};
 }
 
 void AppOperationRunner::Shutdown()

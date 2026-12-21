@@ -34,11 +34,15 @@ namespace OHOS::Notification::Domain {
  * @brief The only process this uid owns in the list; its pid is -1 when the uid owns none or several
  *        (OPEN-023). One application may run several processes, all with the same uid.
  */
-inline Infra::ProcessInfo FindUniqueProcess(const std::vector<Infra::ProcessInfo>& processes, int32_t uid)
+inline Infra::ProcessInfo FindUniqueProcess(const std::vector<Infra::ProcessInfo>& processes, int32_t uid,
+    int32_t appIndex = -1)
 {
     const Infra::ProcessInfo* match = nullptr;
     for (const Infra::ProcessInfo& process : processes) {
         if (process.uid != uid || process.pid <= 0) {
+            continue;
+        }
+        if (appIndex >= 0 && process.appIndex >= 0 && process.appIndex != appIndex) {
             continue;
         }
         if (match != nullptr) {
@@ -88,6 +92,7 @@ public:
         std::string bundleName;
         std::string moduleName;
         std::string abilityName;
+        int32_t appIndex {-1};
     };
 
     struct Deps {
@@ -153,6 +158,7 @@ private:
         std::string bundleName;
         /** @brief Runtime name of the process: the lease key, shared by every ability running in it. */
         std::string processName;
+        int32_t processType {0};
     };
 
     /** @brief One entry per ability: the process is unknown until it has been looked up at least once. */
@@ -161,7 +167,8 @@ private:
     static std::string MakeLeaseKey(int32_t uid, const std::string& processName);
 
     /** @brief Looks the ability's process up; done gets pid -1 when it does not run. */
-    void QueryProcess(const Process& process, std::function<void(int32_t pid, const std::string& processName)> done);
+    void QueryProcess(const Process& process,
+        std::function<void(int32_t pid, const std::string& processName, int32_t processType)> done);
     void AcquireLease(const Known& known, int64_t idleTtlMs, Held done);
     /** @brief Remembers the process and evicts idle entries once the cache reaches its soft cap. */
     void RememberProcess(const std::string& cacheKey, const Known& known);

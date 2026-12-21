@@ -47,7 +47,8 @@ public:
         }
         // Rule one, "record before borrow": the mark is persisted before it is reported.
         owner_->live_.insert({target_.uid, target_.pid});
-        owner_->AddPersistedRecord(LeaseRecord {target_.uid, target_.pid, target_.bundleName, target_.userId});
+        owner_->AddPersistedRecord(
+            LeaseRecord {target_.uid, target_.pid, target_.bundleName, target_.userId, target_.processType});
         std::shared_ptr<ILeaseStore> store = owner_->deps_.store;
         std::shared_ptr<DeadlineTable> deadlines = owner_->deps_.deadlines;
         std::vector<LeaseRecord> snapshot = owner_->persistedRecords_;
@@ -69,7 +70,7 @@ public:
         // Best effort: submit "stop using", then drop the record. A submission lost while the
         // service stayed up leaves a stale mark reported again by the next startup reconciliation.
         std::shared_ptr<Infra::IScheduleReportAdapter> reporter = owner_->deps_.report;
-        Infra::SaControlAppInfo info {target_.uid, target_.pid};
+        Infra::SaControlAppInfo info {target_.uid, target_.pid, -1, target_.processType};
         std::weak_ptr<RunAssuranceLease> weak = owner_;
         Target target = target_;
         owner_->deps_.ioQueue->Post([reporter, info, weak, target, done]() {
@@ -154,7 +155,7 @@ void RunAssuranceLease::Shutdown()
                     record.uid, record.pid);
                 continue;
             }
-            Infra::SaControlAppInfo info {record.uid, record.pid};
+            Infra::SaControlAppInfo info {record.uid, record.pid, -1, record.processType};
             reporter->ReportSaControlApp(Infra::SaControlAppStatus::STOP, info);
             kept.push_back(record);
         }
@@ -213,7 +214,7 @@ void RunAssuranceLease::OnRecordPersisted(const Target& target, std::function<vo
     }
     // Best effort: submit "start using" and take the mark; the record stays until Release().
     std::shared_ptr<Infra::IScheduleReportAdapter> reporter = deps_.report;
-    Infra::SaControlAppInfo info {target.uid, target.pid};
+    Infra::SaControlAppInfo info {target.uid, target.pid, -1, target.processType};
     deps_.ioQueue->Post([reporter, info]() {
         reporter->ReportSaControlApp(Infra::SaControlAppStatus::START, info);
     });
@@ -287,7 +288,7 @@ void RunAssuranceLease::OnReconcileQueried(const LeaseRecord& record, int32_t er
         return;
     }
     std::shared_ptr<Infra::IScheduleReportAdapter> reporter = deps_.report;
-    Infra::SaControlAppInfo info {record.uid, record.pid};
+    Infra::SaControlAppInfo info {record.uid, record.pid, -1, record.processType};
     deps_.ioQueue->Post([reporter, info]() {
         reporter->ReportSaControlApp(Infra::SaControlAppStatus::STOP, info);
     });

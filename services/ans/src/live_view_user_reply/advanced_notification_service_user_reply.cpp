@@ -21,12 +21,14 @@
 #include <functional>
 #include <memory>
 #include <string>
+#include <vector>
 
 #include "access_token_helper.h"
 #include "ans_const_define.h"
 #include "ans_log_wrapper.h"
 #include "ans_permission_def.h"
 #include "ans_service_errors.h"
+#include "bundle_manager_helper.h"
 #include "ipc_skeleton.h"
 #include "notification_action_button.h"
 #include "notification_analytics_util.h"
@@ -36,6 +38,7 @@
 #include "user_reply_service.h"
 #include "want.h"
 #include "want_agent.h"
+#include "want_agent_helper.h"
 
 namespace OHOS {
 namespace Notification {
@@ -139,18 +142,66 @@ ErrCode AdvancedNotificationService::TriggerUserReply(const std::string& operati
     auto runOnRecordQueue = [this](std::function<void()> task) {
         return notificationSvrQueue_.SyncSubmit(task);
     };
-    // Resolving the want is a synchronous ability manager call (WantAgentClient ->
-    // GET_PENDING_REQUEST_WANT) on the IPC thread, never on the record queue, so a slow ability
-    // manager cannot stall it; only the button's ref-counted want agent leaves the queue.
+    // Resolving the want is a synchronous ability manager call on the IPC thread, never on the
+    // record queue, so a slow ability manager cannot stall it; only the button's ref-counted
+    // want agent leaves the queue. GetWantFromProxy reads the want stored in the PendingWant
+    // record itself and keeps working after an application upgrade removed the AMS-side record.
     auto wantResolver = [](const std::shared_ptr<NotificationActionButton>& button,
         std::shared_ptr<AAFwk::Want>& want) -> ErrCode {
         if (button == nullptr) {
             return ERR_ANS_INNER_INVALID_PARAM;
         }
         std::shared_ptr<AbilityRuntime::WantAgent::WantAgent> wantAgent = button->GetWantAgent();
-        if (wantAgent != nullptr && wantAgent->GetPendingWant() != nullptr) {
-            want = wantAgent->GetPendingWant()->GetWant(wantAgent->GetPendingWant()->GetTarget());
+        if (wantAgent != nullptr) {
+            want = AbilityRuntime::WantAgent::WantAgentHelper::GetWantFromProxy(wantAgent);
         }
+        return ERR_OK;
+    };
+    // A recovered live view may carry appIndex -1. The owner uid is authoritative, so the bundle
+    // manager can map it back to the real index (including a clone index).
+    auto appIndexResolver = [](int32_t uid) -> int32_t {
+        return BundleManagerHelper::GetInstance()->GetAppIndexByUid(uid);
+    };
+    // An implicit button want carries action/uri/entities/type but no abilityName. Resolve it only
+    // inside the notification owner bundle: the stored record, not the publisher-controlled want,
+    // decides which application may be started in the background.
+    auto targetResolver = [](const std::shared_ptr<AAFwk::Want>& want, const Domain::UserReplyRecord& record,
+        Domain::ResolvedTarget& target) -> ErrCode {
+        if (want == nullptr || record.request == nullptr || record.ownerBundleName.empty()) {
+            return ERR_ANS_INNER_DISTRIBUTED_OPERATION_FAILED;
+        }
+        AAFwk::Want queryWant = *want;
+        queryWant.SetElementName(record.ownerBundleName, "");
+        std::vector<AppExecFwk::AbilityInfo> abilityInfos;
+        int32_t flags = static_cast<int32_t>(AppExecFwk::GetAbilityInfoFlag::GET_ABILITY_INFO_DEFAULT);
+        int32_t userId = record.request->GetReceiverUserId();
+        if (!BundleManagerHelper::GetInstance()->QueryAbilityInfosV9(queryWant, flags, userId, abilityInfos)) {
+            ANS_LOGE("resolve implicit reply target failed, bundle %{public}s", record.ownerBundleName.c_str());
+            return ERR_ANS_INNER_DISTRIBUTED_OPERATION_FAILED;
+        }
+        std::vector<AppExecFwk::AbilityInfo> matches;
+        for (const auto& info : abilityInfos) {
+            if (info.bundleName != record.ownerBundleName || info.name.empty() || info.moduleName.empty() ||
+                info.type != AppExecFwk::AbilityType::PAGE) {
+                continue;
+            }
+            bool duplicated = std::any_of(matches.begin(), matches.end(), [&info](const auto& matched) {
+                return matched.bundleName == info.bundleName && matched.moduleName == info.moduleName &&
+                    matched.name == info.name;
+            });
+            if (!duplicated) {
+                matches.push_back(info);
+            }
+        }
+        if (matches.size() != 1) {
+            // Zero or ambiguous: never guess a background target.
+            ANS_LOGE("implicit reply target count %{public}zu, bundle %{public}s", matches.size(),
+                record.ownerBundleName.c_str());
+            return ERR_ANS_INNER_DISTRIBUTED_OPERATION_FAILED;
+        }
+        target.bundleName = matches.front().bundleName;
+        target.moduleName = matches.front().moduleName;
+        target.abilityName = matches.front().name;
         return ERR_OK;
     };
     sptr<IAnsOperationCallback> clientCallback = callback;
@@ -168,6 +219,7 @@ ErrCode AdvancedNotificationService::TriggerUserReply(const std::string& operati
     // connection is up, so no bundle manager query is made on the IPC thread.
     result = Domain::UserReplyService::Trigger(operationInfo,
         std::move(recordSource), std::move(wantResolver), std::move(runOnRecordQueue),
+        std::move(appIndexResolver), std::move(targetResolver),
         []() { return Domain::GetAppOperationRunner(); }, std::move(resultCallback));
     if (result != ERR_OK) {
         ReportReplyEvent(hashcode, result);

@@ -48,6 +48,13 @@ struct UserReplyRecord {
     int32_t ownerUid {-1};
 };
 
+/** @brief The target ability resolved from an implicit want (action/uri/entities/type). */
+struct ResolvedTarget {
+    std::string bundleName;
+    std::string moduleName;
+    std::string abilityName;
+};
+
 /**
  * @brief The live view user reply business.
  *
@@ -68,6 +75,18 @@ public:
         std::shared_ptr<AAFwk::Want>& want)>;
     /** @brief Runs SelectButton on the record owner's serial queue and waits for it. */
     using RecordQueueRunner = std::function<int32_t(std::function<void()>)>;
+    /**
+     * @brief Resolves the app index by the record owner uid. Called only when the stored request's
+     *        appIndex is invalid, for example after a live view recovered from an old database row.
+     */
+    using AppIndexResolver = std::function<int32_t(int32_t uid)>;
+    /**
+     * @brief Resolves an implicit want (action/uri/entities/type, no abilityName) to a target ability.
+     *        The query must be constrained to the notification owner bundle; the result is checked
+     *        again by the service before it is used.
+     */
+    using TargetResolver = std::function<ErrCode(const std::shared_ptr<AAFwk::Want>& want,
+        const UserReplyRecord& record, ResolvedTarget& target)>;
     /** @brief Supplies the shared runner, injectable so rules are testable without the holder. */
     using RunnerSource = std::function<std::shared_ptr<AppOperationRunner>()>;
     /** @brief Final result handed to the facade. */
@@ -78,16 +97,18 @@ public:
      * arrives through callback. Only SelectButton runs on the record queue, the rest on the caller.
      */
     static ErrCode Trigger(const sptr<NotificationOperationInfo>& operationInfo, RecordSource recordSource,
-        WantResolver wantResolver, RecordQueueRunner runOnRecordQueue, RunnerSource runnerSource,
-        ResultCallback callback);
+        WantResolver wantResolver, RecordQueueRunner runOnRecordQueue, AppIndexResolver appIndexResolver,
+        TargetResolver targetResolver, RunnerSource runnerSource, ResultCallback callback);
 
 private:
     /** @brief On the record queue, without IPC: validates the record and selects the button. */
     static ErrCode SelectButton(const sptr<NotificationOperationInfo>& operationInfo,
         const UserReplyRecord& record, AppOperationRequest& request,
         std::shared_ptr<NotificationActionButton>& button);
-    /** @brief On the IPC thread: validates the resolved want and names the target ability. */
-    static ErrCode ResolveTarget(const std::shared_ptr<AAFwk::Want>& want, AppOperationRequest& request);
+    /** @brief On the IPC thread: validates the want, resolves an implicit target when needed and
+     *         names the target ability. */
+    static ErrCode ResolveTarget(const std::shared_ptr<AAFwk::Want>& want, const UserReplyRecord& record,
+        AppOperationRequest& request, const TargetResolver& targetResolver);
     static ErrCode ToErrorCode(AppOperationResult result);
     static ErrCode ToSubmitErrorCode(AppOperationSubmitStatus status);
 };

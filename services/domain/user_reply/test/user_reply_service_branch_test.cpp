@@ -103,8 +103,15 @@ protected:
         bool recordFound {true};
         int32_t queueResult {ERR_OK};
         int32_t wantResolverResult {ERR_OK};
+        int32_t targetResolverResult {ERR_OK};
         int32_t recordSourceCalls {0};
         int32_t wantResolverCalls {0};
+        int32_t appIndexResolverCalls {0};
+        int32_t targetResolverCalls {0};
+        int32_t resolvedAppIndex {0};
+        std::string resolvedBundleName {BUNDLE};
+        std::string resolvedModuleName {"entry"};
+        std::string resolvedAbilityName {"EntryAbility"};
     };
 
     /**
@@ -149,9 +156,25 @@ protected:
             }
             return wiring.queueResult;
         };
+        auto appIndexResolver = [&wiring](int32_t uid) {
+            wiring.appIndexResolverCalls++;
+            return wiring.resolvedAppIndex;
+        };
+        auto targetResolver = [&wiring](const std::shared_ptr<AAFwk::Want>&, const UserReplyRecord&,
+            ResolvedTarget& target) -> ErrCode {
+            wiring.targetResolverCalls++;
+            if (wiring.targetResolverResult != ERR_OK) {
+                return static_cast<ErrCode>(wiring.targetResolverResult);
+            }
+            target.bundleName = wiring.resolvedBundleName;
+            target.moduleName = wiring.resolvedModuleName;
+            target.abilityName = wiring.resolvedAbilityName;
+            return static_cast<ErrCode>(ERR_OK);
+        };
         auto runnerSource = [this]() -> std::shared_ptr<AppOperationRunner> { return runner; };
         auto callback = [this](ErrCode code) { codes_.push_back(code); };
-        return UserReplyService::Trigger(operationInfo, recordSource, wantResolver, queue, runnerSource, callback);
+        return UserReplyService::Trigger(operationInfo, recordSource, wantResolver, queue, appIndexResolver,
+            targetResolver, runnerSource, callback);
     }
 
     /** @brief Lets the application report through the result proxy of the last dispatch. */
@@ -170,7 +193,7 @@ protected:
 
 /**
  * @tc.name: Trigger_IncompleteInput_401_001
- * @tc.desc: Every collaborator is mandatory: a null operation info, or any one of the seven
+ * @tc.desc: Every collaborator is mandatory: a null operation info, or any one of the nine
  *           callables missing, is a parameter error and nothing runs.
  * @tc.type: FUNC
  * @tc.require: issue
@@ -197,21 +220,30 @@ HWTEST_F(UserReplyServiceBranchTest, Trigger_IncompleteInput_401_001, Function |
         task();
         return static_cast<int32_t>(ERR_OK);
     };
+    auto appIndexResolver = [](int32_t) -> int32_t { return 0; };
+    auto targetResolver = [](const std::shared_ptr<AAFwk::Want>&, const UserReplyRecord&,
+        ResolvedTarget&) -> ErrCode {
+        return static_cast<ErrCode>(ERR_OK);
+    };
     auto runnerSource = [this]() -> std::shared_ptr<AppOperationRunner> { return runner; };
     auto callback = [](ErrCode) {};
 
-    EXPECT_EQ(UserReplyService::Trigger(nullptr, recordSource, wantResolver, queue, runnerSource, callback),
-        ERR_ANS_INNER_INVALID_PARAM);
-    EXPECT_EQ(UserReplyService::Trigger(info, nullptr, wantResolver, queue, runnerSource, callback),
-        ERR_ANS_INNER_INVALID_PARAM);
-    EXPECT_EQ(UserReplyService::Trigger(info, recordSource, nullptr, queue, runnerSource, callback),
-        ERR_ANS_INNER_INVALID_PARAM);
-    EXPECT_EQ(UserReplyService::Trigger(info, recordSource, wantResolver, nullptr, runnerSource, callback),
-        ERR_ANS_INNER_INVALID_PARAM);
-    EXPECT_EQ(UserReplyService::Trigger(info, recordSource, wantResolver, queue, nullptr, callback),
-        ERR_ANS_INNER_INVALID_PARAM);
-    EXPECT_EQ(UserReplyService::Trigger(info, recordSource, wantResolver, queue, runnerSource, nullptr),
-        ERR_ANS_INNER_INVALID_PARAM);
+    EXPECT_EQ(UserReplyService::Trigger(nullptr, recordSource, wantResolver, queue, appIndexResolver,
+        targetResolver, runnerSource, callback), ERR_ANS_INNER_INVALID_PARAM);
+    EXPECT_EQ(UserReplyService::Trigger(info, nullptr, wantResolver, queue, appIndexResolver, targetResolver,
+        runnerSource, callback), ERR_ANS_INNER_INVALID_PARAM);
+    EXPECT_EQ(UserReplyService::Trigger(info, recordSource, nullptr, queue, appIndexResolver, targetResolver,
+        runnerSource, callback), ERR_ANS_INNER_INVALID_PARAM);
+    EXPECT_EQ(UserReplyService::Trigger(info, recordSource, wantResolver, nullptr, appIndexResolver,
+        targetResolver, runnerSource, callback), ERR_ANS_INNER_INVALID_PARAM);
+    EXPECT_EQ(UserReplyService::Trigger(info, recordSource, wantResolver, queue, nullptr, targetResolver,
+        runnerSource, callback), ERR_ANS_INNER_INVALID_PARAM);
+    EXPECT_EQ(UserReplyService::Trigger(info, recordSource, wantResolver, queue, appIndexResolver, nullptr,
+        runnerSource, callback), ERR_ANS_INNER_INVALID_PARAM);
+    EXPECT_EQ(UserReplyService::Trigger(info, recordSource, wantResolver, queue, appIndexResolver,
+        targetResolver, nullptr, callback), ERR_ANS_INNER_INVALID_PARAM);
+    EXPECT_EQ(UserReplyService::Trigger(info, recordSource, wantResolver, queue, appIndexResolver,
+        targetResolver, runnerSource, nullptr), ERR_ANS_INNER_INVALID_PARAM);
     EXPECT_EQ(wiring.recordSourceCalls, 0);
     EXPECT_EQ(wiring.wantResolverCalls, 0);
 }
@@ -375,17 +407,61 @@ HWTEST_F(UserReplyServiceBranchTest, Trigger_WantTargetsAnotherDevice_1600010_00
 }
 
 /**
- * @tc.name: Trigger_WantRequestsForeground_1600010_001
- * @tc.desc: A reply runs in the background only: a want asking to bring the page to the
- *           foreground is refused.
+ * @tc.name: Trigger_WantRequestsForeground_StillBackgroundCall_001
+ * @tc.desc: The reply launch is a background call regardless of the button want's foreground flag;
+ *           the flag is not forwarded because the launch want is rebuilt from the target identity.
  * @tc.type: FUNC
  * @tc.require: issue
  */
-HWTEST_F(UserReplyServiceBranchTest, Trigger_WantRequestsForeground_1600010_001, Function | SmallTest | Level1)
+HWTEST_F(UserReplyServiceBranchTest, Trigger_WantRequestsForeground_StillBackgroundCall_001,
+    Function | SmallTest | Level1)
 {
+    CreateRunner();
     Wiring wiring;
     wiring.want->SetParam(AAFwk::Want::PARAM_RESV_CALL_TO_FOREGROUND, true);
+    EXPECT_EQ(Trigger(wiring), ERR_OK);
+    f->Drain();
+    ASSERT_EQ(f->call->starts.size(), 1u);
+    EXPECT_EQ(f->call->starts[0].target.bundleName, BUNDLE);
+    EXPECT_FALSE(f->call->starts[0].options.visible);
+}
+
+/**
+ * @tc.name: Trigger_WantBundleMismatch_1600010_001
+ * @tc.desc: An explicit want naming another bundle is refused before any start; the record owner is
+ *           the only application the reply may call.
+ * @tc.type: FUNC
+ * @tc.require: issue
+ */
+HWTEST_F(UserReplyServiceBranchTest, Trigger_WantBundleMismatch_1600010_001, Function | SmallTest | Level1)
+{
+    CreateRunner();
+    Wiring wiring;
+    wiring.want->SetElementName("", "com.other.app", "EntryAbility", "entry");
     EXPECT_EQ(Trigger(wiring), ERR_ANS_INNER_DISTRIBUTED_OPERATION_FAILED);
+    f->Drain();
+    EXPECT_EQ(f->call->StartCount(), 0u);
+    EXPECT_TRUE(codes_.empty());
+}
+
+/**
+ * @tc.name: Trigger_WantBundleMissing_UsesOwnerBundle_001
+ * @tc.desc: A want with an explicit ability but no bundle name uses the notification owner bundle.
+ * @tc.type: FUNC
+ * @tc.require: issue
+ */
+HWTEST_F(UserReplyServiceBranchTest, Trigger_WantBundleMissing_UsesOwnerBundle_001, Function | SmallTest | Level1)
+{
+    CreateRunner();
+    Wiring wiring;
+    wiring.want = std::make_shared<AAFwk::Want>();
+    wiring.want->SetElementName("", "", "EntryAbility", "entry");
+    ASSERT_TRUE(wiring.want->GetBundleNameRef().empty());
+    EXPECT_EQ(Trigger(wiring), ERR_OK);
+    f->Drain();
+    ASSERT_EQ(f->call->starts.size(), 1u);
+    EXPECT_EQ(f->call->starts[0].target.bundleName, BUNDLE);
+    EXPECT_EQ(f->call->starts[0].target.abilityName, "EntryAbility");
 }
 
 /**
@@ -456,6 +532,86 @@ HWTEST_F(UserReplyServiceBranchTest, Trigger_TargetCarriesRecordIdentity_001, Fu
     EXPECT_TRUE(options.promotePriority);
     EXPECT_FALSE(options.visible);
     EXPECT_EQ(f->call->starts[0].connectionId, f->call->createdConnections.back());
+}
+
+/**
+ * @tc.name: Trigger_AppIndexInvalid_ResolvedByOwnerUid_001
+ * @tc.desc: A recovered live view may carry appIndex -1; the owner uid resolves it to the real index
+ *           and the application is called with that index.
+ * @tc.type: FUNC
+ * @tc.require: issue
+ */
+HWTEST_F(UserReplyServiceBranchTest, Trigger_AppIndexInvalid_ResolvedByOwnerUid_001,
+    Function | SmallTest | Level1)
+{
+    CreateRunner();
+    Wiring wiring;
+    ASSERT_NE(wiring.request, nullptr);
+    wiring.request->SetAppIndex(-1);
+    wiring.resolvedAppIndex = 2;
+    EXPECT_EQ(Trigger(wiring), ERR_OK);
+    f->Drain();
+    EXPECT_EQ(wiring.appIndexResolverCalls, 1);
+    ASSERT_EQ(f->call->starts.size(), 1u);
+    EXPECT_EQ(f->call->starts[0].target.appIndex, 2);
+    int64_t conn = f->call->createdConnections[0];
+    f->call->SimulateConnect(conn, MakeRemote());
+    f->Drain();
+    AppReports(0);
+    ASSERT_FALSE(codes_.empty());
+    EXPECT_EQ(codes_.back(), ERR_OK);
+}
+
+/**
+ * @tc.name: Trigger_ImplicitWant_ResolvedAndValidated_001
+ * @tc.desc: A want with action/uri but no abilityName is resolved inside the owner bundle; the
+ *           resolved ability/module are used for the call and the original want is still the body.
+ * @tc.type: FUNC
+ * @tc.require: issue
+ */
+HWTEST_F(UserReplyServiceBranchTest, Trigger_ImplicitWant_ResolvedAndValidated_001,
+    Function | SmallTest | Level1)
+{
+    CreateRunner();
+    Wiring wiring;
+    wiring.want = std::make_shared<AAFwk::Want>();
+    wiring.want->SetAction("com.example.action.REPLY");
+    EXPECT_EQ(Trigger(wiring), ERR_OK);
+    f->Drain();
+    EXPECT_EQ(wiring.targetResolverCalls, 1);
+    ASSERT_EQ(f->call->starts.size(), 1u);
+    EXPECT_EQ(f->call->starts[0].target.abilityName, "EntryAbility");
+    EXPECT_EQ(f->call->starts[0].target.moduleName, "entry");
+    int64_t conn = f->call->createdConnections[0];
+    f->call->SimulateConnect(conn, MakeRemote());
+    f->Drain();
+    ASSERT_EQ(f->call->sends.size(), 1u);
+    auto body = std::static_pointer_cast<AAFwk::Want>(f->call->sends[0].body);
+    ASSERT_NE(body, nullptr);
+    EXPECT_EQ(body->GetAction(), "com.example.action.REPLY");
+    AppReports(0);
+    ASSERT_FALSE(codes_.empty());
+    EXPECT_EQ(codes_.back(), ERR_OK);
+}
+
+/**
+ * @tc.name: Trigger_ImplicitWant_TargetBundleMismatch_1600010_001
+ * @tc.desc: A resolver result outside the notification owner bundle is rejected before any start.
+ * @tc.type: FUNC
+ * @tc.require: issue
+ */
+HWTEST_F(UserReplyServiceBranchTest, Trigger_ImplicitWant_TargetBundleMismatch_1600010_001,
+    Function | SmallTest | Level1)
+{
+    CreateRunner();
+    Wiring wiring;
+    wiring.want = std::make_shared<AAFwk::Want>();
+    wiring.want->SetAction("com.example.action.REPLY");
+    wiring.resolvedBundleName = "com.other.app";
+    EXPECT_EQ(Trigger(wiring), ERR_ANS_INNER_DISTRIBUTED_OPERATION_FAILED);
+    EXPECT_EQ(wiring.targetResolverCalls, 1);
+    f->Drain();
+    EXPECT_EQ(f->call->StartCount(), 0u);
 }
 
 /**
