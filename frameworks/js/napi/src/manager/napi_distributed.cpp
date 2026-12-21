@@ -558,6 +558,13 @@ napi_value NapiIsDistributedEnableByBundle(napi_env env, napi_callback_info info
         return Common::NapiGetUndefined(env);
     }
 
+#ifndef ANS_FEATURE_ORIGINAL_DISTRIBUTED
+    if (!params.hasDeviceType) {
+        Common::NapiThrow(env, ERR_ANS_INNER_DEVICE_NOT_SUPPORT);
+        return Common::NapiGetUndefined(env);
+    }
+#endif
+
     AsyncCallbackInfoIsEnabledByBundle *asynccallbackinfo =
         new (std::nothrow) AsyncCallbackInfoIsEnabledByBundle {.env = env, .asyncWork = nullptr, .params = params};
     if (!asynccallbackinfo) {
