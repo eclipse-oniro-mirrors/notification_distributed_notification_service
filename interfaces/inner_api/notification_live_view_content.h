@@ -198,6 +198,8 @@ public:
      * @brief Replace the reply buttons carried by this live view.
      *
      * At most MAX_REPLY_BUTTONS buttons are kept; extra ones are silently dropped (OPEN-035).
+     * Calling this method marks the reply buttons as explicitly carried, even when the vector is
+     * empty: an incremental update with an explicit empty list clears the stored buttons.
      *
      * @param replyButtons Indicates the reply buttons. Null entries are skipped.
      */
@@ -224,6 +226,23 @@ public:
      * @return Returns the count, 0 when the live view does not support reply.
      */
     size_t GetReplyButtonCount() const;
+
+    /**
+     * @brief Whether reply buttons were explicitly carried by this live view.
+     *
+     * A false value means the content did not mention replyButtons at all; a true value with an
+     * empty GetReplyButtons() means the sender explicitly cleared them (an empty array).
+     *
+     * @return Returns true when reply buttons were explicitly carried.
+     */
+    bool HasReplyButtons() const;
+
+    /**
+     * @brief Copies reply buttons together with their explicit-carry state from another content.
+     *
+     * @param other Indicates the live view content to copy from.
+     */
+    void CopyReplyButtonsFrom(const NotificationLiveViewContent &other);
 
     bool MarshallingReplyButtons(Parcel &parcel) const;
 
@@ -253,6 +272,7 @@ private:
     LiveViewRemoveStatus removeOnProcessExitState_ = LiveViewRemoveStatus::LIVE_VIEW_INVAILD;
     int32_t createPid_ = -1;
     std::vector<std::shared_ptr<NotificationActionButton>> replyButtons_ {};
+    bool hasReplyButtons_ = false;
 };
 }  // namespace Notification
 }  // namespace OHOS

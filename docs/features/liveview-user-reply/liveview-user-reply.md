@@ -179,9 +179,10 @@ uint32    removeState     既有
 int32     createPid       既有
 uint64    count           新增，按钮个数（写侧恒 ≤ 3）
 count ×   NotificationActionButton   新增，每个按钮是一个 Parcelable
+bool      hasReplyButtons 新增，是否显式携带 replyButtons（区分未携带与空数组）
 ```
 
-**JSON 布局**：用于持久化与分布式同步，仅在非空时写入。
+**JSON 布局**：用于持久化与分布式同步；未携带时不写该键，显式空数组写 `[]`，非空写按钮数组。
 
 ```json
 "replyButtons": [
@@ -189,7 +190,7 @@ count ×   NotificationActionButton   新增，每个按钮是一个 Parcelable
 ]
 ```
 
-按钮 JSON 沿用 `NotificationActionButton::ToJson` 的四个键，不含 `userInput`（OPEN-032：接受现状，触发方不依赖该标志）。旧版本读到未知键会忽略，新版本读不到键视为未携带。
+按钮 JSON 沿用 `NotificationActionButton::ToJson` 的四个键，不含 `userInput`（OPEN-032：接受现状，触发方不依赖该标志）。旧版本读到未知键会忽略，新版本读不到键视为未携带，读到 `[]` 视为显式清空。
 
 **从发布到触发**：`replyButtons` 走通知内容的既有通道，没有新增传输路径；业务在触发时才读取它解析目标。
 
@@ -211,10 +212,13 @@ flowchart LR
 | 数组、元素为对象、个数 ≤ 3、`title` 非空、`wantAgent` 为 WantAgent 对象 | SDK 入口三处：ArkTS 静态校验 `isInvalidLiveView`（`frameworks/ets/ets/@ohos.notificationManager.ets`）、NAPI `GetNotificationLiveViewContentDetailed`（`frameworks/js/napi/src/common_convert_liveview.cpp`）、ANI `UnWarpNotificationLiveViewContentByOther`（`frameworks/ets/ani/src/sts_notification_content.cpp`） | 401 |
 | 个数 ≤ 3 | 服务端 `CheckNotificationRequest` 兜底，覆盖 C++ 发布方 | 401 |
 | `wantAgent` 封装显式 Want | 发布时不拦截，触发时校验（4.3） | 1600010 |
-| 增量更新未携带 `replyButtons` | 继承旧值，与 `extensionWantAgent` 规则一致（ARCH-DEC-011）。服务端在增量合并阶段把旧按钮并入请求 | 不适用 |
+| 增量更新未携带 `replyButtons` | 继承旧值及其“是否携带”状态，与 `extensionWantAgent` 规则一致（ARCH-DEC-011）。服务端在增量合并阶段把旧按钮并入请求 | 不适用 |
+| 增量更新携带空数组 `replyButtons: []` | 显式清空旧按钮，合并后按钮数为 0 且保持“已携带”状态 | 不适用 |
+| 增量更新携带 1~3 个按钮 | 整体替换旧按钮 | 不适用 |
+| 全量更新 | 不继承旧按钮，按新内容整体替换（未携带即无按钮） | 不适用 |
 | 协同/分享 | 协同由闭源统一处理，分享由 SystemUI 负责；ANS 不针对 `replyButtons` 做发布侧拦截（4.4） | 不适用，通知照常发布 |
 
-**数量上限落在写入侧**（OPEN-035）。读侧钳制不是保护手段：`NotificationRequest::ReadFromParcel` 读到 3 个就接着读下一个字段，若写侧写了 count=5，反序列化会整体错位。因此 `AddReplyButton` 在第 4 个拒绝、`SetReplyButtons` 只保留前 3 个、`Marshalling` 写出的 count 恒 ≤ 3；当前超限是静默丢弃（打 warning 日志），读侧钳制只作防御。
+**数量上限落在写入侧**（OPEN-035）。读侧钳制不是保护手段：`NotificationRequest::ReadFromParcel` 读到 3 个就接着读下一个字段，若写侧写了 count=5，反序列化会整体错位。因此 `AddReplyButton` 在第 4 个拒绝、`SetReplyButtons` 只保留前 3 个、`Marshalling` 写出的 count 恒 ≤ 3；当前超限是静默丢弃（打 warning 日志），读侧钳制只作防御。模型用 `hasReplyButtons_` / `HasReplyButtons()` 记录“是否显式携带”，`SetReplyButtons({})` 与 Parcel/JSON 中的空数组都会置位。
 
 ### 2.3 接口：`triggerUserReply`
 
@@ -308,7 +312,7 @@ void TriggerUserReply([in] String operationName,
 | 回调返回 | 必须快速返回，并返回一个非空对象（框架要求）；返回值不被通知服务使用 | ARCH-DEC-023 |
 | 结果回传 | 一律经 proxy。受理即成功的场景立即回传 0；拒绝回传非 0；异步处理在完成后回传 | 本特性定义 |
 | 回传失败 | 回传有应答。未收到应答应在 `deadline` 内重试；遇到服务已死亡一类错误立即放弃。通知服务以第一次收到的结果为准，重复回传丢弃 | ARCH-DEC-040 |
-| 运行保障 | 在途期间通知服务上报"开始使用"并持有后台唤醒锁，应用无需额外处理，也不必自己申请唤醒锁；`deadline` 不再下发给应用，处理时限是固定的 15 s（5.10） | 5.5~5.6 |
+| 运行保障 | 在途期间通知服务上报"开始使用"并持有后台唤醒锁，应用无需额外处理，也不必自己申请唤醒锁；`deadline` 不再下发给应用，处理时限是固定的 10 s（5.10） | 5.5~5.6 |
 | 网络权限 | 应用自行声明 `ohos.permission.INTERNET` | 普通权限 |
 | 后台启动 | 通知服务以后台方式拉起，窗口不前置 | 与现有跨端回复一致 |
 
@@ -519,7 +523,7 @@ stateDiagram-v2
 | 一 受理 | 收到 IPC 请求 | 登记完成并同步返回 | IPC 线程，依次同步提交到主服务队列与 runner 队列 | 无单独时限，预期 < 100 ms | 4 |
 | 二 准备 | 引擎开始处理 | 运行保障租约已取到或已降级 | runner 队列驱动，IO 线程执行跨进程调用 | 新建连接 12 s（从条目创建起算）；加锁/查 pid/上报计入总时限 | 5 |
 | 三 下发 | 组装消息 | 发送调用返回 | runner 队列组装，IO 线程发送 | 计入总时限 | 6 |
-| 四 回传与终态 | 发送成功 | 操作到终态并通知触发方 | runner 队列；Binder 投递事件；回调队列回调 | 处理 15 s，总时限 20 s | 7 |
+| 四 回传与终态 | 发送成功 | 操作到终态并通知触发方 | runner 队列；Binder 投递事件；回调队列回调 | 处理 10 s，总时限 14 s | 7 |
 | 五 收尾 | 三类资源引用计数各自归零 | 各自释放完毕 | runner 队列计时，IO 线程执行 | 空闲保留：连接 30 s、运行保障 30 s、唤醒锁 0（终态即释放，暂定） | 8 |
 
 ```mermaid
@@ -713,7 +717,7 @@ sequenceDiagram
 
 **ARCH-DEC-031**：查通知与解析目标在主服务队列上执行，结果以一份不可变快照交给引擎，引擎此后不再访问通知记录；同步提交只有"主服务队列 → runner 队列"一个方向。
 
-原因有两个：通知记录归主服务队列所有，只能在主服务队列上读，而操作最长 20 s 跑在另一条队列上；引擎是通用模块，不认识通知的数据类型。
+原因有两个：通知记录归主服务队列所有，只能在主服务队列上读，而操作最长 14 s 跑在另一条队列上；引擎是通用模块，不认识通知的数据类型。
 
 `requestId` 是这次操作的唯一编号：在 IPC 线程调用 `AppOperationRunner::AllocateRequestId()` 生成（由 runner 统一发号，多个业务共享时不会冲突），用途有两——串起全程日志与打点、让在途表区分同一条通知在同一毫秒内的多次触发。它不下发给应用。现有 `DistributedOperationService::AddOperation` 遇同 key 会覆盖，前一次的回调无人处理，本特性不重蹈。
 
@@ -743,7 +747,7 @@ sequenceDiagram
 
 代价：1600001 的来源简化为"引擎队列提交失败"与"闹钟启动失败"两种；文中"启动某时限"统一理解为"登记某截止时刻"。
 
-**SDK 本地超时**（OPEN-022）：25 s = 服务端总时限 20 s + 5 s 余量，编译期用 `static_assert` 保证 SDK 超时长于服务端总时限。SDK 本地超时只影响触发方看到的 Promise；服务端操作照常走到终态，迟到的回调由 SDK 丢弃。NAPI 用 `uv_timer`；ANI 用共享 ffrt 定时器队列 `StsTimeoutScheduler`（每次调用一个延迟任务，不是一个线程）+ `AttachCurrentThread`，settle 时取消。
+**SDK 本地超时**（OPEN-022）：15 s = 服务端总时限 14 s + 1 s 余量，编译期用 `static_assert` 保证 SDK 超时长于服务端总时限。SDK 本地超时只影响触发方看到的 Promise；服务端操作照常走到终态，迟到的回调由 SDK 丢弃。NAPI 用 `uv_timer`；ANI 用共享 ffrt 定时器队列 `StsTimeoutScheduler`（每次调用一个延迟任务，不是一个线程）+ `AttachCurrentThread`，settle 时取消。
 
 ---
 
@@ -895,7 +899,7 @@ T3 取 0：空闲窗口内复用会重新 `Lock` 重挂超时，保留唤醒锁�
 | 类型 | `RUNNINGLOCK_BACKGROUND`，与周边模块一致 |
 | 加锁时机 | 拉起应用之前（冷启动与等待回传期间都需要应用主线程运行） |
 | 解锁时机 | 所有操作到终态、引用计数归零后立即释放（空闲保留为 0；空闲窗口内的复用会重新加锁重挂超时） |
-| 超时兜底 | 加锁带超时 30 s（总时限 + 10 s，OPEN-019）。有新操作时重新加锁，以最后一次为准 |
+| 超时兜底 | 加锁带超时 30 s（大于总时限 14 s，OPEN-019）。有新操作时重新加锁，以最后一次为准 |
 | 确认生效 | 加锁后用 `IsUsed()` 确认（服务端在重复加锁等情况下也会返回成功） |
 | 线程 | 由唤醒锁适配器保证串行（ARCH-DEC-037） |
 | 失败 | 重试 3 次后降级继续并打点 |
@@ -923,7 +927,7 @@ T3 取 0：空闲窗口内复用会重新 `Lock` 重挂超时，保留唤醒锁�
 | 超时自动解锁（兜底） | 加锁时带的超时到期，由电源管理执行 | 最后一次 `Lock` + 30 s；再次 `Lock` 会注销旧定时器重新计时 |
 | 锁丢失（异常） | 通知服务进程死亡，或电源管理服务重启 | 随时；后者不会自动恢复，下次加锁前用 `IsUsed()` 确认 |
 
-还有操作在途时不会释放；超时不会误伤在途操作（任何操作总时限 20 s，早于它那次 `Lock` 的 30 s 超时）。显式 `UnLock` 的错误要忽略，因为锁可能已被自动解锁。
+还有操作在途时不会释放；超时不会误伤在途操作（任何操作总时限 14 s，早于它那次 `Lock` 的 30 s 超时）。显式 `UnLock` 的错误要忽略，因为锁可能已被自动解锁。
 
 ### 5.6 防应用冻结：运行保障租约
 
@@ -990,7 +994,7 @@ T3 取 0：空闲窗口内复用会重新 `Lock` 重挂超时，保留唤醒锁�
 
 - 代申请短时任务、能效资源、长时任务不可行：能效资源只作用于调用方自身且调用方须为系统应用或 ServiceExtension；长时任务代申请是一张写死的 uid 白名单。
 - 元能力没有临时保活接口，现有的是常驻进程/企业保活/仅 foundation uid 可用的开关。
-- `deadline` 不再下发给应用（消息里只有 Want，见 6.2），应用只能按固定的处理时限（15 s）把握；应用需要更长后台时间可自行申请短时任务（正常 3 分钟，须在进入后台 5 s 内申请）。
+- `deadline` 不再下发给应用（消息里只有 Want，见 6.2），应用只能按固定的处理时限（10 s）把握；应用需要更长后台时间可自行申请短时任务（正常 3 分钟，须在进入后台 5 s 内申请）。
 - 网络：`ohos.permission.INTERNET` 是普通权限，后台网络策略没有临时放行接口。
 
 ### 5.7 `promotePriority` 的作用
@@ -1051,15 +1055,15 @@ by-call 的分发在 `CallAbilityLocked`（元能力仓 `services/abilitymgr/src
 
 依据：元能力对冷启动有 10 s 上限；应用在前台/后台/未启动三种情况下连接耗时差别很大。
 
-**OPEN-007**：连接 12 s、处理 15 s、总时限 20 s，标注暂定，上板按三种情况校准。不做运行时配置：三个值在 `AppOperationTimeoutPolicy` 里，改数值是改一处常量。
+**OPEN-007**：连接 12 s、处理 10 s、总时限 14 s，标注暂定，上板按三种情况校准。不做运行时配置：三个值在 `AppOperationTimeoutPolicy` 里，改数值是改一处常量。
 
 | 阶段 | 含义 | 阈值 | 说明 |
 |---|---|---|---|
 | 连接（新建） | 发起拉起到拿到应用对象 | 12 s | 截止时刻属于连接池条目，搭车操作共用（OPEN-021） |
-| 处理 | 下发完成到 proxy 回传 | 15 s | 同时覆盖应用回调执行与网络等异步处理 |
-| 总时限 | 触发到最终结果 | 20 s | 用户等待上限，兜底 |
+| 处理 | 下发完成到 proxy 回传 | 10 s | 同时覆盖应用回调执行与网络等异步处理 |
+| 总时限 | 触发到最终结果 | 14 s | 用户等待上限，兜底 |
 
-任一阶段超时都回 1600021。`deadline` 取"处理时限剩余与总时限剩余的较小者"。加唤醒锁、查 pid、上报"开始使用"都在下发之前，没有单独阶段时限，耗时计入总时限。注意 12 + 15 = 27 > 20：连接花 11 s 时应用只剩 9 s，`deadline` 如实写 9 s；总时限是用户能等多久的天花板，属有意设计。
+任一阶段超时都回 1600021。`deadline` 取"处理时限剩余与总时限剩余的较小者"。加唤醒锁、查 pid、上报"开始使用"都在下发之前，没有单独阶段时限，耗时计入总时限。注意 12 + 10 = 22 > 14：连接花 11 s 时应用只剩 3 s，`deadline` 如实写 3 s；总时限是用户能等多久的天花板，属有意设计。
 
 "分阶段"是逻辑划分，不是三个独立定时器：三个时限在截止时刻表里各是一条记录（连接截止时刻随条目登记/移除，处理与总时限随操作登记/移除），闹钟始终设在最近一条上。
 
@@ -1183,7 +1187,7 @@ sequenceDiagram
     C-->>O: 发送调用返回值
     O-->>R: 结果
     alt 发送成功
-        R->>X: 登记处理截止时刻 15 s
+        R->>X: 登记处理截止时刻 10 s
         R->>R: 置为待回传，此后不再重试任何步骤
     else 发送失败且判定连接已死
         R->>R: 条目失效，该连接上的在途操作立即 1600010
@@ -1385,7 +1389,7 @@ sequenceDiagram
 | Call 连接 | 元能力 | 连接回调对象上挂死亡回调，收到后经 `OnCallConnectDied` 移除 CallRecord；被拉起的应用留在后台属正常 | 不泄漏 |
 | "开始使用"标记 | 资源调度 | 开源侧没有处理：`cgroup_sched_plugin` 只登记事件类型，分发表与 `DispatchOtherResource` 都没有它，事件只进闭源扩展库；服务端对普通上报没有按调用方的状态与死亡回调（只把调用方 uid/pid 放进 payload） | **可能泄漏** |
 
-泄漏后果：目标进程在资源调度视角一直是"使用中"，不会被冻结，直到它自己退出，或者同一进程的下一次回复完整走完一轮"开始使用 → 使用完毕"。手表扩展订阅有同样暴露（窗口 10 s，返回值也不检查）；本特性若不做保护，窗口是一次操作加租约空闲保留，约 50 s（20 s 总时限 + 30 s 保留）。
+泄漏后果：目标进程在资源调度视角一直是"使用中"，不会被冻结，直到它自己退出，或者同一进程的下一次回复完整走完一轮"开始使用 → 使用完毕"。手表扩展订阅有同样暴露（窗口 10 s，返回值也不检查）；本特性若不做保护，窗口是一次操作加租约空闲保留，约 44 s（14 s 总时限 + 30 s 保留）。
 
 ### 9.2 三项措施
 
@@ -1552,11 +1556,11 @@ sequenceDiagram
 
 | 通道 | 变更 | 兼容性 |
 |---|---|---|
-| Parcel：`NotificationLiveViewContent` | 尾部追加 `replyButtons` | 不兼容旧版本发送方/接收方，见下 |
+| Parcel：`NotificationLiveViewContent` | 尾部追加 `replyButtons` 与 `hasReplyButtons` | 不兼容旧版本发送方/接收方，见下 |
 | Parcel：`NotificationOperationInfo` | 不变 | 兼容 |
 | IPC：`IAnsManager` | 末尾追加方法 | 既有方法 transaction code 不变 |
 | IPC：`IAnsOperationCallback` | 复用 | 不变 |
-| JSON：`ToJson`/`FromJson` | 新增 `replyButtons` 键，仅非空时写 | 双向兼容 |
+| JSON：`ToJson`/`FromJson` | 新增 `replyButtons` 键；未携带时不写，显式空数组写 `[]`，非空写数组 | 双向兼容 |
 | Caller→Callee 消息 | 新约定 | 与现有跨端回复的三段字符串格式互不兼容，方法名不同，不会混用 |
 | 数据库 | 新增一个键值表的键，无 schema 变更 | 旧版本不认识该键，不受影响；无迁移 |
 | 构建依赖 | `ans_base` 新增 `ability_manager`、`app_manager`、`powermgr_client`、资源调度客户端依赖，并在 `libans_base.map` 登记适配器符号；领域层以源文件编进服务 so，不新建 so（OPEN-036） | 电源部件已在 `bundle.json`；分布式模块已在用；服务 so 已依赖 `ability_manager`、`app_manager` |
@@ -1688,7 +1692,7 @@ frameworks/
 
 14. `operationType` 暂不透传（ARCH-DEC-013 修订）：JS 的 `operationType` 是点击类型，C++ 同名字段是操作种类枚举，且两套绑定转换规则不一致；新接口单独写转换，只取 `actionName`、`userInput`、`buttonIndex`。若将来确有需求，借用 `jumpType_` 承载或新增字段（两条 IPC 接口线上格式一起变）。
 15. 长度上限：两套绑定均改为超长返回 401，不再静默截断（`operationName`/`hashcode`/`actionName` 203 字节、`userInput` 1027 字节）；`operationName` 的受支持场景集合只在服务端维护（`SUPPORTED_OPERATIONS`），SDK 与两套绑定仅校验形状，便于后续复用接口按 `operationName` 区分场景。
-16. ANI 本地超时从"每次调用一个 `std::thread` 睡 25 s"改为 header-only 的 `StsTimeoutScheduler`（进程级一个 ffrt 串行队列，每次调用一个延迟任务），`notification_ani_common` 显式加 `ffrt:libffrt` 依赖（此前经 `ability_runtime:runtime` 传递），无新增依赖。
+16. ANI 本地超时从"每次调用一个 `std::thread` 睡 15 s"改为 header-only 的 `StsTimeoutScheduler`（进程级一个 ffrt 串行队列，每次调用一个延迟任务），`notification_ani_common` 显式加 `ffrt:libffrt` 依赖（此前经 `ability_runtime:runtime` 传递），无新增依赖。
 17. 符号登记：四个适配器以 `extern "C"` 工厂导出（`CreateAnsCallAdapter` 等 4 个符号），避免手算 mangled 名；`libnotification_ani_common.map` 与 `libnotification_napi_common.map` 新增符号取自 `llvm-nm` 实际输出。
 18. `AppOperationResultStub::OnOperationResult` 进程内直接调用等价于目标应用回传（远程一律经 `OnRemoteRequest` 校验 uid），单测借此驱动回传路径。
 
@@ -1784,7 +1788,7 @@ runner->Submit(request, [](int64_t, AppOperationResult r) {
 | 项 | 目的 | 来源 |
 |---|---|---|
 | 已冻结的普通应用进程，收到"系统服务拉起"事件后是否解冻 | 构造冻结后触发，观察连接耗时与冻结状态（本特性不再上报解冻事件，ARCH-DEC-045） | OPEN-014 |
-| "开始使用"对普通应用进程是否生效、是否阻止被冻结 | 触发后让应用 20 s 不回传，观察期间是否被冻结 | OPEN-014 |
+| "开始使用"对普通应用进程是否生效、是否阻止被冻结 | 触发后让应用 14 s 不回传，观察期间是否被冻结 | OPEN-014 |
 | 交回桩对象的超时告警是否计入应用冻屏指标 | 构造冻结后触发，查看冻屏事件 | OPEN-014 |
 | 灭屏后唤醒锁是否阻止系统休眠 | 确认应用主线程能在灭屏后完成处理并回传 | 5.5 |
 | 冷启动/前台/后台三种情况的连接耗时 | 校准各阶段阈值 | OPEN-007 |
@@ -1937,7 +1941,7 @@ runner->Submit(request, [](int64_t, AppOperationResult r) {
 | 基础库符号是精确白名单；`ans_base` 当前无元能力/电源/资源调度/appmgr 依赖；服务 so 已依赖 `ability_manager`、`app_manager`；`rdb_mgr_repo` 源文件已列入服务 so | `services/infrastructure/libans_base.map`、`services/infrastructure/BUILD.gn`、`services/ans/BUILD.gn` |
 | 手表扩展订阅是"用时上报开始、用后延时上报结束"，无重试、不检查上报返回值 | `services/distributed/src/extension/extension_service_connection.cpp` |
 | `OnStart` 创建共享 runner，`OnStop` 调 `StopAppOperationRunner` 同步清理 | `services/ans/src/advanced_notification_service_ability.cpp` |
-| 通知服务字符串上限 204/1028，SDK 本地超时 25 s | `frameworks/core/common/include/ans_const_define.h` |
+| 通知服务字符串上限 204/1028，SDK 本地超时 15 s | `frameworks/core/common/include/ans_const_define.h` |
 
 **元能力仓 `ability_runtime`**
 
@@ -2066,7 +2070,7 @@ runner->Submit(request, [](int64_t, AppOperationResult r) {
 | 004 | 触发方权限 | 已决：系统应用 + `NOTIFICATION_CONTROLLER` | 10.1 |
 | 005 | 作用范围 | 已决：仅本机、仅后台 | 4.3 |
 | 006 | 目标 bundle 安全校验 | 已决：bundle 取记录 owner | 4.3 |
-| 007 | 分阶段超时阈值 | 已决：12/15/20 s，上板校准 | 5.10 |
+| 007 | 分阶段超时阈值 | 已决：12/10/14 s，上板校准 | 5.10 |
 | 008 | 按钮匹配顺序 | 已决：越界 401 | 4.3 |
 | 009 | 多用户与分身的目标用户 | 已决：userId 取记录 | 4.3 |
 | 010 | 业务场景 | 已决：SystemUI 实况卡片 | 1.3 |
@@ -2081,7 +2085,7 @@ runner->Submit(request, [](int64_t, AppOperationResult r) {
 | 019 | 唤醒锁超时 | 已决：30 s | 5.5 |
 | 020 | 阶段定时器失败处理 | 已决：单闹钟 + 截止时刻表 | 4.6 |
 | 021 | 时间预算归属 | 已决：截止时刻属连接池条目 | 5.3 |
-| 022 | 进程死亡时触发方兜底 | 已决：SDK 本地超时 25 s | 4.6 |
+| 022 | 进程死亡时触发方兜底 | 已决：SDK 本地超时 15 s | 4.6 |
 | 023 | 目标进程 pid 确定方式 | 已决：连接建立后按 ability 查 pid（appmgr 按 uid，再由 ability 管理器按 ElementName） | 4.2、5.3 |
 | 024 | 上报如何感知失败 | 已决：异步单向提交，不感知送达（ARCH-DEC-045） | 9.3 |
 | 025 | 目标正被别的应用拉起 | 已决：方案 B，引擎侧补发 | 5.9 |

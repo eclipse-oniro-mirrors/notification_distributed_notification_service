@@ -28,8 +28,8 @@ namespace OHOS::Notification::Domain {
 /** @brief Stage timeouts of one application operation. Values are provisional. */
 struct AppOperationTimeoutPolicy {
     int64_t connectNewMs {12000};
-    int64_t processMs {15000};
-    int64_t totalMs {20000};
+    int64_t processMs {10000};
+    int64_t totalMs {14000};
 };
 
 /** @brief Keep-alive and reuse policy of one application operation. */

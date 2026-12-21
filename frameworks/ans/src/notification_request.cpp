@@ -3552,9 +3552,10 @@ void NotificationRequest::IncrementalUpdateLiveview(const sptr<NotificationReque
     }
 
     // Reply buttons follow the same merge rule as extensionWantAgent (ARCH-DEC-011):
-    // an incremental update that does not carry replyButtons inherits the previous ones.
-    if (newLiveViewContent->GetReplyButtonCount() == 0) {
-        newLiveViewContent->SetReplyButtons(oldLiveViewContent->GetReplyButtons());
+    // an incremental update that does not carry replyButtons inherits the previous ones; an
+    // explicitly carried empty array clears them instead.
+    if (!newLiveViewContent->HasReplyButtons()) {
+        newLiveViewContent->CopyReplyButtonsFrom(*oldLiveViewContent);
     }
 }
 

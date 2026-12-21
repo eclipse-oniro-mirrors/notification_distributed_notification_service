@@ -1111,6 +1111,8 @@ bool GetAniLiveViewContentReplyButtons(ani_env *env, ani_object obj,
         return false;
     }
     if (length == 0) {
+        // An explicit empty array clears the stored buttons on an incremental update.
+        liveViewContent->SetReplyButtons({});
         return true;
     }
     std::vector<std::shared_ptr<NotificationActionButton>> buttons;
@@ -1674,10 +1676,13 @@ bool WarpNotificationLiveViewContent(
         ANS_LOGD("SetNotificationLiveViewContent: set pictureInfo failed");
     }
     // Reply buttons travel to subscribers (and to getActiveNotifications) like actionButtons do; an
-    // absent property means "no reply support", so nothing is set for an ordinary live view.
+    // absent property means "no reply support", so nothing is set for an ordinary live view. An
+    // explicitly carried empty array is exposed as [] so callers can tell it apart from absent.
     std::vector<std::shared_ptr<NotificationActionButton>> replyButtons = content->GetReplyButtons();
-    if (!replyButtons.empty()) {
-        ani_object replyButtonsObj = GetAniArrayNotificationActionButton(env, replyButtons);
+    if (content->HasReplyButtons() || !replyButtons.empty()) {
+        ani_object replyButtonsObj = replyButtons.empty()
+            ? static_cast<ani_object>(newArrayClass(env, 0))
+            : GetAniArrayNotificationActionButton(env, replyButtons);
         if (replyButtonsObj == nullptr || !SetPropertyByRef(env, contentObj, "replyButtons", replyButtonsObj)) {
             ANS_LOGD("SetNotificationLiveViewContent: set replyButtons failed");
         }

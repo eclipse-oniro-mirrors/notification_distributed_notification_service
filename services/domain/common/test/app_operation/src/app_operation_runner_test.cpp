@@ -181,7 +181,7 @@ HWTEST_F(AppOperationRunnerTest, FullFlow_AppRejects_001, Function | SmallTest |
 HWTEST_F(AppOperationRunnerTest, ProcessTimeout_001, Function | SmallTest | Level1)
 {
     SubmitAndConnect();
-    f->Elapse(14999);
+    f->Elapse(9999);
     EXPECT_TRUE(results->items.empty());
     f->Elapse(1);
     ASSERT_EQ(results->items.size(), 1u);

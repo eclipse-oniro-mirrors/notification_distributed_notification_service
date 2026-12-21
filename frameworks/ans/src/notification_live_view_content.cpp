@@ -153,6 +153,7 @@ std::string NotificationLiveViewContent::Dump()
 void NotificationLiveViewContent::SetReplyButtons(
     const std::vector<std::shared_ptr<NotificationActionButton>> &replyButtons)
 {
+    hasReplyButtons_ = true;
     replyButtons_.clear();
     for (const auto &button : replyButtons) {
         AddReplyButton(button);
@@ -170,6 +171,7 @@ bool NotificationLiveViewContent::AddReplyButton(const std::shared_ptr<Notificat
         return false;
     }
     replyButtons_.emplace_back(replyButton);
+    hasReplyButtons_ = true;
     return true;
 }
 
@@ -181,6 +183,17 @@ std::vector<std::shared_ptr<NotificationActionButton>> NotificationLiveViewConte
 size_t NotificationLiveViewContent::GetReplyButtonCount() const
 {
     return replyButtons_.size();
+}
+
+bool NotificationLiveViewContent::HasReplyButtons() const
+{
+    return hasReplyButtons_;
+}
+
+void NotificationLiveViewContent::CopyReplyButtonsFrom(const NotificationLiveViewContent &other)
+{
+    replyButtons_ = other.replyButtons_;
+    hasReplyButtons_ = other.hasReplyButtons_;
 }
 
 bool NotificationLiveViewContent::MarshallingReplyButtons(Parcel &parcel) const
@@ -195,6 +208,10 @@ bool NotificationLiveViewContent::MarshallingReplyButtons(Parcel &parcel) const
             ANS_LOGE("Failed to write replyButton");
             return false;
         }
+    }
+    if (!parcel.WriteBool(hasReplyButtons_ || count != 0)) {
+        ANS_LOGE("Failed to write whether replyButtons are present");
+        return false;
     }
     return true;
 }
@@ -217,12 +234,18 @@ bool NotificationLiveViewContent::ReadReplyButtonsFromParcel(Parcel &parcel)
         }
         replyButtons_.emplace_back(button);
     }
+    bool present = false;
+    if (!parcel.ReadBool(present)) {
+        ANS_LOGE("Failed to read whether replyButtons are present");
+        return false;
+    }
+    hasReplyButtons_ = present || !replyButtons_.empty();
     return true;
 }
 
 bool NotificationLiveViewContent::ReplyButtonsToJson(nlohmann::json &jsonObject) const
 {
-    if (replyButtons_.empty()) {
+    if (!hasReplyButtons_ && replyButtons_.empty()) {
         return true;
     }
     nlohmann::json buttonsArr = nlohmann::json::array();
@@ -244,11 +267,12 @@ bool NotificationLiveViewContent::ReplyButtonsToJson(nlohmann::json &jsonObject)
 
 void NotificationLiveViewContent::ReadReplyButtonsFromJson(const nlohmann::json &jsonObject)
 {
-    const auto &jsonEnd = jsonObject.cend();
-    if (jsonObject.find("replyButtons") == jsonEnd || !jsonObject.at("replyButtons").is_array()) {
+    auto it = jsonObject.find("replyButtons");
+    if (it == jsonObject.cend() || !it->is_array()) {
         return;
     }
-    for (const auto &buttonObj : jsonObject.at("replyButtons")) {
+    hasReplyButtons_ = true;
+    for (const auto &buttonObj : *it) {
         auto button = std::shared_ptr<NotificationActionButton>(
             NotificationActionButton::FromJson(buttonObj));
         AddReplyButton(button);
