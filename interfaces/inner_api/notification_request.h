@@ -1620,7 +1620,8 @@ public:
     void SetPriorityDistributedFlagBit(
         const NotificationConstant::ReminderFlag &bit,
         const bool status,
-        const std::set<std::string> &unaffectDevice = {});
+        const std::set<std::string> &unaffectDevice = {},
+        uint32_t initReminderFlags = 0);
     void SetAppIndex(const int32_t &appIndex);
     int32_t GetAppIndex() const;
 
@@ -1724,8 +1725,7 @@ private:
         const NotificationConstant::ReminderFlag &bit,
         const bool status,
         const std::set<std::string> &unaffectDevice,
-        const std::shared_ptr<std::map<std::string, std::shared_ptr<NotificationFlags>>> &flagsOfDevices,
-        bool skipCurrentDevice);
+        const std::shared_ptr<std::map<std::string, std::shared_ptr<NotificationFlags>>> &flagsOfDevices);
     bool MarshallingPriorityNotificationFields(Parcel &parcel) const;
     bool ReadPriorityNotificationFieldsFromParcel(Parcel &parcel);
     std::string GetLiveViewStatusKey();

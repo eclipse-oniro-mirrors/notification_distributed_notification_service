@@ -4049,13 +4049,14 @@ void NotificationRequest::SetDistributedFlagBit(
         return;
     }
     SetFlagBit(bit, status, notificationFlags_);
-    SetFlagBitOnDevices(bit, status, unaffectDevice, notificationFlagsOfDevices_, false);
+    SetFlagBitOnDevices(bit, status, unaffectDevice, notificationFlagsOfDevices_);
 }
 
 void NotificationRequest::SetPriorityDistributedFlagBit(
     const NotificationConstant::ReminderFlag &bit,
     const bool status,
-    const std::set<std::string> &unaffectDevice)
+    const std::set<std::string> &unaffectDevice,
+    uint32_t initReminderFlags)
 {
 #ifdef ANS_FEATURE_PRIORITY_NOTIFICATION
     if (!priorityNotificationFlagsOfDevices_) {
@@ -4064,11 +4065,9 @@ void NotificationRequest::SetPriorityDistributedFlagBit(
     }
     auto &currentFlags = (*priorityNotificationFlagsOfDevices_)[NotificationConstant::CURRENT_DEVICE_TYPE];
     if (!currentFlags) {
-        currentFlags = std::make_shared<NotificationFlags>(
-            notificationFlags_ ? notificationFlags_->GetReminderFlags() : 0);
+        currentFlags = std::make_shared<NotificationFlags>(initReminderFlags);
     }
-    SetFlagBit(bit, status, currentFlags);
-    SetFlagBitOnDevices(bit, status, unaffectDevice, priorityNotificationFlagsOfDevices_, true);
+    SetFlagBitOnDevices(bit, status, unaffectDevice, priorityNotificationFlagsOfDevices_);
 #endif
 }
 
@@ -4111,8 +4110,7 @@ void NotificationRequest::SetFlagBitOnDevices(
     const NotificationConstant::ReminderFlag &bit,
     const bool status,
     const std::set<std::string> &unaffectDevice,
-    const std::shared_ptr<std::map<std::string, std::shared_ptr<NotificationFlags>>> &flagsOfDevices,
-    bool skipCurrentDevice)
+    const std::shared_ptr<std::map<std::string, std::shared_ptr<NotificationFlags>>> &flagsOfDevices)
 {
     if (status || !flagsOfDevices || flagsOfDevices->empty()) {
         return;
@@ -4121,8 +4119,7 @@ void NotificationRequest::SetFlagBitOnDevices(
         const std::string &deviceType = it->first;
         std::shared_ptr<NotificationFlags> flag = it->second;
         if (deviceType == NotificationConstant::HEADSET_DEVICE_TYPE ||
-            deviceType == NotificationConstant::GLASSES_DEVICE_TYPE ||
-            (skipCurrentDevice && deviceType == NotificationConstant::CURRENT_DEVICE_TYPE)) {
+            deviceType == NotificationConstant::GLASSES_DEVICE_TYPE) {
             continue;
         }
 

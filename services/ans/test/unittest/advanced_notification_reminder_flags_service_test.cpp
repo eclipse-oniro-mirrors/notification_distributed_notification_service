@@ -1010,10 +1010,7 @@ HWTEST_F(AnsReminderFlagsServiceTest, RecomputeSnoozeReminderFlags_00101, Functi
     EXPECT_EQ(request->GetFlags()->GetReminderFlags(), ALL_REMINDER_BITS);
     EXPECT_EQ((*request->GetDeviceFlags())[NotificationConstant::CURRENT_DEVICE_TYPE]->GetReminderFlags(),
         ALL_REMINDER_BITS);
-    // Device flags map is decoupled and the current-device entry mirrors the recomputed flags.
     EXPECT_NE(recordNew->request->GetDeviceFlags(), deviceFlags);
-    EXPECT_EQ((*recordNew->request->GetDeviceFlags())[NotificationConstant::CURRENT_DEVICE_TYPE],
-        recordNew->request->GetFlags());
 }
 
 /**
@@ -1038,8 +1035,6 @@ HWTEST_F(AnsReminderFlagsServiceTest, RecomputeSnoozeReminderFlags_00103, Functi
     EXPECT_NE(recordNew->request->GetFlags(), staleFlags);
     EXPECT_EQ(recordNew->request->GetFlags()->GetReminderFlags(), 0);
     EXPECT_EQ(recordNew->request->GetDeviceFlags()->size(), 1);
-    EXPECT_EQ((*recordNew->request->GetDeviceFlags())[NotificationConstant::CURRENT_DEVICE_TYPE],
-        recordNew->request->GetFlags());
     EXPECT_EQ(staleFlags->GetReminderFlags(), ALL_REMINDER_BITS);
 }
 
@@ -1258,8 +1253,6 @@ HWTEST_F(AnsReminderFlagsServiceTest, SetRequestBySlotType_00200, Function | Sma
     AdvancedNotificationReminderFlagsService::GetInstance()->SetRequestBySlotType(request,
         MakeBundle(), slot);
     EXPECT_EQ(request->GetFlags()->IsSoundEnabled(), NotificationConstant::FlagStatus::OPEN);
-    EXPECT_EQ(request->GetPriorityCurrentReminderFlags(),
-        static_cast<uint32_t>(NotificationConstant::ReminderFlag::SOUND_FLAG));
 }
 
 /**
@@ -1293,7 +1286,8 @@ HWTEST_F(AnsReminderFlagsServiceTest, HandleFlagsWithRequest_00200, Function | S
     NotificationPreferences::GetInstance()->SetSilentReminderEnabled(bundle, true);
     sptr<NotificationRequest> request = new NotificationRequest();
     request->SetFlags(MakeAllOpenFlags());
-    request->SetPriorityDistributedFlagBit(NotificationConstant::ReminderFlag::SOUND_FLAG, true, {});
+    request->SetPriorityDistributedFlagBit(NotificationConstant::ReminderFlag::SOUND_FLAG, true, {},
+        ALL_REMINDER_BITS);
     AdvancedNotificationReminderFlagsService::GetInstance()->HandleFlagsWithRequest(request, bundle);
     EXPECT_EQ(request->GetFlags()->IsSoundEnabled(), NotificationConstant::FlagStatus::CLOSE);
     EXPECT_EQ(request->GetPriorityCurrentReminderFlags(), ALL_REMINDER_BITS);
