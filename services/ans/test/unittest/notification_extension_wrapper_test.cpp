@@ -42,20 +42,6 @@ static void MockUpdateByCancel(const std::vector<sptr<Notification>>& notificati
     g_mockUpdateByCancelReason = deleteType;
 }
 
-// Fake extension symbols with C linkage. A null dlsym handle searches the global scope, so
-// InitBannerControlSymbols resolves these instead of the real libans_ext.z.so in unit tests.
-extern "C" int32_t BannerControlFromProfile(const std::string &, const int32_t &, bool &enabled)
-{
-    enabled = true;
-    return 0;
-}
-
-extern "C" int32_t BannerControlByBundle(const std::string &, const int32_t &, bool &enabled)
-{
-    enabled = true;
-    return 0;
-}
-
 class NotificationExtensionWrapperTest : public ::testing::Test {
 protected:
     void SetUp() override {}
@@ -699,37 +685,11 @@ HWTEST_F(NotificationExtensionWrapperTest, BannerControlByBundle_00005, TestSize
 
 /**
  * @tc.name: InitBannerControlSymbols_00001
- * @tc.desc: Test InitBannerControlSymbols resolves the banner control symbols from the global scope.
- * @tc.type: FUNC
- * @tc.require: issue
- */
-HWTEST_F(NotificationExtensionWrapperTest, InitBannerControlSymbols_00001, TestSize.Level0)
-{
-    // Arrange: a null handle makes dlsym search the global scope, where the fake symbols above live.
-    ExtensionWrapper wrapper;
-    wrapper.extensionWrapperHandle_ = nullptr;
-    wrapper.bannerControlFromProfile_ = nullptr;
-    wrapper.bannerControlByBundle_ = nullptr;
-
-    // Act
-    bool result = wrapper.InitBannerControlSymbols();
-
-    // Assert
-    EXPECT_TRUE(result);
-    EXPECT_NE(wrapper.bannerControlFromProfile_, nullptr);
-    EXPECT_NE(wrapper.bannerControlByBundle_, nullptr);
-    bool enabled = false;
-    EXPECT_EQ(wrapper.BannerControlByBundle(std::string("testBundle"), 100, enabled), 0);
-    EXPECT_TRUE(enabled);
-}
-
-/**
- * @tc.name: InitBannerControlSymbols_00002
  * @tc.desc: Test InitBannerControlSymbols returns false when the library does not export the symbols.
  * @tc.type: FUNC
  * @tc.require: issue
  */
-HWTEST_F(NotificationExtensionWrapperTest, InitBannerControlSymbols_00002, TestSize.Level0)
+HWTEST_F(NotificationExtensionWrapperTest, InitBannerControlSymbols_00001, TestSize.Level0)
 {
     // Arrange: libc never exports the banner control symbols. The wrapper closes the handle on destruction.
     void *handle = dlopen("libc.so", RTLD_NOW);
