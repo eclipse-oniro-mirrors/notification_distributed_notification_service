@@ -179,19 +179,27 @@ void ExtensionWrapper::InitExtentionWrapper()
         ANS_LOGE("extension wrapper symbol failed, error: %{public}s", dlerror());
         return;
     }
+    if (!InitBannerControlSymbols()) {
+        return;
+    }
+    ANS_LOGI("extension wrapper init success");
+}
+
+bool ExtensionWrapper::InitBannerControlSymbols()
+{
     bannerControlFromProfile_ = (BANNER_CONTROL_FROM_PROFILE)dlsym(extensionWrapperHandle_,
         "BannerControlFromProfile");
     if (bannerControlFromProfile_ == nullptr) {
         ANS_LOGE("extension wrapper symbol failed, error: %{public}s", dlerror());
-        return;
+        return false;
     }
     bannerControlByBundle_ = (BANNER_CONTROL_BY_BUNDLE)dlsym(extensionWrapperHandle_,
         "BannerControlByBundle");
     if (bannerControlByBundle_ == nullptr) {
         ANS_LOGE("extension wrapper symbol failed, error: %{public}s", dlerror());
-        return;
+        return false;
     }
-    ANS_LOGI("extension wrapper init success");
+    return true;
 }
 
 void ExtensionWrapper::CheckIfSetlocalSwitch()

@@ -91,6 +91,7 @@ public:
 
 private:
     static int32_t convertToDelType(int32_t deleteReason);
+    bool InitBannerControlSymbols();
 
     void* extensionWrapperHandle_ = nullptr;
     SYNC_ADDITION_CONFIG syncAdditionConfig_ = nullptr;
