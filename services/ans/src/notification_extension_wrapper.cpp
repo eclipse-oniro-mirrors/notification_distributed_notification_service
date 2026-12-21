@@ -185,6 +185,12 @@ void ExtensionWrapper::InitExtentionWrapper()
         ANS_LOGE("extension wrapper symbol failed, error: %{public}s", dlerror());
         return;
     }
+    bannerControlByBundle_ = (BANNER_CONTROL_BY_BUNDLE)dlsym(extensionWrapperHandle_,
+        "BannerControlByBundle");
+    if (bannerControlByBundle_ == nullptr) {
+        ANS_LOGE("extension wrapper symbol failed, error: %{public}s", dlerror());
+        return;
+    }
     ANS_LOGI("extension wrapper init success");
 }
 
@@ -411,6 +417,15 @@ int32_t ExtensionWrapper::BannerControlFromProfile(const std::string &bundleName
         return -1;
     }
     return bannerControlFromProfile_(bundleName, userId, enabled);
+}
+
+int32_t ExtensionWrapper::BannerControlByBundle(const std::string &bundleName, const int32_t &userId, bool &enabled)
+{
+    if (bannerControlByBundle_ == nullptr) {
+        ANS_LOGE("BannerControlByBundle wrapper symbol failed");
+        return -1;
+    }
+    return bannerControlByBundle_(bundleName, userId, enabled);
 }
 
 int32_t ExtensionWrapper::convertToDelType(int32_t deleteReason)

@@ -601,6 +601,12 @@ bool __attribute__((weak)) NotificationConfigParse::IsBannerEnabled(const std::s
             return true;
         }
         report = ret == ERR_OK ? true : false;
+        bool bundleEnabled = false;
+        int32_t bundleRet = EXTENTION_WRAPPER->BannerControlByBundle(bundleName, userId, bundleEnabled);
+        ANS_LOGW("BannerControlByBundle enable: %{public}d, ret: %{public}d", bundleEnabled, bundleRet);
+        if (bundleRet == ERR_OK && bundleEnabled == true) {
+            return true;
+        }
     }
 
     std::string errMessage = "not in profile,  bundleName :";
