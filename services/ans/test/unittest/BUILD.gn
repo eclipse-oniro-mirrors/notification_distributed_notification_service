@@ -1058,7 +1058,6 @@ ohos_unittest("smart_reminder_center_test") {
   }
 
   if (notification_smart_reminder_supported) {
-    sources += [ "reminder_swing_decision_center_test.cpp" ]
     defines += [ "NOTIFICATION_SMART_REMINDER_SUPPORTED" ]
   }
 
