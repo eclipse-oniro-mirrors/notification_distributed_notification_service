@@ -286,7 +286,7 @@ HWTEST_F(AppOperationRunnerBranchTest, Submit_OwnerQueuePostUnavailable_001, Fun
 
 /**
  * @tc.name: Register_NonPositiveTotalTimeout_Defaults_001
- * @tc.desc: A total timeout of 0 or less falls back to the default (20 s) instead of expiring
+ * @tc.desc: A total timeout of 0 or less falls back to the default (14 s) instead of expiring
  *           the operation at once.
  * @tc.type: FUNC
  * @tc.require: issue
@@ -299,7 +299,7 @@ HWTEST_F(AppOperationRunnerBranchTest, Register_NonPositiveTotalTimeout_Defaults
     request.timeout.connectNewMs = 60000;
     EXPECT_EQ(runner->Submit(request, results->Callback()), AppOperationSubmitStatus::OK);
     f->Drain();
-    f->Elapse(19999);
+    f->Elapse(13999);
     EXPECT_TRUE(results->items.empty());
     f->Elapse(1);
     ASSERT_EQ(results->items.size(), 1u);
@@ -329,7 +329,7 @@ HWTEST_F(AppOperationRunnerBranchTest, Register_NonPositiveConnectTimeout_Defaul
 
 /**
  * @tc.name: Register_NonPositiveProcessTimeout_Defaults_001
- * @tc.desc: A process timeout of 0 or less falls back to the default (15 s) measured from the
+ * @tc.desc: A process timeout of 0 or less falls back to the default (10 s) measured from the
  *           dispatch, not from the submission.
  * @tc.type: FUNC
  * @tc.require: issue
@@ -346,7 +346,7 @@ HWTEST_F(AppOperationRunnerBranchTest, Register_NonPositiveProcessTimeout_Defaul
     f->call->SimulateConnect(f->call->createdConnections[0], MakeRemote());
     f->Drain();
     ASSERT_EQ(f->call->SendCount(), 1u);
-    f->Elapse(14999);
+    f->Elapse(9999);
     EXPECT_TRUE(results->items.empty());
     f->Elapse(1);
     ASSERT_EQ(results->items.size(), 1u);

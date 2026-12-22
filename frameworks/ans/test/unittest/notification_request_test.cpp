@@ -3592,6 +3592,7 @@ HWTEST_F(NotificationRequestTest, IncrementalUpdateLiveview_InheritReplyButtons_
     newRequest.FillMissingParameters(oldRequest);
 
     EXPECT_EQ(newLiveView->GetReplyButtonCount(), 1u);
+    EXPECT_TRUE(newLiveView->HasReplyButtons());
     auto buttons = newLiveView->GetReplyButtons();
     ASSERT_EQ(buttons.size(), 1u);
     EXPECT_EQ(buttons.front()->GetTitle(), "oldReply");
@@ -3620,9 +3621,63 @@ HWTEST_F(NotificationRequestTest, IncrementalUpdateLiveview_KeepNewReplyButtons_
     newRequest.FillMissingParameters(oldRequest);
 
     EXPECT_EQ(newLiveView->GetReplyButtonCount(), 1u);
+    EXPECT_TRUE(newLiveView->HasReplyButtons());
     auto buttons = newLiveView->GetReplyButtons();
     ASSERT_EQ(buttons.size(), 1u);
     EXPECT_EQ(buttons.front()->GetTitle(), "newReply");
+}
+
+/**
+ * @tc.name: IncrementalUpdateLiveview_ClearReplyButtons_0100
+ * @tc.desc: An incremental update carrying an explicit empty array clears the stored reply buttons.
+ * @tc.type: FUNC
+ * @tc.require: issue
+ */
+HWTEST_F(NotificationRequestTest, IncrementalUpdateLiveview_ClearReplyButtons_0100, Level1)
+{
+    auto oldLiveView = std::make_shared<NotificationLiveViewContent>();
+    ASSERT_TRUE(oldLiveView->AddReplyButton(MakeReplyButtonForRequest("oldReply")));
+    auto oldRequest = MakeLiveViewRequest(10, NotificationLiveViewContent::LiveViewStatus::LIVE_VIEW_CREATE,
+        oldLiveView);
+    ASSERT_NE(oldRequest, nullptr);
+
+    auto newLiveView = std::make_shared<NotificationLiveViewContent>();
+    newLiveView->SetReplyButtons({});
+    newLiveView->SetLiveViewStatus(NotificationLiveViewContent::LiveViewStatus::LIVE_VIEW_INCREMENTAL_UPDATE);
+    NotificationRequest newRequest(10);
+    newRequest.SetSlotType(NotificationConstant::SlotType::LIVE_VIEW);
+    newRequest.SetContent(std::make_shared<NotificationContent>(newLiveView));
+
+    newRequest.FillMissingParameters(oldRequest);
+
+    EXPECT_EQ(newLiveView->GetReplyButtonCount(), 0u);
+    EXPECT_TRUE(newLiveView->HasReplyButtons());
+}
+
+/**
+ * @tc.name: IncrementalUpdateLiveview_InheritEmptyPresence_0100
+ * @tc.desc: An incremental update without replyButtons inherits the stored explicit-empty state too.
+ * @tc.type: FUNC
+ * @tc.require: issue
+ */
+HWTEST_F(NotificationRequestTest, IncrementalUpdateLiveview_InheritEmptyPresence_0100, Level1)
+{
+    auto oldLiveView = std::make_shared<NotificationLiveViewContent>();
+    oldLiveView->SetReplyButtons({});
+    auto oldRequest = MakeLiveViewRequest(10, NotificationLiveViewContent::LiveViewStatus::LIVE_VIEW_CREATE,
+        oldLiveView);
+    ASSERT_NE(oldRequest, nullptr);
+
+    auto newLiveView = std::make_shared<NotificationLiveViewContent>();
+    newLiveView->SetLiveViewStatus(NotificationLiveViewContent::LiveViewStatus::LIVE_VIEW_INCREMENTAL_UPDATE);
+    NotificationRequest newRequest(10);
+    newRequest.SetSlotType(NotificationConstant::SlotType::LIVE_VIEW);
+    newRequest.SetContent(std::make_shared<NotificationContent>(newLiveView));
+
+    newRequest.FillMissingParameters(oldRequest);
+
+    EXPECT_EQ(newLiveView->GetReplyButtonCount(), 0u);
+    EXPECT_TRUE(newLiveView->HasReplyButtons());
 }
 
 /**
@@ -3648,6 +3703,7 @@ HWTEST_F(NotificationRequestTest, FullUpdateLiveview_NoReplyButtonsInherited_010
     newRequest.FillMissingParameters(oldRequest);
 
     EXPECT_EQ(newLiveView->GetReplyButtonCount(), 0u);
+    EXPECT_FALSE(newLiveView->HasReplyButtons());
 }
 } // namespace Notification
 } // namespace OHOS

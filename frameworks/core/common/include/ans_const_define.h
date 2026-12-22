@@ -53,9 +53,9 @@ constexpr uint32_t MAX_SLOT_SIZE = 1000;
 constexpr uint32_t MAX_VIBRATION_VALUES_SIZE = 1000;
 constexpr uint32_t MAX_EXTENSION_SUBSCRIPTION_INFO_SIZE = 1000;
 /**
- * Client-side timeout of triggerUserReply (OPEN-022): the server total is 20 s, plus a 5 s margin.
+ * Client-side timeout of triggerUserReply (OPEN-022): the server total is 14 s, plus a 1 s margin.
  */
-constexpr int64_t USER_REPLY_SDK_TIMEOUT_MS = 25000;
+constexpr int64_t USER_REPLY_SDK_TIMEOUT_MS = 15000;
 /**
  * Length limits of triggerUserReply parameters (UTF-8 bytes, OPEN-034); shared by NAPI/ANI/service.
  */

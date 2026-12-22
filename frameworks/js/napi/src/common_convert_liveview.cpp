@@ -452,16 +452,71 @@ napi_value Common::SetNotificationLiveViewContent(
     return SetNotificationLiveViewReplyButtons(env, liveViewContent, result);
 }
 
+namespace {
+bool SetNotificationLiveViewReplyButton(const napi_env &env,
+    const std::shared_ptr<NotificationActionButton> &actionButton, napi_value &result)
+{
+    if (actionButton == nullptr) {
+        ANS_LOGE("null actionButton");
+        return false;
+    }
+
+    napi_value value = nullptr;
+    napi_create_string_utf8(env, actionButton->GetTitle().c_str(), NAPI_AUTO_LENGTH, &value);
+    napi_set_named_property(env, result, "title", value);
+
+    std::shared_ptr<AbilityRuntime::WantAgent::WantAgent> agent = actionButton->GetWantAgent();
+    if (agent == nullptr) {
+        napi_set_named_property(env, result, "wantAgent", Common::NapiGetNull(env));
+    } else {
+        napi_value wantAgent = Common::CreateWantAgentByJS(env, agent);
+        napi_set_named_property(env, result, "wantAgent", wantAgent);
+    }
+
+    std::shared_ptr<Media::PixelMap> icon = actionButton->GetIcon();
+    if (icon) {
+        napi_value iconResult = Media::PixelMapNapi::CreatePixelMap(env, icon);
+        napi_valuetype valuetype = napi_undefined;
+        NAPI_CALL_BASE(env, napi_typeof(env, iconResult, &valuetype), false);
+        if (valuetype == napi_undefined) {
+            ANS_LOGE("icon result is undefined");
+            napi_set_named_property(env, result, "icon", Common::NapiGetNull(env));
+        } else {
+            napi_set_named_property(env, result, "icon", iconResult);
+        }
+    }
+
+    Common::SetNotificationActionButtonByExtras(env, actionButton, result);
+
+    // userInput is optional for reply buttons; only expose it when present.
+    std::shared_ptr<NotificationUserInput> userInput = actionButton->GetUserInput();
+    if (userInput != nullptr) {
+        napi_value userInputResult = nullptr;
+        napi_create_object(env, &userInputResult);
+        Common::SetNotificationActionButtonByUserInput(env, userInput, userInputResult);
+        napi_set_named_property(env, result, "userInput", userInputResult);
+    }
+    return true;
+}
+} // namespace
+
 napi_value Common::SetNotificationLiveViewReplyButtons(const napi_env &env,
     const NotificationLiveViewContent *liveViewContent, napi_value &result)
 {
     if (liveViewContent == nullptr) {
         return NapiGetBoolean(env, true);
     }
-    if (liveViewContent->GetReplyButtonCount() == 0) {
+    if (!liveViewContent->HasReplyButtons() && liveViewContent->GetReplyButtonCount() == 0) {
         return NapiGetBoolean(env, true);
     }
     const auto replyButtons = liveViewContent->GetReplyButtons();
+    if (replyButtons.empty()) {
+        // An explicitly carried empty array is exposed as [] so callers can tell it apart from absent.
+        napi_value emptyArr = nullptr;
+        napi_create_array(env, &emptyArr);
+        napi_set_named_property(env, result, "replyButtons", emptyArr);
+        return NapiGetBoolean(env, true);
+    }
     napi_value arr = nullptr;
     napi_create_array(env, &arr);
     uint32_t count = 0;
@@ -471,13 +526,15 @@ napi_value Common::SetNotificationLiveViewReplyButtons(const napi_env &env,
         }
         napi_value buttonResult = nullptr;
         napi_create_object(env, &buttonResult);
-        if (SetNotificationActionButton(env, button, buttonResult)) {
+        if (SetNotificationLiveViewReplyButton(env, button, buttonResult)) {
             napi_set_element(env, arr, count, buttonResult);
             count++;
         }
     }
     if (count != 0) {
         napi_set_named_property(env, result, "replyButtons", arr);
+    } else {
+        ANS_LOGE("failed to convert reply buttons");
     }
     return NapiGetBoolean(env, true);
 }
@@ -1427,6 +1484,13 @@ napi_value Common::GetNotificationLiveViewReplyButtons(const napi_env &env, cons
         Common::NapiThrowLegacy(env, ERROR_PARAM_INVALID, msg);
         return nullptr;
     }
+    if (length == 0) {
+        // An explicit empty array clears the stored buttons on an incremental update.
+        liveViewContent->SetReplyButtons({});
+        return NapiGetNull(env);
+    }
+    std::vector<std::shared_ptr<NotificationActionButton>> buttons;
+    buttons.reserve(length);
     for (uint32_t i = 0; i < length; i++) {
         napi_value button = nullptr;
         NAPI_CALL(env, napi_get_element(env, replyButtons, i, &button));
@@ -1441,11 +1505,9 @@ napi_value Common::GetNotificationLiveViewReplyButtons(const napi_env &env, cons
         if (GetNotificationLiveViewReplyButtonDetailed(env, button, pActionButton) == nullptr) {
             return nullptr;
         }
-        if (!liveViewContent->AddReplyButton(pActionButton)) {
-            ANS_LOGE("failed to add reply button");
-            return nullptr;
-        }
+        buttons.emplace_back(pActionButton);
     }
+    liveViewContent->SetReplyButtons(buttons);
     return NapiGetNull(env);
 }
 
