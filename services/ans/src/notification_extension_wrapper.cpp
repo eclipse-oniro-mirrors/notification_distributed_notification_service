@@ -179,13 +179,27 @@ void ExtensionWrapper::InitExtentionWrapper()
         ANS_LOGE("extension wrapper symbol failed, error: %{public}s", dlerror());
         return;
     }
+    if (!InitBannerControlSymbols()) {
+        return;
+    }
+    ANS_LOGI("extension wrapper init success");
+}
+
+bool ExtensionWrapper::InitBannerControlSymbols()
+{
     bannerControlFromProfile_ = (BANNER_CONTROL_FROM_PROFILE)dlsym(extensionWrapperHandle_,
         "BannerControlFromProfile");
     if (bannerControlFromProfile_ == nullptr) {
         ANS_LOGE("extension wrapper symbol failed, error: %{public}s", dlerror());
-        return;
+        return false;
     }
-    ANS_LOGI("extension wrapper init success");
+    bannerControlByBundle_ = (BANNER_CONTROL_BY_BUNDLE)dlsym(extensionWrapperHandle_,
+        "BannerControlByBundle");
+    if (bannerControlByBundle_ == nullptr) {
+        ANS_LOGE("extension wrapper symbol failed, error: %{public}s", dlerror());
+        return false;
+    }
+    return true;
 }
 
 void ExtensionWrapper::CheckIfSetlocalSwitch()
@@ -411,6 +425,15 @@ int32_t ExtensionWrapper::BannerControlFromProfile(const std::string &bundleName
         return -1;
     }
     return bannerControlFromProfile_(bundleName, userId, enabled);
+}
+
+int32_t ExtensionWrapper::BannerControlByBundle(const std::string &bundleName, const int32_t &userId, bool &enabled)
+{
+    if (bannerControlByBundle_ == nullptr) {
+        ANS_LOGE("BannerControlByBundle wrapper symbol failed");
+        return -1;
+    }
+    return bannerControlByBundle_(bundleName, userId, enabled);
 }
 
 int32_t ExtensionWrapper::convertToDelType(int32_t deleteReason)

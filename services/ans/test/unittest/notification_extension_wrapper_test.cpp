@@ -14,6 +14,7 @@
  */
 
 #include "gtest/gtest.h"
+#include <dlfcn.h>
 #define private public
 #include "notification_extension_wrapper.h"
 #undef private
@@ -539,6 +540,173 @@ HWTEST_F(NotificationExtensionWrapperTest, BannerControlFromProfile_00004, TestS
     // Assert
     EXPECT_EQ(result, -1);
     EXPECT_FALSE(enabled);
+}
+
+/**
+ * @tc.name: BannerControlByBundle_00001
+ * @tc.desc: Test BannerControlByBundle when bannerControlByBundle_ is nullptr
+ * @tc.type: FUNC
+ * @tc.require: issue
+ */
+HWTEST_F(NotificationExtensionWrapperTest, BannerControlByBundle_00001, TestSize.Level0)
+{
+    // Arrange
+    ExtensionWrapper wrapper;
+    wrapper.bannerControlByBundle_ = nullptr;
+    std::string bundleName = "testBundle";
+    int32_t userId = 100;
+    bool enabled = false;
+
+    // Act
+    int32_t result = wrapper.BannerControlByBundle(bundleName, userId, enabled);
+
+    // Assert
+    EXPECT_EQ(result, -1);
+    EXPECT_FALSE(enabled);
+}
+
+/**
+ * @tc.name: BannerControlByBundle_00002
+ * @tc.desc: Test BannerControlByBundle when bannerControlByBundle_ returns ERR_OK with enabled=true
+ * @tc.type: FUNC
+ * @tc.require: issue
+ */
+HWTEST_F(NotificationExtensionWrapperTest, BannerControlByBundle_00002, TestSize.Level0)
+{
+    // Arrange
+    ExtensionWrapper wrapper;
+    auto mockBannerControlByBundle = [](const std::string &bundleName,
+        const int32_t &userId, bool &enabled) {
+        enabled = true;
+        return 0;
+    };
+    wrapper.bannerControlByBundle_ = mockBannerControlByBundle;
+    std::string bundleName = "testBundle";
+    int32_t userId = 100;
+    bool enabled = false;
+
+    // Act
+    int32_t result = wrapper.BannerControlByBundle(bundleName, userId, enabled);
+
+    // Assert
+    EXPECT_EQ(result, 0);
+    EXPECT_TRUE(enabled);
+}
+
+/**
+ * @tc.name: BannerControlByBundle_00003
+ * @tc.desc: Test BannerControlByBundle when bannerControlByBundle_ returns ERR_OK with enabled=false
+ * @tc.type: FUNC
+ * @tc.require: issue
+ */
+HWTEST_F(NotificationExtensionWrapperTest, BannerControlByBundle_00003, TestSize.Level0)
+{
+    // Arrange
+    ExtensionWrapper wrapper;
+    auto mockBannerControlByBundle = [](const std::string &bundleName,
+        const int32_t &userId, bool &enabled) {
+        enabled = false;
+        return 0;
+    };
+    wrapper.bannerControlByBundle_ = mockBannerControlByBundle;
+    std::string bundleName = "testBundle";
+    int32_t userId = 100;
+    bool enabled = true;
+
+    // Act
+    int32_t result = wrapper.BannerControlByBundle(bundleName, userId, enabled);
+
+    // Assert
+    EXPECT_EQ(result, 0);
+    EXPECT_FALSE(enabled);
+}
+
+/**
+ * @tc.name: BannerControlByBundle_00004
+ * @tc.desc: Test BannerControlByBundle when bannerControlByBundle_ returns error
+ * @tc.type: FUNC
+ * @tc.require: issue
+ */
+HWTEST_F(NotificationExtensionWrapperTest, BannerControlByBundle_00004, TestSize.Level0)
+{
+    // Arrange
+    ExtensionWrapper wrapper;
+    auto mockBannerControlByBundle = [](const std::string &bundleName,
+        const int32_t &userId, bool &enabled) {
+        enabled = false;
+        return -1;
+    };
+    wrapper.bannerControlByBundle_ = mockBannerControlByBundle;
+    std::string bundleName = "testBundle";
+    int32_t userId = 100;
+    bool enabled = true;
+
+    // Act
+    int32_t result = wrapper.BannerControlByBundle(bundleName, userId, enabled);
+
+    // Assert
+    EXPECT_EQ(result, -1);
+    EXPECT_FALSE(enabled);
+}
+
+/**
+ * @tc.name: BannerControlByBundle_00005
+ * @tc.desc: Test BannerControlByBundle passes bundleName and userId to the extension symbol unchanged
+ * @tc.type: FUNC
+ * @tc.require: issue
+ */
+HWTEST_F(NotificationExtensionWrapperTest, BannerControlByBundle_00005, TestSize.Level0)
+{
+    // Arrange
+    static std::string capturedBundleName;
+    static int32_t capturedUserId = 0;
+    ExtensionWrapper wrapper;
+    auto mockBannerControlByBundle = [](const std::string &bundleName,
+        const int32_t &userId, bool &enabled) {
+        capturedBundleName = bundleName;
+        capturedUserId = userId;
+        enabled = true;
+        return 0;
+    };
+    wrapper.bannerControlByBundle_ = mockBannerControlByBundle;
+    std::string bundleName = "com.ohos.banner";
+    int32_t userId = 101;
+    bool enabled = false;
+
+    // Act
+    int32_t result = wrapper.BannerControlByBundle(bundleName, userId, enabled);
+
+    // Assert
+    EXPECT_EQ(result, 0);
+    EXPECT_TRUE(enabled);
+    EXPECT_EQ(capturedBundleName, bundleName);
+    EXPECT_EQ(capturedUserId, userId);
+}
+
+/**
+ * @tc.name: InitBannerControlSymbols_00001
+ * @tc.desc: Test InitBannerControlSymbols returns false when the library does not export the symbols.
+ * @tc.type: FUNC
+ * @tc.require: issue
+ */
+HWTEST_F(NotificationExtensionWrapperTest, InitBannerControlSymbols_00001, TestSize.Level0)
+{
+    // Arrange: libc never exports the banner control symbols. The wrapper closes the handle on destruction.
+    void *handle = dlopen("libc.so", RTLD_NOW);
+    if (handle == nullptr) {
+        GTEST_SKIP() << "libc.so is not loadable in this environment";
+    }
+    ExtensionWrapper wrapper;
+    wrapper.extensionWrapperHandle_ = handle;
+    wrapper.bannerControlFromProfile_ = nullptr;
+    wrapper.bannerControlByBundle_ = nullptr;
+
+    // Act
+    bool result = wrapper.InitBannerControlSymbols();
+
+    // Assert
+    EXPECT_FALSE(result);
+    EXPECT_EQ(wrapper.bannerControlFromProfile_, nullptr);
 }
 
 /**

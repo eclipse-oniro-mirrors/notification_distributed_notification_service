@@ -87,6 +87,29 @@ HWTEST_F(NotificationConfigParseTest, IsBannerEnabled_00002, Function | SmallTes
 }
 
 /**
+ * @tc.name: IsBannerEnabled_00003
+ * @tc.desc: Test IsBannerEnabled falls through to appPrivileges after BannerControlFromProfile and
+ *           BannerControlByBundle do not enable the banner.
+ * @tc.type: FUNC
+ * @tc.require: issue
+ */
+HWTEST_F(NotificationConfigParseTest, IsBannerEnabled_00003, Function | SmallTest | Level1)
+{
+    auto inst = NotificationConfigParse::GetInstance();
+    // Only the banner bit (index 1) is set, so a true result can only come from appPrivileges.
+    InjectConfig(nlohmann::json{
+        {"appPrivileges", {{"com.test.banner", "01000"}}}
+    });
+    ASSERT_NE(inst->GetAppPrivileges("com.test.banner"), nullptr);
+    EXPECT_TRUE(inst->IsBannerEnabled("com.test.banner"));
+
+    // Bundle without privileges: the extension queries do not enable the banner in the test environment.
+    EXPECT_EQ(inst->GetAppPrivileges("com.no.privilege"), nullptr);
+    EXPECT_FALSE(inst->IsBannerEnabled("com.no.privilege"));
+    RestoreConfig();
+}
+
+/**
  * @tc.name: IsReportTrustList_00001
  * @tc.desc: Test IsReportTrustList with empty set.
  * @tc.type: FUNC
