@@ -558,13 +558,6 @@ napi_value NapiIsDistributedEnableByBundle(napi_env env, napi_callback_info info
         return Common::NapiGetUndefined(env);
     }
 
-#ifndef ANS_FEATURE_ORIGINAL_DISTRIBUTED
-    if (!params.hasDeviceType) {
-        Common::NapiThrow(env, ERR_ANS_INNER_DEVICE_NOT_SUPPORT);
-        return Common::NapiGetUndefined(env);
-    }
-#endif
-
     AsyncCallbackInfoIsEnabledByBundle *asynccallbackinfo =
         new (std::nothrow) AsyncCallbackInfoIsEnabledByBundle {.env = env, .asyncWork = nullptr, .params = params};
     if (!asynccallbackinfo) {
@@ -596,9 +589,12 @@ napi_value NapiIsDistributedEnableByBundle(napi_env env, napi_callback_info info
                     ANS_LOGI("isDistributedEnableByType has deviceType %{public}d code=%{public}d", enabledType,
                         asynccallbackinfo->info.errorCode);
                 } else {
-                    asynccallbackinfo->info.errorCode =
-                        AnsNotification::GetInstance()->IsDistributedEnableByBundle(
-                            asynccallbackinfo->params.option, asynccallbackinfo->enable);
+#ifdef ANS_FEATURE_ORIGINAL_DISTRIBUTED
+                    asynccallbackinfo->info.errorCode = AnsNotification::GetInstance()->IsDistributedEnableByBundle(
+                        asynccallbackinfo->params.option, asynccallbackinfo->enable);
+#else
+                    asynccallbackinfo->info.errorCode = ERR_ANS_INNER_DEVICE_NOT_SUPPORT;
+#endif
                 }
             }
         },
