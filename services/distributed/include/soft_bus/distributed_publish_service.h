@@ -16,6 +16,8 @@
 #ifndef DISTRIBUTED_INCLUDE_SOFTBUS_DISTRIBUTED_PUBLISH_SERVICE_H
 #define DISTRIBUTED_INCLUDE_SOFTBUS_DISTRIBUTED_PUBLISH_SERVICE_H
 
+#include <functional>
+
 #include "tlv_box.h"
 #include "notification.h"
 #include "request_box.h"
@@ -45,7 +47,8 @@ public:
 #ifdef DISTRIBUTED_FEATURE_MASTER
     void RemoveAllDistributedNotifications(
         const DistributedDeviceInfo& deviceInfo, const int32_t operationType, const int32_t operationReason,
-        const int32_t slotTypeInt = static_cast<int32_t>(NotificationConstant::SlotType::ILLEGAL_TYPE));
+        const int32_t slotTypeInt = static_cast<int32_t>(NotificationConstant::SlotType::ILLEGAL_TYPE),
+        const std::function<void(int32_t)> &onSendResult = nullptr);
     void SyncLiveViewNotification(const DistributedDeviceInfo peerDevice, bool isForce);
     void SyncLiveViewList(const DistributedDeviceInfo device, const std::vector<sptr<Notification>>& notifications);
     void SyncLiveViewContent(const DistributedDeviceInfo device, const std::vector<sptr<Notification>>& notifications);

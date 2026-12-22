@@ -21,6 +21,7 @@
 #include "ans_service_errors.h"
 #include "distributed_data_define.h"
 #include "distributed_device_status.h"
+#include "distributed_extension_service.h"
 #include "mock_device_manager_impl.h"
 
 namespace OHOS {
@@ -95,6 +96,77 @@ HWTEST_F(DistributedDeviceStatusTest, DeviceData_00001, Function | SmallTest | L
         "pad", 1);
     ASSERT_EQ(deviceStatus.deviceType.empty(), false);
 #endif
+}
+
+/**
+ * @tc.name: Device status check
+ * @tc.desc: Check IsDeviceUsing query and new device state visibility after SetDeviceStatus.
+ * @tc.type: FUNC
+ * @tc.require: issue
+ */
+HWTEST_F(DistributedDeviceStatusTest, DeviceData_00002, Function | SmallTest | Level1)
+{
+    auto instance = DelayedSingleton<DistributedDeviceStatus>::GetInstance();
+#ifdef ALL_SCENARIO_COLLABORATION
+    auto &extension = DistributedExtensionService::GetInstance();
+    bool observerTriggered = false;
+    bool stateStoredAtEmit = false;
+    extension.statusChangeObserver_ = [&](const DeviceStatueChangeInfo &info) {
+        if (info.changeType != DeviceStatueChangeType::DEVICE_USING_ONLINE ||
+            info.deviceId != "recoverUdid") {
+            return;
+        }
+        observerTriggered = true;
+        for (const auto &device : instance->deviceInfo_) {
+            if (device.deviceType == "tablet" && device.deviceId == "recoverUdid" &&
+                (device.status & (1 << DistributedDeviceStatus::USING_FLAG)) != 0) {
+                stateStoredAtEmit = true;
+            }
+        }
+    };
+#endif
+    // new device state visible after SetDeviceStatus
+    int32_t result = instance->SetDeviceStatus("tablet", 1, 1, "recoverUdid", 100);
+    ASSERT_EQ(result, 0);
+#ifdef ALL_SCENARIO_COLLABORATION
+    // state must be stored when the USING event is emitted
+    ASSERT_EQ(observerTriggered, true);
+    ASSERT_EQ(stateStoredAtEmit, true);
+    extension.statusChangeObserver_ = nullptr;
+#endif
+    ASSERT_EQ(instance->IsDeviceUsing("tablet", "recoverUdid"), true);
+    DeviceStatus deviceStatus = instance->GetMultiDeviceStatus("tablet", 1);
+    ASSERT_EQ(deviceStatus.deviceId, "recoverUdid");
+
+    // clear USING bit
+    result = instance->SetDeviceStatus("tablet", 0, 1, "recoverUdid", 100);
+    ASSERT_EQ(result, 0);
+    ASSERT_EQ(instance->IsDeviceUsing("tablet", "recoverUdid"), false);
+
+    // unknown type/id
+    ASSERT_EQ(instance->IsDeviceUsing("tablet", "noSuchUdid"), false);
+    ASSERT_EQ(instance->IsDeviceUsing("2in1", "recoverUdid"), false);
+}
+
+/**
+ * @tc.name: Device status check
+ * @tc.desc: RecoverUsingStatus invokes the callback only while the device USING bit is set.
+ * @tc.type: FUNC
+ * @tc.require: issue
+ */
+HWTEST_F(DistributedDeviceStatusTest, DeviceData_00003, Function | SmallTest | Level1)
+{
+    auto instance = DelayedSingleton<DistributedDeviceStatus>::GetInstance();
+    const std::string udid = "recoverUsingUdid";
+    ASSERT_EQ(instance->SetDeviceStatus("tablet", 1, 1, udid, 100), 0);
+    int32_t callbackCount = 0;
+    ASSERT_EQ(instance->RecoverUsingStatus("tablet", udid, [&]() { callbackCount++; }), true);
+    ASSERT_EQ(callbackCount, 1);
+
+    ASSERT_EQ(instance->SetDeviceStatus("tablet", 0, 1, udid, 100), 0);
+    callbackCount = 0;
+    ASSERT_EQ(instance->RecoverUsingStatus("tablet", udid, [&]() { callbackCount++; }), false);
+    ASSERT_EQ(callbackCount, 0);
 }
 }
 }

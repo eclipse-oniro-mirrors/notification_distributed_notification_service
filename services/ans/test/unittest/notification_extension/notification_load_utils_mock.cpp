@@ -16,6 +16,8 @@
 #include "notification_load_utils.h"
 
 #include <map>
+#include <mutex>
+#include <vector>
 #include <dlfcn.h>
 #include "distributed_data_define.h"
 #include "ans_log_wrapper.h"
@@ -26,6 +28,8 @@ namespace Notification {
 
 static bool g_notificationProxyValid = false;
 static std::map<std::string, std::string> g_deviceList;
+static std::mutex g_statusChangeMutex;
+static std::vector<DeviceStatueChangeInfo> g_statusChangeRecords;
 
 void DeviceCheck::ResetDeviceData()
 {
@@ -45,6 +49,18 @@ std::string DeviceCheck::GetDeviceNetworkId(std::string deviceId)
     return g_deviceList[deviceId];
 }
 
+std::vector<DeviceStatueChangeInfo> DeviceCheck::GetStatusChangeRecords()
+{
+    std::lock_guard<std::mutex> lock(g_statusChangeMutex);
+    return g_statusChangeRecords;
+}
+
+void DeviceCheck::ResetStatusChangeRecords()
+{
+    std::lock_guard<std::mutex> lock(g_statusChangeMutex);
+    g_statusChangeRecords.clear();
+}
+
 int32_t InitLocalDevice(const std::string &deviceId, uint16_t deviceType,
     DistributedDeviceConfig config, DistributedHaCallbacks callbacks)
 {
@@ -60,6 +76,8 @@ void AddDevice(const std::string &deviceId, const std::string &udid, uint16_t de
 
 void DeviceStatusChange(const DeviceStatueChangeInfo& changeInfo)
 {
+    std::lock_guard<std::mutex> lock(g_statusChangeMutex);
+    g_statusChangeRecords.push_back(changeInfo);
     return;
 }
 

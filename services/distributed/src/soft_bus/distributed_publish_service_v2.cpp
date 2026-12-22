@@ -240,7 +240,8 @@ void DistributedPublishService::OnRemoveNotifications(const DistributedDeviceInf
 
 #ifdef DISTRIBUTED_FEATURE_MASTER
 void DistributedPublishService::RemoveAllDistributedNotifications(const DistributedDeviceInfo& deviceInfo,
-    const int32_t operationType, const int32_t operationReason, const int32_t slotTypeInt)
+    const int32_t operationType, const int32_t operationReason, const int32_t slotTypeInt,
+    const std::function<void(int32_t)> &onSendResult)
 {
     std::shared_ptr<RemoveAllDistributedNotificationsBox> removeBox =
         std::make_shared<RemoveAllDistributedNotificationsBox>();
@@ -261,6 +262,7 @@ void DistributedPublishService::RemoveAllDistributedNotifications(const Distribu
     ANS_LOGI("Remove all distributed:%{public}s", StringAnonymous(deviceInfo.deviceId_).c_str());
     std::shared_ptr<PackageInfo> packageInfo = std::make_shared<PackageInfo>(removeBox, deviceInfo,
         TransDataType::DATA_TYPE_BYTES, DELETE_ERROR_EVENT_CODE);
+    packageInfo->onSendResult_ = onSendResult;
     DistributedSendAdapter::GetInstance().SendPackage(packageInfo);
 }
 

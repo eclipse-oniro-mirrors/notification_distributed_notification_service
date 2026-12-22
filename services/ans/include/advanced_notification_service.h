@@ -2648,7 +2648,8 @@ private:
         const int32_t removeReason);
     ErrCode RemoveDistributedNotifications(const NotificationConstant::SlotType& slotType,
         const int32_t removeReason,
-        const NotificationConstant::DistributedDeleteType& deleteType);
+        const NotificationConstant::DistributedDeleteType& deleteType,
+        const std::string& deviceId = "");
     ErrCode RemoveDistributedNotificationsByDeviceId(const std::string& deviceId,
         const int32_t removeReason);
     void RemoveDistributedNotificationsByBundle(const sptr<NotificationBundleOption> &bundleOption,

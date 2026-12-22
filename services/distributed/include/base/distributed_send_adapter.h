@@ -16,6 +16,7 @@
 #ifndef BASE_NOTIFICATION_DISTRIBUTED_SEND_ADAPTER_H
 #define BASE_NOTIFICATION_DISTRIBUTED_SEND_ADAPTER_H
 
+#include <functional>
 #include <list>
 
 #include "distributed_client.h"
@@ -33,6 +34,7 @@ public:
     TransDataType dataType_;
     DistributedDeviceInfo deviceInfo_;
     std::shared_ptr<BoxBase> boxInfo_;
+    std::function<void(int32_t)> onSendResult_ = nullptr;
 };
 
 class DistributedSendAdapter {

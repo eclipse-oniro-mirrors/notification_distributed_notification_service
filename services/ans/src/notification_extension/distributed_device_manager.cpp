@@ -28,6 +28,7 @@ constexpr char const APP_ID[] = "com.ohos.notification_service.3203";
 void DmsInitCallback::OnRemoteDied()
 {
     ANS_LOGW("Dms on remote died.");
+    DistributedDeviceManager::GetInstance().OnDmsRemoteDied();
 }
 
 void DmsStateCallback::OnDeviceOnline(const DmDeviceInfo &deviceInfo)
@@ -67,11 +68,17 @@ DistributedDeviceManager& DistributedDeviceManager::GetInstance()
     return distributedDeviceManager;
 }
 
-void DistributedDeviceManager::InitTrustList()
+void DistributedDeviceManager::InitTrustList(bool force)
 {
-    if (!RegisterDms(false)) {
+    if (!hasInit.load()) {
+        ANS_LOGW("Dms not registered, skip init trust list.");
         return;
     }
+    if (!force && trustListInited_.load()) {
+        ANS_LOGI("AnsDevice trust list already inited.");
+        return;
+    }
+    trustListInited_.store(false);
     std::vector<DmDeviceInfo> deviceInfoList;
     int32_t ret = DistributedHardware::DeviceManager::GetInstance().GetTrustedDeviceList(APP_ID, "",
         true, deviceInfoList);
@@ -79,12 +86,25 @@ void DistributedDeviceManager::InitTrustList()
         ANS_LOGE("Get trust list failed, ret:%{public}d", ret);
         return;
     }
+    bool allEnqueued = true;
     for (auto& deviceInfo : deviceInfoList) {
         ANS_LOGI("AnsDevice trustlist %{public}d, %{public}d, %{public}s, %{public}s", deviceInfo.deviceTypeId,
             deviceInfo.networkType, StringAnonymous(deviceInfo.deviceId).c_str(),
             StringAnonymous(deviceInfo.networkId).c_str());
-        DistributedExtensionService::GetInstance().OnDeviceOnline(deviceInfo);
+        if (!DistributedExtensionService::GetInstance().OnDeviceOnline(deviceInfo)) {
+            allEnqueued = false;
+        }
     }
+    if (hasInit.load()) {
+        trustListInited_.store(allEnqueued);
+    }
+}
+
+void DistributedDeviceManager::OnDmsRemoteDied()
+{
+    hasInit.store(false);
+    trustListInited_.store(false);
+    ANS_LOGW("Reset dms init state after remote died.");
 }
 
 bool DistributedDeviceManager::RegisterDms(bool forceInit)

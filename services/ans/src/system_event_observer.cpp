@@ -243,7 +243,7 @@ void SystemEventObserver::OnReceiveEvent(const EventFwk::CommonEventData &data)
         AdvancedNotificationService::GetInstance()->TryStartExtensionSubscribeService();
 #endif
 #ifdef ALL_SCENARIO_COLLABORATION
-        DistributedDeviceManager::GetInstance().InitTrustList();
+        DistributedDeviceManager::GetInstance().InitTrustList(true);
 #endif
         return;
     } else if (action == EventFwk::CommonEventSupport::COMMON_EVENT_USER_REMOVED) {

@@ -15,17 +15,26 @@
 
 #include "notification_helper.h"
 
+#include "mock_notification_helper.h"
+
 namespace OHOS::Notification {
-namespace {}
 
 ErrCode NotificationHelper::SubscribeNotification(const std::shared_ptr<NotificationSubscriber> &subscriber,
     const sptr<NotificationSubscribeInfo> &subscribeInfo)
 {
-    return ERR_OK;
+    MockNotificationHelperRecord::GetInstance().OnSubscribe();
+    return MockNotificationHelperRecord::GetInstance().GetSubscribeResult();
 }
 
 ErrCode NotificationHelper::UnSubscribeNotification(const std::shared_ptr<NotificationSubscriber> &subscriber)
 {
+    return ERR_OK;
+}
+
+ErrCode NotificationHelper::PublishNotification(const NotificationRequest &request,
+    const std::string &instanceKey)
+{
+    MockNotificationHelperRecord::GetInstance().OnPublish();
     return ERR_OK;
 }
 } // namespace OHOS::Notification

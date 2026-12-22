@@ -18,8 +18,13 @@
 
 #include "device_manager_impl.h"
 
+#include <string>
+#include <vector>
+
 namespace OHOS {
 namespace Notification {
+
+struct DeviceStatueChangeInfo;
 
 class DeviceTrigger {
 public:
@@ -40,6 +45,8 @@ public:
     static bool CheckDeviceOnline();
     static void ResetDeviceData();
     static std::string GetDeviceNetworkId(std::string deviceId);
+    static std::vector<DeviceStatueChangeInfo> GetStatusChangeRecords();
+    static void ResetStatusChangeRecords();
 };
 
 } // namespace Notification

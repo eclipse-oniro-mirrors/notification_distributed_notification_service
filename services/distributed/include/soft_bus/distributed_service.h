@@ -16,17 +16,22 @@
 #ifndef BASE_NOTIFICATION_DISTRIBUTED_NOTIFICATION_SERVICE_H
 #define BASE_NOTIFICATION_DISTRIBUTED_NOTIFICATION_SERVICE_H
 
-#include <memory>
-#include <string>
 #include <atomic>
+#include <cstdint>
+#include <functional>
+#include <map>
+#include <memory>
+#include <mutex>
+#include <set>
+#include <string>
+#include <unordered_set>
+
 #include "ffrt_queue_impl.h"
 #include "socket.h"
 #include "distributed_subscriber.h"
 #include "distributed_device_data.h"
 #include "request_box.h"
 #include "match_box.h"
-#include <functional>
-#include <unordered_set>
 #include "distributed_data_define.h"
 #include "response_box.h"
 
@@ -74,11 +79,21 @@ private:
     bool CheckCollaborationAbility(const DistributedDeviceInfo device, const std::string &extraData);
 #ifdef DISTRIBUTED_FEATURE_MASTER
     void HandleSwitchChange(const DeviceStatueChangeInfo &changeInfo);
+    void TryResetPeerNotifications(const DistributedDeviceInfo& device);
+#else
+    void RecoverPadSubscriptionBeforeSync(int32_t type);
 #endif
 
 private:
     Infra::FfrtQueueImpl serviceQueue_;
     std::atomic<bool> isDestroyed_ {false};
+#ifdef DISTRIBUTED_FEATURE_MASTER
+    ffrt::mutex peerResetMutex_;
+    uint64_t peerResetGeneration_ = 0;
+    std::map<std::string, uint64_t> peerResetDeviceGen_;
+    std::set<std::string> peerResetDevices_;
+    std::set<std::string> peerResettingDevices_;
+#endif
 };
 }
 }

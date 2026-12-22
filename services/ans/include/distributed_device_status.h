@@ -17,6 +17,7 @@
 #define BASE_NOTIFICATION_DISTRIBUTED_NOTIFICATION_SERVICE_SERVICES_ANS_INCLUDE_DISTRIBUTED_DEVICE_STATUS_H
 
 #include <cstdint>
+#include <functional>
 #include <singleton.h>
 #include <string>
 #include <vector>
@@ -49,6 +50,10 @@ public:
     uint32_t GetDeviceStatus(const std::string &deviceType);
 
     DeviceStatus GetMultiDeviceStatus(const std::string &deviceType, const uint32_t status);
+
+    bool IsDeviceUsing(const std::string &deviceType, const std::string &deviceId);
+    bool RecoverUsingStatus(const std::string &deviceType, const std::string &deviceId,
+        const std::function<void()> &onUsing);
 
 private:
     ffrt::mutex mapLock_;

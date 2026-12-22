@@ -680,6 +680,46 @@ HWTEST_F(AnsPublishServiceTest, RemoveDistributedNotifications_00005, Function |
 }
 
 /**
+ * @tc.name: RemoveDistributedNotifications_DeviceFilter_00001
+ * @tc.desc: slot-based removal only deletes distributed notifications from the specified device.
+ * @tc.type: FUNC
+ * @tc.require: issue
+ */
+HWTEST_F(AnsPublishServiceTest, RemoveDistributedNotifications_DeviceFilter_00001, Function | SmallTest | Level1)
+{
+    advancedNotificationService_->notificationList_.clear();
+    auto addRecord = [this](bool collaborate, NotificationConstant::SlotType slotType,
+        const std::string& deviceUdid) {
+        sptr<NotificationRequest> request(new (std::nothrow) NotificationRequest());
+        request->SetDistributedCollaborate(collaborate);
+        request->SetSlotType(slotType);
+        if (!deviceUdid.empty()) {
+            auto extendInfo = std::make_shared<AAFwk::WantParams>();
+            extendInfo->SetParam(ANS_EXTENDINFO_INFO_PRE + ANS_EXTENDINFO_DEVICE_ID,
+                AAFwk::String::Box(deviceUdid));
+            request->SetExtendInfo(extendInfo);
+        }
+        sptr<Notification> notification(new (std::nothrow) Notification(request));
+        auto record = std::make_shared<NotificationRecord>();
+        record->request = request;
+        record->notification = notification;
+        advancedNotificationService_->notificationList_.push_back(record);
+    };
+    addRecord(true, NotificationConstant::SlotType::SOCIAL_COMMUNICATION, "targetUdid");
+    addRecord(true, NotificationConstant::SlotType::SOCIAL_COMMUNICATION, "otherUdid");
+    addRecord(false, NotificationConstant::SlotType::SOCIAL_COMMUNICATION, "");
+    addRecord(true, NotificationConstant::SlotType::LIVE_VIEW, "targetUdid");
+    ASSERT_EQ(advancedNotificationService_->notificationList_.size(), 4);
+
+    auto ret = advancedNotificationService_->RemoveDistributedNotifications(
+        NotificationConstant::SlotType::LIVE_VIEW, 99,
+        NotificationConstant::DistributedDeleteType::EXCLUDE_ONE_SLOT, "targetUdid");
+    advancedNotificationService_->SelfClean(false);
+    ASSERT_EQ(ret, (int)ERR_OK);
+    ASSERT_EQ(advancedNotificationService_->notificationList_.size(), 3);
+}
+
+/**
  * @tc.name: RemoveDistributedNotifications_00006
  * @tc.desc: delete distributed notificaitons test permission and param
  * @tc.type: FUNC

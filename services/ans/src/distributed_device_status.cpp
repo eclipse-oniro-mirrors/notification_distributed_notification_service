@@ -160,9 +160,8 @@ ErrCode DistributedDeviceStatus::SetDeviceStatus(const std::string &deviceType, 
     }
 
     if (!existFlag) {
-        DeviceStatus device = DeviceStatus(deviceType, deviceStatusId);
-        ChangeStatus(device, deviceType, status, controlFlag, userId);
-        deviceInfo_.emplace_back(device);
+        deviceInfo_.emplace_back(DeviceStatus(deviceType, deviceStatusId));
+        ChangeStatus(deviceInfo_.back(), deviceType, status, controlFlag, userId);
         ANS_LOGI("Add device %{public}s %{public}s", deviceType.c_str(), StringAnonymous(deviceStatusId).c_str());
     }
     return ERR_OK;
@@ -184,6 +183,36 @@ DeviceStatus DistributedDeviceStatus::GetMultiDeviceStatus(
         }
     }
     return DeviceStatus("", "");
+}
+
+bool DistributedDeviceStatus::IsDeviceUsing(const std::string &deviceType, const std::string &deviceId)
+{
+    std::lock_guard<ffrt::mutex> lock(mapLock_);
+    for (const auto &device : deviceInfo_) {
+        if (device.deviceType == deviceType && device.deviceId == deviceId &&
+            (device.status & (1 << USING_FLAG)) != 0) {
+            return true;
+        }
+    }
+    return false;
+}
+
+bool DistributedDeviceStatus::RecoverUsingStatus(const std::string &deviceType, const std::string &deviceId,
+    const std::function<void()> &onUsing)
+{
+    std::lock_guard<ffrt::mutex> lock(mapLock_);
+    bool usingDevice = false;
+    for (const auto &device : deviceInfo_) {
+        if (device.deviceType == deviceType && device.deviceId == deviceId &&
+            (device.status & (1 << USING_FLAG)) != 0) {
+            usingDevice = true;
+            break;
+        }
+    }
+    if (usingDevice && onUsing != nullptr) {
+        onUsing();
+    }
+    return usingDevice;
 }
 } // namespace Notification
 } // namespace OHOS

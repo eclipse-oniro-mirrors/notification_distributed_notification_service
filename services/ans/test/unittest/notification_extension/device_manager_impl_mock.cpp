@@ -233,6 +233,7 @@ int32_t DeviceManagerImpl::GetUdidByNetworkId(const std::string &pkgName, const 
     if (Notification::g_mockTransDeviceIdToUdid) {
         return -1;
     }
+    udid = netWorkId + "Udid";
     return 0;
 }
 

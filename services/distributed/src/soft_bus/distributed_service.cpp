@@ -48,6 +48,38 @@ static const uint64_t SYNC_TASK_DELAY = 7 * 1000 * 1000;
 // the same wall-clock delay as the previous sleep_for(ADD_DEVICE_SLEEP_TIMES_MS).
 static const uint64_t ADD_DEVICE_CONNECT_DELAY_US =
     static_cast<uint64_t>(ADD_DEVICE_SLEEP_TIMES_MS) * 1000;
+#ifdef DISTRIBUTED_FEATURE_MASTER
+static void EnsurePadSubscribedForMatch(const DistributedDeviceInfo& device)
+{
+    if (!device.IsPadOrPc() ||
+        DistributedSubscribeService::GetInstance().HasSubscriber(device.deviceId_)) {
+        return;
+    }
+    DistributedSubscribeService::GetInstance().SubscribeNotification(device);
+}
+#else
+static void EnablePadDistributedSwitchOnFirstMatch(const DistributedDeviceInfo& device)
+{
+    std::vector<std::string> deviceTypes;
+    ErrCode result = NotificationHelper::GetDistributedDevicelist(deviceTypes);
+    if (result != ERR_OK) {
+        ANS_LOGI("GetDistributedDevicelist fail %{public}d, try set", result);
+    }
+    result = NotificationHelper::UpdateDistributedDeviceList(
+        DistributedDeviceService::DeviceTypeToTypeString(device.deviceType_));
+    if (result != ERR_OK || deviceTypes.size() > 0) {
+        return;
+    }
+    auto localDevice = DistributedDeviceService::GetInstance().GetLocalDevice();
+    std::string localType = DistributedDeviceService::DeviceTypeToTypeString(localDevice.deviceType_);
+    ANS_LOGI("Enable switch first matching");
+    // AuthStatus followed phone And turn on distributed switch
+    NotificationHelper::SetDistributedEnabled(localType, true);
+    NotificationHelper::SetDistributedEnabledBySlot(
+        NotificationConstant::SlotType::LIVE_VIEW, localType,
+        localDevice.deviceType_ == DistributedHardware::DmDeviceType::DEVICE_TYPE_PAD);
+}
+#endif
 }
 
 DistributedService& DistributedService::GetInstance()
@@ -100,6 +132,12 @@ void DistributedService::DestroyService()
         OberverService::GetInstance().Destory();
 #ifdef DISTRIBUTED_FEATURE_MASTER
         DISTRIBUTED_LIVEVIEW_ALL_SCENARIOS_EXTENTION_WRAPPER->UnSubscribeAllConnect();
+        {
+            std::lock_guard<ffrt::mutex> lock(peerResetMutex_);
+            peerResetDevices_.clear();
+            peerResettingDevices_.clear();
+            peerResetDeviceGen_.clear();
+        }
 #endif
         DistributedSubscribeService::GetInstance().UnSubscribeAllNotification();
     });
@@ -188,6 +226,14 @@ void DistributedService::AddDevice(DistributedDeviceInfo device, const std::stri
 
 void DistributedService::ReleaseDevice(const std::string &deviceId, uint16_t deviceType)
 {
+#ifdef DISTRIBUTED_FEATURE_MASTER
+    {
+        std::lock_guard<ffrt::mutex> lock(peerResetMutex_);
+        peerResetDevices_.erase(deviceId);
+        peerResettingDevices_.erase(deviceId);
+        peerResetDeviceGen_.erase(deviceId);
+    }
+#endif
     std::function<void()> subscribeTask = std::bind([deviceId, deviceType]() {
         DistributedDeviceInfo device;
         if (!DistributedDeviceService::GetInstance().GetDeviceInfo(deviceId, device)) {
@@ -529,6 +575,11 @@ void DistributedService::HandleMatchSync(const std::shared_ptr<TlvBox>& boxMessa
         ANS_LOGI("Dans handle match sync failed.");
         return;
     }
+    if (matchType != MatchType::MATCH_SYN && matchType != MatchType::MATCH_ACK) {
+        ANS_LOGW("Dans invalid match type %{public}d %{public}s.", matchType,
+            StringAnonymous(peerDevice.deviceId_).c_str());
+        return;
+    }
     int32_t abilityId = 0;
     matchBox.GetLocalAbility(abilityId);
     ANS_LOGI("Device match %{public}d %{public}d, %{public}s.", matchType, abilityId,
@@ -546,7 +597,14 @@ void DistributedService::HandleMatchSync(const std::shared_ptr<TlvBox>& boxMessa
 #ifdef DISTRIBUTED_FEATURE_MASTER
 void DistributedService::HandleMatchByType(const int32_t matchType, const DistributedDeviceInfo& device)
 {
+    if (matchType != MatchType::MATCH_SYN && matchType != MatchType::MATCH_ACK) {
+        ANS_LOGW("Dans invalid match type %{public}d %{public}s.", matchType,
+            StringAnonymous(device.deviceId_).c_str());
+        return;
+    }
+    TryResetPeerNotifications(device);
     if (matchType == MatchType::MATCH_SYN) {
+        EnsurePadSubscribedForMatch(device);
         DistributedDeviceService::GetInstance().SyncDeviceMatch(device, MatchType::MATCH_ACK);
         DistributedPublishService::GetInstance().SyncLiveViewNotification(device, true);
     } else if (matchType == MatchType::MATCH_ACK) {
@@ -555,13 +613,61 @@ void DistributedService::HandleMatchByType(const int32_t matchType, const Distri
     }
 }
 
+void DistributedService::TryResetPeerNotifications(const DistributedDeviceInfo& device)
+{
+    bool needReset = false;
+    uint64_t generation = 0;
+    {
+        std::lock_guard<ffrt::mutex> lock(peerResetMutex_);
+        if (!isDestroyed_.load() &&
+            peerResetDevices_.count(device.deviceId_) == 0 &&
+            peerResettingDevices_.count(device.deviceId_) == 0) {
+            needReset = true;
+            generation = ++peerResetGeneration_;
+            peerResetDeviceGen_[device.deviceId_] = generation;
+            peerResettingDevices_.insert(device.deviceId_);
+        }
+    }
+    if (!needReset) {
+        return;
+    }
+    ANS_LOGI("Dans reset peer stale notifications %{public}s.", StringAnonymous(device.deviceId_).c_str());
+    std::string deviceId = device.deviceId_;
+    DistributedPublishService::GetInstance().RemoveAllDistributedNotifications(device,
+        NotificationConstant::DistributedDeleteType::EXCLUDE_ONE_SLOT,
+        NotificationConstant::DISTRIBUTED_RELEASE_DELETE,
+        NotificationConstant::SlotType::LIVE_VIEW,
+        [this, deviceId, generation](int32_t result) {
+            std::lock_guard<ffrt::mutex> lock(peerResetMutex_);
+            if (isDestroyed_.load()) {
+                return;
+            }
+            auto iter = peerResetDeviceGen_.find(deviceId);
+            if (iter == peerResetDeviceGen_.end() || iter->second != generation) {
+                return;
+            }
+            peerResettingDevices_.erase(deviceId);
+            if (result != ERR_OK) {
+                ANS_LOGW("Dans reset send failed %{public}s %{public}d.",
+                    StringAnonymous(deviceId).c_str(), result);
+                return;
+            }
+            peerResetDevices_.insert(deviceId);
+        });
+}
+
 #else
 void DistributedService::HandleMatchByType(const int32_t matchType, const DistributedDeviceInfo& device)
 {
+    if (matchType != MatchType::MATCH_SYN && matchType != MatchType::MATCH_ACK) {
+        ANS_LOGW("Dans invalid match type %{public}d %{public}s.", matchType,
+            StringAnonymous(device.deviceId_).c_str());
+        return;
+    }
     if (DistributedDeviceService::GetInstance().IsLocalPadOrPC()) {
         if (matchType == MatchType::MATCH_SYN) {
-            bool isAuth;
             DistributedSubscribeService::GetInstance().SubscribeNotification(device);
+            EnablePadDistributedSwitchOnFirstMatch(device);
             DistributedDeviceService::GetInstance().InitCurrentDeviceStatus();
             DistributedBundleService::GetInstance().SyncInstalledBundles(device, true);
             DistributedDeviceService::GetInstance().SyncDeviceMatch(device, MatchType::MATCH_ACK);
@@ -569,26 +675,6 @@ void DistributedService::HandleMatchByType(const int32_t matchType, const Distri
                 DISTRIBUTED_LIVEVIEW_ALL_SCENARIOS_EXTENTION_WRAPPER->SubscribeAllConnect(true);
                 DistributedDeviceService::GetInstance().SetSubscribeAllConnect(true);
             }
-            std::vector<std::string> deviceTypes;
-            ErrCode result = NotificationHelper::GetDistributedDevicelist(deviceTypes);
-            if (result != ERR_OK) {
-                ANS_LOGI("GetDistributedDevicelist fail %{public}d, try set", result);
-            }
-            result = NotificationHelper::UpdateDistributedDeviceList(
-                DistributedDeviceService::DeviceTypeToTypeString(device.deviceType_));
-            if (result != ERR_OK || deviceTypes.size() > 0) {
-                return;
-            }
-            ANS_LOGI("Enable switch first matching");
-            // AuthStatus followed phone And turn on distributed switch
-            NotificationHelper::SetDistributedEnabled(DistributedDeviceService::DeviceTypeToTypeString(
-                DistributedDeviceService::GetInstance().GetLocalDevice().deviceType_), true);
-            NotificationHelper::SetDistributedEnabledBySlot(
-                NotificationConstant::SlotType::LIVE_VIEW,
-                DistributedDeviceService::DeviceTypeToTypeString(
-                    DistributedDeviceService::GetInstance().GetLocalDevice().deviceType_),
-                DistributedDeviceService::GetInstance().GetLocalDevice().deviceType_ ==
-                DistributedHardware::DmDeviceType::DEVICE_TYPE_PAD);
             return;
         }
     }
@@ -598,6 +684,34 @@ void DistributedService::HandleMatchByType(const int32_t matchType, const Distri
     } else if (matchType == MatchType::MATCH_ACK) {
         DistributedDeviceService::GetInstance().InitCurrentDeviceStatus();
         DistributedSubscribeService::GetInstance().SubscribeNotification(device);
+    }
+}
+#endif
+
+#ifndef DISTRIBUTED_FEATURE_MASTER
+void DistributedService::RecoverPadSubscriptionBeforeSync(int32_t type)
+{
+    if (type != NotificationEventType::PUBLISH_NOTIFICATION &&
+        type != NotificationEventType::SYNC_NOTIFICATION &&
+        type != NotificationEventType::REMOVE_NOTIFICATION &&
+        type != NotificationEventType::REMOVE_ALL_NOTIFICATIONS) {
+        return;
+    }
+    if (!DistributedDeviceService::GetInstance().IsLocalPadOrPC()) {
+        return;
+    }
+    std::map<std::string, DistributedDeviceInfo> peerDevices;
+    DistributedDeviceService::GetInstance().GetDeviceList(peerDevices);
+    for (const auto& peer : peerDevices) {
+        if (peer.second.deviceType_ != DistributedHardware::DmDeviceType::DEVICE_TYPE_PHONE ||
+            (peer.second.peerState_ != DeviceState::STATE_SYNC &&
+            peer.second.peerState_ != DeviceState::STATE_ONLINE) ||
+            DistributedSubscribeService::GetInstance().HasSubscriber(peer.second.deviceId_)) {
+            continue;
+        }
+        ANS_LOGI("Dans recover pad subscription before sync %{public}s.",
+            StringAnonymous(peer.second.deviceId_).c_str());
+        DistributedSubscribeService::GetInstance().SubscribeNotification(peer.second);
     }
 }
 #endif
@@ -614,6 +728,9 @@ void DistributedService::OnHandleMsg(std::shared_ptr<TlvBox>& box)
             return;
         }
         ANS_LOGI("Dans handle message type %{public}d.", type);
+#ifndef DISTRIBUTED_FEATURE_MASTER
+        RecoverPadSubscriptionBeforeSync(type);
+#endif
         switch (type) {
             case NotificationEventType::NOTIFICATION_MATCH_SYNC:
                 HandleMatchSync(box);

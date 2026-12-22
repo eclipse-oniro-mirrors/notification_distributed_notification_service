@@ -30,6 +30,7 @@ public:
     void UnSubscribeAllNotification();
     void SubscribeNotification(const DistributedDeviceInfo peerDevice);
     void UnSubscribeNotification(const std::string &deviceId, uint16_t deviceType, bool releaseDevice = true);
+    bool HasSubscriber(const std::string &deviceId);
 private:
     ffrt::mutex mapLock_;
     std::map<std::string, std::shared_ptr<DistribuedSubscriber>> subscriberMap_;
