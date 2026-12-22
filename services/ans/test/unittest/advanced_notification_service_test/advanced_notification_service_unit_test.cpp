@@ -2458,11 +2458,10 @@ HWTEST_F(AdvancedNotificationServiceUnitTest, PushCheck_100, Function | SmallTes
 {
     auto pushCallbackProxy = new (std::nothrow)MockPushCallBackStub();
     EXPECT_NE(pushCallbackProxy, nullptr);
-    sptr<IRemoteObject> pushCallback = pushCallbackProxy->AsObject();
     sptr<NotificationCheckRequest> notificationCheckRequest = new (std::nothrow)NotificationCheckRequest();
     notificationCheckRequest->SetUid(SYSTEM_APP_UID);
     notificationCheckRequest->SetSlotType(NotificationConstant::SlotType::LIVE_VIEW);
-    sptr<IPushCallBack> pushCallBack = iface_cast<IPushCallBack>(pushCallback);
+    sptr<IPushCallBack> pushCallBack = pushCallbackProxy;
     advancedNotificationService_->pushCallBacks_.insert_or_assign(
         notificationCheckRequest->GetSlotType(), pushCallBack);
     advancedNotificationService_->checkRequests_.insert_or_assign(
