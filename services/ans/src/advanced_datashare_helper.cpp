@@ -253,7 +253,7 @@ bool AdvancedDatashareHelper::QueryByDataShare(Uri &uri, const std::string &key,
         return false;
     }
     result->Close();
-    ANS_LOGI("Query success key:%{public}s,value:%{public}s", key.c_str(), value.c_str());
+    ANS_LOGI("Query success key:%{public}s", key.c_str());
     AddDataShareItems(uri, key, value);
     return true;
 }

@@ -36,6 +36,7 @@
 #include "notification_analytics_util.h"
 #include "notification_clone_notification_switch_info.h"
 #include "notification_config_parse.h"
+#include "rdb_errno.h"
 #include "itimer_info.h"
 #include "system_sound_helper.h"
 #include "os_account_manager.h"
@@ -3499,10 +3500,21 @@ void NotificationPreferences::LoadCollaborationBlockListFromDb(int32_t userId)
     ANS_LOGD("%{public}s, userId: %{public}d", __FUNCTION__, userId);
     // Load block list for this specific userId
     std::string blockListData;
-    if (GetKvFromDb(COLLABORATION_BLOCKLIST, blockListData, userId) != ERR_OK) {
-        ANS_LOGW("No collaboration block list found for userId %{public}d, using empty list", userId);
+    int32_t result = GetKvFromDb(COLLABORATION_BLOCKLIST, blockListData, userId);
+    if (result == NativeRdb::E_EMPTY_VALUES_BUCKET) {
+        // The key does not exist in db: an empty list is the confirmed state for this user.
+        ANS_LOGI("No collaboration block list found for userId %{public}d, using empty list", userId);
         collaborationBlockListCache_[userId] = std::set<std::pair<std::string, int32_t>>();
         collaborationBlockListLoadedMap_[userId] = true;
+        return;
+    }
+    if (result != ERR_OK) {
+        // The query itself failed (e.g. db not ready or being repaired). Keep this user in the
+        // "not loaded" state so that the next IsCollaborationAllowed retries the query, instead of
+        // keeping a wrong empty list until the device reboots.
+        ANS_LOGE("Load collaboration block list from db failed for userId %{public}d, result %{public}d",
+            userId, result);
+        collaborationBlockListLoadedMap_[userId] = false;
         return;
     }
 

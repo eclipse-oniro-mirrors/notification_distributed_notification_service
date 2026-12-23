@@ -15,6 +15,7 @@
 
 #include <gtest/gtest.h>
 
+#include "ans_const_define.h"
 #include "ans_inner_errors.h"
 #include "ans_service_errors.h"
 #include "ans_ut_constant.h"
@@ -4007,6 +4008,44 @@ HWTEST_F(NotificationPreferencesTest, IsCollaborationAllowed_00008, Function | S
     int32_t uid0 = 100 * 200000 + 1000 + 0;
     bool isAllowed0 = notificationPreferences.IsCollaborationAllowed("com.example.clone", uid0);
     EXPECT_EQ(isAllowed0, true);
+}
+
+/**
+ * @tc.name: IsCollaborationAllowed_00012
+ * @tc.desc: Test IsCollaborationAllowed keeps the user unloaded when the db query fails, so it is retried
+ * @tc.type: FUNC
+ */
+HWTEST_F(NotificationPreferencesTest, IsCollaborationAllowed_00012, Function | SmallTest | Level1)
+{
+    NotificationPreferences notificationPreferences;
+    notificationPreferences.preferncesDB_ = std::make_shared<NotificationPreferencesDatabase>();
+    notificationPreferences.preferncesDB_->rdbDataManager_ = nullptr;
+
+    int32_t uid = 100 * 200000 + 1000 + 1;
+    // Fail open for this call, but a failed query must not be cached as "loaded with an empty list".
+    bool isAllowed = notificationPreferences.IsCollaborationAllowed("com.example.test", uid);
+    EXPECT_EQ(isAllowed, true);
+    EXPECT_NE(notificationPreferences.collaborationBlockListLoadedMap_[100], true);
+    EXPECT_EQ(notificationPreferences.collaborationBlockListCache_.count(100), 0);
+}
+
+/**
+ * @tc.name: IsCollaborationAllowed_00013
+ * @tc.desc: Test IsCollaborationAllowed marks the user as loaded with an empty list when the key is absent
+ * @tc.type: FUNC
+ */
+HWTEST_F(NotificationPreferencesTest, IsCollaborationAllowed_00013, Function | SmallTest | Level1)
+{
+    NotificationPreferences notificationPreferences;
+    notificationPreferences.preferncesDB_ = std::make_shared<NotificationPreferencesDatabase>();
+    notificationPreferences.DeleteKvFromDb(COLLABORATION_BLOCKLIST, 100);
+
+    int32_t uid = 100 * 200000 + 1000 + 1;
+    bool isAllowed = notificationPreferences.IsCollaborationAllowed("com.example.test", uid);
+    EXPECT_EQ(isAllowed, true);
+    // An absent key is a confirmed empty list, which is different from a failed query.
+    EXPECT_EQ(notificationPreferences.collaborationBlockListLoadedMap_[100], true);
+    EXPECT_EQ(notificationPreferences.collaborationBlockListCache_[100].size(), 0);
 }
 
 /**
