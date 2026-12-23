@@ -22,6 +22,7 @@ import window from '@ohos.window';
 import display from '@ohos.display';
 import settings from '@ohos.settings';
 import deviceInfo from '@ohos.deviceInfo';
+import systemParameterEnhance from '@ohos.systemParameterEnhance';
 
 const TAG = 'NotificationDialog_Service ';
 const DEFAULT_DISPLAY_ID: number = 0;
@@ -192,4 +193,14 @@ export function isEuropeRegion(context: Context): boolean {
 
 export function isDrp(): boolean {
   return deviceInfo.productSeries === "DRP" || deviceInfo.productSeries === "DRA";
+}
+
+export function isPcMode(): boolean {
+  try {
+    let ret: string = systemParameterEnhance.getSync('persist.sceneboard.ispcmode', 'true');
+    return ret === 'true';
+  } catch (error) {
+    console.error(TAG, `isPcMode error, error code is ${error?.code},message:${error?.message}`);
+  }
+  return true;
 }

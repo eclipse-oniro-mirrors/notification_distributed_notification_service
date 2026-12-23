@@ -27,6 +27,7 @@ import configPolicy from '@ohos.configPolicy';
 import fs from '@ohos.file.fs';
 import Constants from '../common/constant';
 import DisplayUtils from '../common/displayUtils';
+import {isPcMode} from '../common/utils';
 import bundleManager from '@ohos.bundle.bundleManager';
 
 const TAG = 'NotificationDialog_Service ';
@@ -139,6 +140,12 @@ export class EnableNotificationDialog {
       });
       
       await this.readConfig();
+
+      if (this.isPcDevice && !isPcMode()) {
+        this.isPcDevice = false;
+        this.path = EnableNotificationDialog.DIALOG_PATH;
+        console.info(TAG, 'pad model');
+      }
       if (stageModel && this.hasConfig) {
         let subWindowOpts : window.SubWindowOptions = {
           'title': '',
