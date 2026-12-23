@@ -23,7 +23,7 @@
         },
         {
             "name":"reason",
-            "value":"These may include lock screen notifications, banners, badges, sounds, and vibrations. You can change this in Settings.",
+            "value":"Notifications may include alerts, sounds, and badges. You can change this anytime in Settings.",
             "attr":{
                 "priority":"translate"
             }
