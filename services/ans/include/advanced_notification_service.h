@@ -2599,7 +2599,7 @@ private:
     void GetRemoveListForRemoveAllAsAdmin(int32_t userId,
         std::vector<std::shared_ptr<NotificationRecord>> &removeList);
     void ExcuteRemoveNotifications(const std::vector<std::string> &keys, int32_t removeReason);
-    void GetRemoveListForRemoveNtfBySlot(const sptr<NotificationBundleOption> &bundle,
+    void GetRemoveListForRemoveNtfBySlot(const sptr<NotificationBundleOption> &bundle, int32_t reason,
         const sptr<NotificationSlot> &slot, std::vector<std::shared_ptr<NotificationRecord>> &removeList);
     void ExcuteDeleteAll(ErrCode &result, const int32_t reason);
     ErrCode GetNotificationById(const sptr<NotificationBundleOption> &bundle,

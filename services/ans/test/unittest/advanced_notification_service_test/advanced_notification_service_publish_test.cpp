@@ -2334,7 +2334,8 @@ HWTEST_F(AdvancedNotificationServiceTest, GetRemoveListForRemoveNtfBySlot_0100, 
 
     std::vector<std::shared_ptr<NotificationRecord>> removeList;
     EXPECT_EQ(advancedNotificationService_->triggerNotificationList_.size(), 1);
-    advancedNotificationService_->GetRemoveListForRemoveNtfBySlot(bundle, slot, removeList);
+    advancedNotificationService_->GetRemoveListForRemoveNtfBySlot(bundle,
+        NotificationConstant::DISABLE_SLOT_REASON_DELETE, slot, removeList);
     EXPECT_EQ(advancedNotificationService_->triggerNotificationList_.size(), 0);
 }
 
@@ -2373,12 +2374,14 @@ HWTEST_F(AdvancedNotificationServiceTest, GetRemoveListForRemoveNtfBySlot_0200, 
     std::vector<std::shared_ptr<NotificationRecord>> removeList;
     sptr<NotificationBundleOption> bundleOther = new NotificationBundleOption(bundleNameOther, uid);
     ASSERT_NE(bundleOther, nullptr);
-    advancedNotificationService_->GetRemoveListForRemoveNtfBySlot(bundleOther, slot, removeList);
+    advancedNotificationService_->GetRemoveListForRemoveNtfBySlot(bundleOther,
+        NotificationConstant::DISABLE_SLOT_REASON_DELETE, slot, removeList);
     EXPECT_NE(advancedNotificationService_->triggerNotificationList_.size(), 0);
 
     bundleOther = new NotificationBundleOption(bundleName, uidOther);
     ASSERT_NE(bundleOther, nullptr);
-    advancedNotificationService_->GetRemoveListForRemoveNtfBySlot(bundleOther, slot, removeList);
+    advancedNotificationService_->GetRemoveListForRemoveNtfBySlot(bundleOther,
+        NotificationConstant::DISABLE_SLOT_REASON_DELETE, slot, removeList);
     EXPECT_NE(advancedNotificationService_->triggerNotificationList_.size(), 0);
 }
 
@@ -2413,8 +2416,117 @@ HWTEST_F(AdvancedNotificationServiceTest, GetRemoveListForRemoveNtfBySlot_0300, 
     ASSERT_NE(slot, nullptr);
 
     std::vector<std::shared_ptr<NotificationRecord>> removeList;
-    advancedNotificationService_->GetRemoveListForRemoveNtfBySlot(bundle, slot, removeList);
+    advancedNotificationService_->GetRemoveListForRemoveNtfBySlot(bundle,
+        NotificationConstant::DISABLE_SLOT_REASON_DELETE, slot, removeList);
     EXPECT_NE(advancedNotificationService_->triggerNotificationList_.size(), 0);
+}
+
+/**
+ * @tc.number    : GetRemoveListForRemoveNtfBySlot_0400
+ * @tc.name      : GetRemoveListForRemoveNtfBySlot_0400
+ * @tc.desc      : Verify that system liveview is not removed when reason is DISABLE_SLOT_REASON_DELETE
+ */
+HWTEST_F(AdvancedNotificationServiceTest, GetRemoveListForRemoveNtfBySlot_0400, Level1)
+{
+    std::string bundleName = "bundleName";
+    int32_t uid = 2001001;
+
+    std::shared_ptr<NotificationRecord> record = std::make_shared<NotificationRecord>();
+    ASSERT_NE(record, nullptr);
+    sptr<NotificationBundleOption> bundle = new NotificationBundleOption(bundleName, uid);
+    ASSERT_NE(bundle, nullptr);
+    record->bundleOption = bundle;
+    sptr<NotificationRequest> request = new (std::nothrow) NotificationRequest();
+    ASSERT_NE(request, nullptr);
+    request->SetSlotType(NotificationConstant::SlotType::LIVE_VIEW);
+    auto localContent = std::make_shared<NotificationLocalLiveViewContent>();
+    request->SetContent(std::make_shared<NotificationContent>(localContent));
+    record->request = request;
+
+    advancedNotificationService_->triggerNotificationList_.clear();
+    advancedNotificationService_->notificationList_.clear();
+    advancedNotificationService_->notificationList_.push_back(record);
+    sptr<NotificationSlot> slot = new NotificationSlot(NotificationConstant::SlotType::LIVE_VIEW);
+    ASSERT_NE(slot, nullptr);
+
+    std::vector<std::shared_ptr<NotificationRecord>> removeList;
+    advancedNotificationService_->GetRemoveListForRemoveNtfBySlot(bundle,
+        NotificationConstant::DISABLE_SLOT_REASON_DELETE, slot, removeList);
+    EXPECT_EQ(removeList.size(), 0);
+    EXPECT_EQ(advancedNotificationService_->notificationList_.size(), 1);
+    advancedNotificationService_->notificationList_.clear();
+}
+
+/**
+ * @tc.number    : GetRemoveListForRemoveNtfBySlot_0500
+ * @tc.name      : GetRemoveListForRemoveNtfBySlot_0500
+ * @tc.desc      : Verify that system liveview without agent is removed when reason is not DISABLE_SLOT_REASON_DELETE
+ */
+HWTEST_F(AdvancedNotificationServiceTest, GetRemoveListForRemoveNtfBySlot_0500, Level1)
+{
+    std::string bundleName = "bundleName";
+    int32_t uid = 2001001;
+
+    std::shared_ptr<NotificationRecord> record = std::make_shared<NotificationRecord>();
+    ASSERT_NE(record, nullptr);
+    sptr<NotificationBundleOption> bundle = new NotificationBundleOption(bundleName, uid);
+    ASSERT_NE(bundle, nullptr);
+    record->bundleOption = bundle;
+    sptr<NotificationRequest> request = new (std::nothrow) NotificationRequest();
+    ASSERT_NE(request, nullptr);
+    request->SetSlotType(NotificationConstant::SlotType::LIVE_VIEW);
+    auto localContent = std::make_shared<NotificationLocalLiveViewContent>();
+    request->SetContent(std::make_shared<NotificationContent>(localContent));
+    record->request = request;
+
+    advancedNotificationService_->triggerNotificationList_.clear();
+    advancedNotificationService_->notificationList_.clear();
+    advancedNotificationService_->notificationList_.push_back(record);
+    sptr<NotificationSlot> slot = new NotificationSlot(NotificationConstant::SlotType::LIVE_VIEW);
+    ASSERT_NE(slot, nullptr);
+
+    std::vector<std::shared_ptr<NotificationRecord>> removeList;
+    advancedNotificationService_->GetRemoveListForRemoveNtfBySlot(bundle,
+        NotificationConstant::DISABLE_NOTIFICATION_REASON_DELETE, slot, removeList);
+    EXPECT_EQ(removeList.size(), 1);
+    advancedNotificationService_->notificationList_.clear();
+}
+
+/**
+ * @tc.number    : GetRemoveListForRemoveNtfBySlot_0600
+ * @tc.name      : GetRemoveListForRemoveNtfBySlot_0600
+ * @tc.desc      : Verify that agent system liveview is not removed when reason is not DISABLE_SLOT_REASON_DELETE
+ */
+HWTEST_F(AdvancedNotificationServiceTest, GetRemoveListForRemoveNtfBySlot_0600, Level1)
+{
+    std::string bundleName = "bundleName";
+    int32_t uid = 2001001;
+
+    std::shared_ptr<NotificationRecord> record = std::make_shared<NotificationRecord>();
+    ASSERT_NE(record, nullptr);
+    sptr<NotificationBundleOption> bundle = new NotificationBundleOption(bundleName, uid);
+    ASSERT_NE(bundle, nullptr);
+    record->bundleOption = bundle;
+    sptr<NotificationRequest> request = new (std::nothrow) NotificationRequest();
+    ASSERT_NE(request, nullptr);
+    request->SetSlotType(NotificationConstant::SlotType::LIVE_VIEW);
+    auto localContent = std::make_shared<NotificationLocalLiveViewContent>();
+    request->SetContent(std::make_shared<NotificationContent>(localContent));
+    request->SetAgentBundle(std::make_shared<NotificationBundleOption>("agentBundle", 2001002));
+    record->request = request;
+
+    advancedNotificationService_->triggerNotificationList_.clear();
+    advancedNotificationService_->notificationList_.clear();
+    advancedNotificationService_->notificationList_.push_back(record);
+    sptr<NotificationSlot> slot = new NotificationSlot(NotificationConstant::SlotType::LIVE_VIEW);
+    ASSERT_NE(slot, nullptr);
+
+    std::vector<std::shared_ptr<NotificationRecord>> removeList;
+    advancedNotificationService_->GetRemoveListForRemoveNtfBySlot(bundle,
+        NotificationConstant::DISABLE_NOTIFICATION_REASON_DELETE, slot, removeList);
+    EXPECT_EQ(removeList.size(), 0);
+    EXPECT_EQ(advancedNotificationService_->notificationList_.size(), 1);
+    advancedNotificationService_->notificationList_.clear();
 }
 
 /**
