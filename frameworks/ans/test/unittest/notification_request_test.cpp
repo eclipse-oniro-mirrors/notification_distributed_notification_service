@@ -3705,5 +3705,42 @@ HWTEST_F(NotificationRequestTest, FullUpdateLiveview_NoReplyButtonsInherited_010
     EXPECT_EQ(newLiveView->GetReplyButtonCount(), 0u);
     EXPECT_FALSE(newLiveView->HasReplyButtons());
 }
+
+/**
+ * @tc.name: UpdateByOwnerAllowedJson_0100
+ * @tc.desc: isUpdateByOwnerAllowed survives ToJson/FromJson round trip, and legacy JSON defaults to false.
+ * @tc.type: FUNC
+ */
+HWTEST_F(NotificationRequestTest, UpdateByOwnerAllowedJson_0100, Level1)
+{
+    NotificationRequest request(11);
+    request.SetSlotType(NotificationConstant::SlotType::LIVE_VIEW);
+    auto normalContent = std::make_shared<NotificationNormalContent>();
+    normalContent->SetText("UpdateByOwner");
+    request.SetContent(std::make_shared<NotificationContent>(normalContent));
+    request.SetUpdateByOwnerAllowed(true);
+
+    nlohmann::json jsonObject;
+    ASSERT_TRUE(request.ToJson(jsonObject));
+    ASSERT_NE(jsonObject.find("isUpdateByOwnerAllowed"), jsonObject.cend());
+    EXPECT_TRUE(jsonObject.at("isUpdateByOwnerAllowed").get<bool>());
+
+    auto *restored = NotificationRequest::FromJson(jsonObject);
+    ASSERT_NE(restored, nullptr);
+    EXPECT_TRUE(restored->IsUpdateByOwnerAllowed());
+    delete restored;
+
+    jsonObject.erase("isUpdateByOwnerAllowed");
+    auto *legacy = NotificationRequest::FromJson(jsonObject);
+    ASSERT_NE(legacy, nullptr);
+    EXPECT_FALSE(legacy->IsUpdateByOwnerAllowed());
+    delete legacy;
+
+    jsonObject["isUpdateByOwnerAllowed"] = 1;
+    auto *malformed = NotificationRequest::FromJson(jsonObject);
+    ASSERT_NE(malformed, nullptr);
+    EXPECT_FALSE(malformed->IsUpdateByOwnerAllowed());
+    delete malformed;
+}
 } // namespace Notification
 } // namespace OHOS

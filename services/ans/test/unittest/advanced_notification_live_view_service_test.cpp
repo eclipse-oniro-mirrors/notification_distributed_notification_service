@@ -1701,6 +1701,47 @@ HWTEST_F(AnsLiveViewServiceTest, RecoverSystemLiveViewFromDb_00001, Function | S
 }
 
 /**
+ * @tc.name: RecoverSystemLiveViewFromDb_UpdateByOwnerFlag_00003
+ * @tc.desc: A recovered system live view keeps UpdateByOwnerAllowed so the owner update lookup still matches it.
+ * @tc.type: FUNC
+ */
+HWTEST_F(AnsLiveViewServiceTest, RecoverSystemLiveViewFromDb_UpdateByOwnerFlag_00003, Function | SmallTest | Level1)
+{
+    constexpr int32_t userId = 4244;
+    constexpr int32_t ownerUid = 1001;
+    sptr<NotificationRequest> request = new (std::nothrow) NotificationRequest();
+    ASSERT_NE(request, nullptr);
+    request->SetNotificationId(3);
+    request->SetSlotType(NotificationConstant::SlotType::LIVE_VIEW);
+    request->SetReceiverUserId(userId);
+    request->SetCreatorUid(ownerUid);
+    request->SetOwnerUid(ownerUid);
+    request->SetCreatorBundleName("test_system_update_by_owner");
+    request->SetOwnerBundleName("test_system_update_by_owner");
+    request->SetUpdateByOwnerAllowed(true);
+    auto localContent = std::make_shared<NotificationLocalLiveViewContent>();
+    localContent->SetType(1);
+    request->SetContent(std::make_shared<NotificationContent>(localContent));
+    sptr<NotificationBundleOption> bundle = new NotificationBundleOption("test_system_update_by_owner", ownerUid);
+    AdvancedNotificationService::NotificationRequestDb requestDb = { .request = request, .bundleOption = bundle };
+    ASSERT_EQ(advancedNotificationService_->SetNotificationRequestToDbCommon(requestDb), ERR_OK);
+
+    advancedNotificationService_->notificationList_.clear();
+    advancedNotificationService_->RecoverLiveViewFromDb(userId);
+    WaitForSvrQueue();
+    ASSERT_EQ(advancedNotificationService_->notificationList_.size(), 1);
+    auto record = advancedNotificationService_->notificationList_.front();
+    ASSERT_NE(record->request, nullptr);
+    EXPECT_TRUE(record->request->IsSystemLiveView());
+    EXPECT_TRUE(record->request->IsUpdateByOwnerAllowed());
+    EXPECT_NE(advancedNotificationService_->GetFromNotificationList(ownerUid, 3), nullptr);
+
+    advancedNotificationService_->notificationList_.clear();
+    advancedNotificationService_->DoubleDeleteNotificationFromDb(
+        request->GetKey(), request->GetSecureKey(), userId);
+}
+
+/**
  * @tc.name: RecoverSystemLiveViewFromDb_Expired_00002
  * @tc.desc: Test an expired system live view is dropped and removed from the db during recovery.
  * @tc.type: FUNC
