@@ -968,7 +968,7 @@ ErrCode AdvancedNotificationService::RemoveNotificationBySlot(const sptr<Notific
     }
     ErrCode result = ERR_ANS_INNER_NOTIFICATION_NOT_EXISTS;
     std::vector<std::shared_ptr<NotificationRecord>> removeList;
-    GetRemoveListForRemoveNtfBySlot(bundle, slot, removeList);
+    GetRemoveListForRemoveNtfBySlot(bundle, reason, slot, removeList);
 
     std::vector<sptr<Notification>> notifications;
     std::vector<uint64_t> timerIds;
@@ -1005,24 +1005,31 @@ ErrCode AdvancedNotificationService::RemoveNotificationBySlot(const sptr<Notific
 }
 
 void AdvancedNotificationService::GetRemoveListForRemoveNtfBySlot(const sptr<NotificationBundleOption> &bundle,
-    const sptr<NotificationSlot> &slot, std::vector<std::shared_ptr<NotificationRecord>> &removeList)
+    int32_t reason, const sptr<NotificationSlot> &slot, std::vector<std::shared_ptr<NotificationRecord>> &removeList)
 {
     RemoveNtfBySlotFromTriggerNotificationList(bundle, slot);
 
-    for (auto record : notificationList_) {
+    const std::string bundleName = bundle->GetBundleName();
+    const int32_t uid = bundle->GetUid();
+    const NotificationConstant::SlotType slotType = slot->GetType();
+    const bool isSlotDisableReason = (reason == NotificationConstant::DISABLE_SLOT_REASON_DELETE);
+
+    for (const auto &record : notificationList_) {
         if (record == nullptr) {
             ANS_LOGE("null record");
             continue;
         }
-        if ((record->bundleOption->GetBundleName() == bundle->GetBundleName()) &&
-            (record->bundleOption->GetUid() == bundle->GetUid()) &&
-            (record->request->GetSlotType() == slot->GetType())) {
-            if ((record->request->GetAgentBundle() != nullptr && record->request->IsSystemLiveView())) {
-                ANS_LOGW("Agent systemliveview no need remove.");
-                continue;
-            }
-            removeList.push_back(record);
+        if ((record->bundleOption->GetBundleName() != bundleName) ||
+            (record->bundleOption->GetUid() != uid) ||
+            (record->request->GetSlotType() != slotType)) {
+            continue;
         }
+        if (record->request->IsSystemLiveView() &&
+            (isSlotDisableReason || record->request->GetAgentBundle() != nullptr)) {
+            ANS_LOGW("Systemliveview no need remove.");
+            continue;
+        }
+        removeList.push_back(record);
     }
 }
 
