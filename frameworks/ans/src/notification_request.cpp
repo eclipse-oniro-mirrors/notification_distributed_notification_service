@@ -1073,6 +1073,7 @@ bool NotificationRequest::ToJson(nlohmann::json &jsonObject) const
     jsonObject["isAgent"]          = isAgent_;
     jsonObject["isFloatingIcon"]   = floatingIcon_;
     jsonObject["updateOnly"]   = updateOnly_;
+    jsonObject["isUpdateByOwnerAllowed"] = isUpdateByOwnerAllowed_;
     jsonObject["distributedCollaborate"]    = distributedCollaborate_;
 
     jsonObject["creatorBundleName"] = creatorBundleName_;
@@ -2925,6 +2926,11 @@ void NotificationRequest::ConvertJsonToBool(NotificationRequest *target, const n
 
     if (jsonObject.find("updateOnly") != jsonEnd && jsonObject.at("updateOnly").is_boolean()) {
         target->updateOnly_ = jsonObject.at("updateOnly").get<bool>();
+    }
+
+    if (jsonObject.find("isUpdateByOwnerAllowed") != jsonEnd &&
+        jsonObject.at("isUpdateByOwnerAllowed").is_boolean()) {
+        target->isUpdateByOwnerAllowed_ = jsonObject.at("isUpdateByOwnerAllowed").get<bool>();
     }
 
     if (jsonObject.find("distributedCollaborate") != jsonEnd && jsonObject.at("distributedCollaborate").is_boolean()) {
