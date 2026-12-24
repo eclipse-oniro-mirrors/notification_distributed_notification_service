@@ -335,4 +335,31 @@ HWTEST_F(ReminderEventManagerTest, ReminderEventManagerTest_011, Level1)
     EXPECT_TRUE(MockReminderDataManager::callTerminateAlerting_ == false);
     ReminderDataManager::REMINDER_DATA_MANAGER = std::move(manager);
 }
+
+/**
+ * @tc.name: ReminderEventManagerTest_012
+ * @tc.desc: test ReminderEventSubscriber::OnReceiveEvent function
+ * @tc.type: FUNC
+ * @tc.require: issueI5YTF3
+ */
+HWTEST_F(ReminderEventManagerTest, ReminderEventManagerTest_012, Level1)
+{
+    MockReminderDataManager::ResetFlag();
+    EventFwk::MatchingSkills matchingSkills;
+    matchingSkills.AddEvent("usual.event.PARENT_CONTROL_DISPOSED_RULE_CHANGED");
+    EventFwk::CommonEventSubscribeInfo subscriberInfo(matchingSkills);
+    auto subscriber = std::make_shared<ReminderEventManager::ReminderEventSubscriber>(subscriberInfo);
+
+    EventFwk::CommonEventData data;
+    EventFwk::Want want;
+    want.SetAction("usual.event.PARENT_CONTROL_DISPOSED_RULE_CHANGED");
+    data.SetWant(want);
+    auto manager = std::move(ReminderDataManager::REMINDER_DATA_MANAGER);
+    subscriber->OnReceiveEvent(data);
+    EXPECT_TRUE(MockReminderDataManager::callOnDisposedRuleChanged_ == false);
+
+    ReminderDataManager::REMINDER_DATA_MANAGER = std::move(manager);
+    subscriber->OnReceiveEvent(data);
+    EXPECT_TRUE(MockReminderDataManager::callOnDisposedRuleChanged_ == true);
+}
 }  // namespace OHOS::Notification

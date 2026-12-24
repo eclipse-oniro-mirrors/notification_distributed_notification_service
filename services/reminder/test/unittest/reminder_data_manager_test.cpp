@@ -1759,5 +1759,34 @@ HWTEST_F(ReminderDataManagerTest, RefreshFormsByReminder_0005, Level1)
     EXPECT_EQ(AppExecFwk::MockFormMgr::GetSystemAbilityManagerRequestCount(), 1);
     AppExecFwk::MockFormMgr::Reset();
 }
+
+/**
+ * @tc.name: OnDisposedRuleChanged_0001
+ * @tc.desc: Reminder data manager test
+ * @tc.type: FUNC
+ * @tc.require: issueI5YTF3
+ */
+HWTEST_F(ReminderDataManagerTest, OnDisposedRuleChanged_0001, Level1)
+{
+    manager->alertingReminderId_ = -1;
+    manager->OnDisposedRuleChanged();
+
+    manager->alertingReminderId_ = 9999;
+    manager->OnDisposedRuleChanged();
+
+    sptr<ReminderRequest> reminder = new ReminderRequestTimer(10);
+    reminder->SetReminderId(9999);
+    reminder->InitBundleName("com.test.disposed");
+    reminder->InitUid(20020035);
+    manager->reminderVector_.push_back(reminder);
+    manager->alertingReminderId_ = reminder->GetReminderId();
+    manager->alertingReminder_ = reminder;
+    manager->OnDisposedRuleChanged();
+    EXPECT_EQ(manager->alertingReminderId_, reminder->GetReminderId());
+
+    manager->alertingReminderId_ = -1;
+    manager->reminderVector_.pop_back();
+    remove("/data/service/el1/public/notification/notification.db");
+}
 }  // namespace Notification
 }  // namespace OHOS
