@@ -206,7 +206,7 @@ void AdvancedNotificationService::CheckExtensionServiceCondition(
         return;
     }
 
-    ClassifyNormalSubscribers(bundles, subscribedBundleInfos);
+    ClassifyNormalSubscribers(bundles, subscribedBundleInfos, unsubscribedBundles);
 }
 
 void AdvancedNotificationService::SeparatePrioritySubscribers(
@@ -231,13 +231,21 @@ void AdvancedNotificationService::SeparatePrioritySubscribers(
 void AdvancedNotificationService::ClassifyNormalSubscribers(
     const std::vector<sptr<NotificationBundleOption>> &bundles,
     std::vector<std::pair<sptr<NotificationBundleOption>,
-    std::vector<sptr<NotificationBundleOption>>>> &subscribedBundleInfos)
+    std::vector<sptr<NotificationBundleOption>>>> &subscribedBundleInfos,
+    std::vector<sptr<NotificationBundleOption>> &unsubscribedBundles)
 {
     std::vector<sptr<NotificationBundleOption>> enableBundles;
     for (const auto &bundle : bundles) {
-        if (NotificationPreferences::GetInstance()->GetExtensionSubscriptionBundles(bundle, enableBundles) == ERR_OK &&
-            !enableBundles.empty()) {
+        if (bundle == nullptr) {
+            continue;
+        }
+        enableBundles.clear();
+        ErrCode result = NotificationPreferences::GetInstance()->GetExtensionSubscriptionBundles(bundle, enableBundles);
+        if (result == ERR_OK && !enableBundles.empty()) {
             subscribedBundleInfos.emplace_back(bundle, enableBundles);
+        } else {
+            ANS_LOGW("No enabled bundle found for %{public}s, unsubscribe it.", bundle->GetBundleName().c_str());
+            unsubscribedBundles.emplace_back(bundle);
         }
     }
 }

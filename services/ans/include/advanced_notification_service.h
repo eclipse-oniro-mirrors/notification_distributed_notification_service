@@ -2721,7 +2721,8 @@ private:
     void SeparatePrioritySubscribers(std::vector<sptr<NotificationBundleOption>> &bundles);
     void ClassifyNormalSubscribers(const std::vector<sptr<NotificationBundleOption>> &bundles,
         std::vector<std::pair<sptr<NotificationBundleOption>,
-        std::vector<sptr<NotificationBundleOption>>>> &subscribedBundleInfos);
+        std::vector<sptr<NotificationBundleOption>>>> &subscribedBundleInfos,
+        std::vector<sptr<NotificationBundleOption>> &unsubscribedBundles);
     bool IsSystemTypeSubscriber(const sptr<NotificationBundleOption> &bundle);
     ErrCode GetSystemSubscriptionStrategy(const sptr<NotificationBundleOption> &bundle,
         int32_t &priorityStrategy);
