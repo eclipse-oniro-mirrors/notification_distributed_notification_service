@@ -187,6 +187,14 @@ bool AdvancedNotificationService::IsSnoozeNotificationFromIndirectProxy(
         value == "1";
 }
 
+bool AdvancedNotificationService::IsSnoozeNotificationFromAgentController(
+    const sptr<NotificationRequest> &request)
+{
+    std::string value;
+    return GetExtendInfoStringParam(request, EXTENDINFO_PUBLISH_BY_AGENT_CONTROLLER, value) &&
+        value == "1";
+}
+
 std::shared_ptr<NotificationRecord> AdvancedNotificationService::CreateSnoozeConsumedRecord(
     const std::shared_ptr<NotificationRecord> &record)
 {
@@ -213,8 +221,9 @@ void AdvancedNotificationService::RecomputeSnoozeRecordFlags(const std::shared_p
         recordNew, recordNew->bundleOption, slot);
     if (!isSaOrIndirectProxySource) {
 #ifdef ENABLE_ANS_PRIVILEGED_MESSAGE_EXT_WRAPPER
+        bool isAgentController = IsSnoozeNotificationFromAgentController(recordNew->request);
         AnsStatus privilegeResult = AdvancedNotificationReminderFlagsService::GetInstance()->
-            HandlePrivilegeMessage(recordNew->request, recordNew->bundleOption, false);
+            HandlePrivilegeMessage(recordNew->request, recordNew->bundleOption, isAgentController);
         if (!privilegeResult.Ok()) {
             ANS_LOGE("Snooze recompute HandlePrivilegeMessage failed: %{public}d",
                 privilegeResult.GetErrCode());
@@ -240,6 +249,7 @@ void AdvancedNotificationService::SnoozeNotificationConsumed(const std::shared_p
     if (recordNew == nullptr) {
         return;
     }
+    bool isAgentController = IsSnoozeNotificationFromAgentController(recordNew->request);
     RecomputeSnoozeRecordFlags(recordNew);
     recordNew->request->SetBadgeNumber(0);
     recordNew->notification = new (std::nothrow) Notification(recordNew->request);
@@ -247,7 +257,8 @@ void AdvancedNotificationService::SnoozeNotificationConsumed(const std::shared_p
     if (!recordNew->request->IsDoNotDisturbByPassed()) {
         CheckDoNotDisturbProfile(recordNew);
     }
-    AdvancedNotificationReminderFlagsService::GetInstance()->ChangeNotificationByControlFlags(recordNew, false);
+    AdvancedNotificationReminderFlagsService::GetInstance()->ChangeNotificationByControlFlags(recordNew,
+        isAgentController);
     AdvancedNotificationReminderFlagsService::GetInstance()->DisableReminderFlagsBySilentReminder(recordNew,
         record->bundleOption);
     if (AssignToNotificationList(record) != ERR_OK) {

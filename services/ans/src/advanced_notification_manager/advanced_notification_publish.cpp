@@ -406,6 +406,21 @@ void AdvancedNotificationService::SetIsFromIndirectProxyToExtendInfo(
     request->SetExtendInfo(extendInfo);
 }
 
+void AdvancedNotificationService::SetIsAgentControllerToExtendInfo(
+    const sptr<NotificationRequest> &request, bool isAgentController)
+{
+    if (!request) {
+        return;
+    }
+    std::shared_ptr<AAFwk::WantParams> extendInfo = request->GetExtendInfo();
+    if (!extendInfo) {
+        extendInfo = std::make_shared<AAFwk::WantParams>();
+    }
+    extendInfo->SetParam(EXTENDINFO_PUBLISH_BY_AGENT_CONTROLLER,
+        AAFwk::String::Box(std::to_string(isAgentController)));
+    request->SetExtendInfo(extendInfo);
+}
+
 bool AdvancedNotificationService::IsLiveViewSlotWithNonLiveViewContent(const sptr<NotificationRequest> &request)
 {
     if (request == nullptr) {
@@ -562,6 +577,7 @@ ErrCode AdvancedNotificationService::PublishNotificationForIndirectProxy(const s
     auto tokenCaller = IPCSkeleton::GetCallingTokenID();
     bool isAgentController = AccessTokenHelper::VerifyCallerPermission(tokenCaller,
         OHOS_PERMISSION_NOTIFICATION_AGENT_CONTROLLER);
+    SetIsAgentControllerToExtendInfo(request, isAgentController);
     // SA not support sound
     if (!request->GetSound().empty()) {
         request->SetSound("");

@@ -81,9 +81,10 @@ SYMBOL_EXPORT int32_t GetKvFromDb(const std::string &key, std::string &value, co
 }
 
 SYMBOL_EXPORT ErrCode GetNotificationSlotFlagsForBundle(const sptr<NotificationBundleOption> &bundleOption,
-    uint32_t &slotFlags)
+    uint32_t &slotFlags, int32_t notificationType)
 {
-    return NotificationPreferences::GetInstance()->GetNotificationSlotFlagsForBundle(bundleOption, slotFlags);
+    return NotificationPreferences::GetInstance()->GetNotificationSlotFlagsForBundle(
+        bundleOption, slotFlags, notificationType);
 }
 #endif
 

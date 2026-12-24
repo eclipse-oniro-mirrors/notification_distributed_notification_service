@@ -773,6 +773,7 @@ AnsStatus AdvancedNotificationService::PublishNotificationBySa(const sptr<Notifi
     }
     bool isAgentController = AccessTokenHelper::VerifyCallerPermission(tokenCaller,
         OHOS_PERMISSION_NOTIFICATION_AGENT_CONTROLLER);
+    SetIsAgentControllerToExtendInfo(request, isAgentController);
     int32_t uid = request->GetCreatorUid();
     if (request->GetOwnerUid() != DEFAULT_UID) {
         std::shared_ptr<NotificationBundleOption> agentBundle =

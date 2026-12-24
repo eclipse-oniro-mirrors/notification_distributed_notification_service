@@ -4072,6 +4072,24 @@ void NotificationRequest::SetPriorityDistributedFlagBit(
 #endif
 }
 
+void NotificationRequest::SetPriorityCurrentFlagBit(
+    const NotificationConstant::ReminderFlag &bit,
+    const bool status,
+    uint32_t initReminderFlags)
+{
+#ifdef ANS_FEATURE_PRIORITY_NOTIFICATION
+    if (!priorityNotificationFlagsOfDevices_) {
+        priorityNotificationFlagsOfDevices_ =
+            std::make_shared<std::map<std::string, std::shared_ptr<NotificationFlags>>>();
+    }
+    auto &currentFlags = (*priorityNotificationFlagsOfDevices_)[NotificationConstant::CURRENT_DEVICE_TYPE];
+    if (!currentFlags) {
+        currentFlags = std::make_shared<NotificationFlags>(initReminderFlags);
+    }
+    SetFlagBit(bit, status, currentFlags);
+#endif
+}
+
 void NotificationRequest::SetFlagBit(
     const NotificationConstant::ReminderFlag &bit,
     const bool status,

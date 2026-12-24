@@ -1099,6 +1099,44 @@ HWTEST_F(AnsSnoozeDelayTest, SnoozeNotificationSource_00001, Function | SmallTes
 }
 
 /**
+ * @tc.name: SnoozeNotificationAgentController_00001
+ * @tc.desc: Test the snoozed notification keeps the publish-time agent-controller state: the
+ *           reader detects the extendInfo marker stamped by the publish flow, and the marker
+ *           survives the request copy made for the delayed re-delivery.
+ * @tc.type: FUNC
+ * @tc.require: issue
+ */
+HWTEST_F(AnsSnoozeDelayTest, SnoozeNotificationAgentController_00001, Function | SmallTest | Level1)
+{
+    EXPECT_FALSE(advancedNotificationService_->IsSnoozeNotificationFromAgentController(nullptr));
+
+    sptr<NotificationRequest> request(new (std::nothrow) NotificationRequest());
+    EXPECT_FALSE(advancedNotificationService_->IsSnoozeNotificationFromAgentController(request));
+
+    auto extendInfo = std::make_shared<AAFwk::WantParams>();
+    extendInfo->SetParam(EXTENDINFO_PUBLISH_BY_AGENT_CONTROLLER, AAFwk::String::Box("1"));
+    request->SetExtendInfo(extendInfo);
+    EXPECT_TRUE(advancedNotificationService_->IsSnoozeNotificationFromAgentController(request));
+
+    extendInfo->SetParam(EXTENDINFO_PUBLISH_BY_AGENT_CONTROLLER, AAFwk::String::Box("0"));
+    EXPECT_FALSE(advancedNotificationService_->IsSnoozeNotificationFromAgentController(request));
+
+    advancedNotificationService_->SetIsAgentControllerToExtendInfo(request, true);
+    EXPECT_TRUE(advancedNotificationService_->IsSnoozeNotificationFromAgentController(request));
+
+    sptr<Notification> notification(new Notification(request));
+    notification->SetKey("testSnoozeAgentController123");
+    auto record = std::make_shared<NotificationRecord>();
+    record->request = request;
+    record->notification = notification;
+    record->bundleOption = new NotificationBundleOption("MyTestBundle", 50);
+    auto recordNew = advancedNotificationService_->CreateSnoozeConsumedRecord(record);
+    ASSERT_NE(recordNew, nullptr);
+    ASSERT_NE(recordNew->request, nullptr);
+    EXPECT_TRUE(advancedNotificationService_->IsSnoozeNotificationFromAgentController(recordNew->request));
+}
+
+/**
  * @tc.name: SnoozeNotificationConsumed_Source_00001
  * @tc.desc: Test SnoozeNotificationConsumed on a SA-sourced notification recomputes the
  *           reminder flags without polluting the snoozed source record.

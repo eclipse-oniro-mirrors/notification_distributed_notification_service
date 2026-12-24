@@ -3487,6 +3487,98 @@ HWTEST_F(NotificationRequestTest, SetPriorityDistributedFlagBit_0400, Level1)
         lockscreenFlag);
     EXPECT_EQ(currentIter->second->GetReminderFlags(), lockscreenFlag);
 }
+
+/**
+ * @tc.name: SetPriorityCurrentFlagBit_0100
+ * @tc.desc: Test SetPriorityCurrentFlagBit forces the bit on and off only for the current
+ *           device entry, leaving other device entries and normal flags untouched, and
+ *           ignores initReminderFlags when the entry already exists.
+ * @tc.type: FUNC
+ * @tc.require: issue
+ */
+HWTEST_F(NotificationRequestTest, SetPriorityCurrentFlagBit_0100, Level1)
+{
+    const uint32_t soundFlag = static_cast<uint32_t>(NotificationConstant::ReminderFlag::SOUND_FLAG);
+    const uint32_t bannerFlag = static_cast<uint32_t>(NotificationConstant::ReminderFlag::BANNER_FLAG);
+    const uint32_t vibrationFlag = static_cast<uint32_t>(NotificationConstant::ReminderFlag::VIBRATION_FLAG);
+
+    NotificationRequest notificationRequest(10);
+    notificationRequest.SetFlags(std::make_shared<NotificationFlags>(bannerFlag));
+    auto priorityDeviceFlags = std::make_shared<std::map<std::string, std::shared_ptr<NotificationFlags>>>();
+    (*priorityDeviceFlags)[NotificationConstant::CURRENT_DEVICE_TYPE] =
+        std::make_shared<NotificationFlags>(bannerFlag);
+    (*priorityDeviceFlags)["wearable"] = std::make_shared<NotificationFlags>(bannerFlag);
+    notificationRequest.SetPriorityDeviceFlags(priorityDeviceFlags);
+
+    notificationRequest.SetPriorityCurrentFlagBit(NotificationConstant::ReminderFlag::SOUND_FLAG, true);
+    EXPECT_EQ((*priorityDeviceFlags)[NotificationConstant::CURRENT_DEVICE_TYPE]->GetReminderFlags(),
+        bannerFlag | soundFlag);
+    EXPECT_EQ((*priorityDeviceFlags)["wearable"]->GetReminderFlags(), bannerFlag);
+    EXPECT_EQ(notificationRequest.GetFlags()->GetReminderFlags(), bannerFlag);
+
+    notificationRequest.SetPriorityCurrentFlagBit(NotificationConstant::ReminderFlag::SOUND_FLAG, false);
+    EXPECT_EQ((*priorityDeviceFlags)[NotificationConstant::CURRENT_DEVICE_TYPE]->GetReminderFlags(), bannerFlag);
+    EXPECT_EQ((*priorityDeviceFlags)["wearable"]->GetReminderFlags(), bannerFlag);
+    EXPECT_EQ(notificationRequest.GetFlags()->GetReminderFlags(), bannerFlag);
+
+    // initReminderFlags is ignored when the current entry already exists.
+    notificationRequest.SetPriorityCurrentFlagBit(NotificationConstant::ReminderFlag::VIBRATION_FLAG, true,
+        soundFlag | bannerFlag | vibrationFlag);
+    EXPECT_EQ((*priorityDeviceFlags)[NotificationConstant::CURRENT_DEVICE_TYPE]->GetReminderFlags(),
+        bannerFlag | vibrationFlag);
+}
+
+/**
+ * @tc.name: SetPriorityCurrentFlagBit_0200
+ * @tc.desc: Test SetPriorityCurrentFlagBit creates the current device entry when missing
+ *           and seeds it with initReminderFlags plus the forced bit, without affecting
+ *           existing entries.
+ * @tc.type: FUNC
+ * @tc.require: issue
+ */
+HWTEST_F(NotificationRequestTest, SetPriorityCurrentFlagBit_0200, Level1)
+{
+    const uint32_t soundFlag = static_cast<uint32_t>(NotificationConstant::ReminderFlag::SOUND_FLAG);
+    const uint32_t bannerFlag = static_cast<uint32_t>(NotificationConstant::ReminderFlag::BANNER_FLAG);
+    const uint32_t vibrationFlag = static_cast<uint32_t>(NotificationConstant::ReminderFlag::VIBRATION_FLAG);
+    const uint32_t initReminderFlags = bannerFlag | vibrationFlag;
+
+    NotificationRequest notificationRequest(10);
+    auto priorityDeviceFlags = std::make_shared<std::map<std::string, std::shared_ptr<NotificationFlags>>>();
+    (*priorityDeviceFlags)["wearable"] = std::make_shared<NotificationFlags>(bannerFlag);
+    notificationRequest.SetPriorityDeviceFlags(priorityDeviceFlags);
+
+    notificationRequest.SetPriorityCurrentFlagBit(
+        NotificationConstant::ReminderFlag::SOUND_FLAG, true, initReminderFlags);
+    EXPECT_EQ(notificationRequest.GetPriorityCurrentReminderFlags(), initReminderFlags | soundFlag);
+    EXPECT_EQ((*priorityDeviceFlags)["wearable"]->GetReminderFlags(), bannerFlag);
+
+    notificationRequest.SetPriorityCurrentFlagBit(NotificationConstant::ReminderFlag::SOUND_FLAG, false);
+    EXPECT_EQ(notificationRequest.GetPriorityCurrentReminderFlags(), initReminderFlags);
+    EXPECT_EQ((*priorityDeviceFlags)["wearable"]->GetReminderFlags(), bannerFlag);
+}
+
+/**
+ * @tc.name: SetPriorityCurrentFlagBit_0300
+ * @tc.desc: Test SetPriorityCurrentFlagBit creates the priority device flags map when
+ *           it is not initialized, seeding the current entry with the default value 0.
+ * @tc.type: FUNC
+ * @tc.require: issue
+ */
+HWTEST_F(NotificationRequestTest, SetPriorityCurrentFlagBit_0300, Level1)
+{
+    const uint32_t soundFlag = static_cast<uint32_t>(NotificationConstant::ReminderFlag::SOUND_FLAG);
+
+    NotificationRequest notificationRequest(10);
+    EXPECT_EQ(notificationRequest.GetPriorityCurrentReminderFlags(), 0);
+
+    notificationRequest.SetPriorityCurrentFlagBit(NotificationConstant::ReminderFlag::SOUND_FLAG, true);
+    EXPECT_EQ(notificationRequest.GetPriorityCurrentReminderFlags(), soundFlag);
+
+    auto priorityDeviceFlags = notificationRequest.GetPriorityDeviceFlags();
+    ASSERT_NE(priorityDeviceFlags, nullptr);
+    EXPECT_EQ(priorityDeviceFlags->size(), 1);
+}
 #endif
 
 /**
