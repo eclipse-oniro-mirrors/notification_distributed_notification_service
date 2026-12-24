@@ -2688,7 +2688,7 @@ int32_t NotificationPreferencesDatabase::SetKvToDb(
         return NativeRdb::E_ERROR;
     }
 
-    ANS_LOGD("Key:%{public}s, value:%{public}s.", key.c_str(), value.c_str());
+    ANS_LOGD("Key:%{public}s.", key.c_str());
 
     return NativeRdb::E_OK;
 }
@@ -2728,7 +2728,7 @@ int32_t NotificationPreferencesDatabase::GetKvFromDb(
         return result;
     }
 
-    ANS_LOGD("Key:%{public}s, value:%{public}s.", key.c_str(), value.c_str());
+    ANS_LOGD("Key:%{public}s.", key.c_str());
 
     return NativeRdb::E_OK;
 }

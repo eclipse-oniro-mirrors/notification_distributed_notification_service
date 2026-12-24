@@ -1297,7 +1297,7 @@ void AdvancedNotificationService::ReportRingtoneChanged(const sptr<NotificationB
     }
     uint32_t ringtoneType = static_cast<uint32_t>(ringtoneInfo->GetRingtoneType());
     std::string info = ringtoneMessage + bundleOption->GetBundleName() + " " +
-        std::to_string(ringtoneType) + " " + ringtoneInfo->GetRingtoneUri();
+        std::to_string(ringtoneType) + " " + StringAnonymous(ringtoneInfo->GetRingtoneUri());
     message.Message(info);
     NotificationAnalyticsUtil::ReportModifyEvent(message);
 }
