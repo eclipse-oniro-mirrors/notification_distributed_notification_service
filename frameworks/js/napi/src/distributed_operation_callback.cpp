@@ -99,12 +99,7 @@ ErrCode DistributedOperationCallback::OnOperationCallback(const int32_t operatio
         return ERR_INVALID_DATA;
     }
 
-    if (operationResult != ERR_OK) {
-        operationOnCallBack->operationResult =
-            OHOS::Notification::NativeErrorToExternal(static_cast<uint32_t>(operationResult));
-    } else {
-        operationOnCallBack->operationResult = operationResult;
-    }
+    operationOnCallBack->operationResult = operationResult;
     operationOnCallBack->env = asyncCallbackInfo_.env;
     operationOnCallBack->deferred = asyncCallbackInfo_.deferred;
     bool bRet = UvQueue::Call(asyncCallbackInfo_.env, operationOnCallBack, UvWorkOnCallBack);
