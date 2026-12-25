@@ -181,6 +181,88 @@ HWTEST_F(AdvancedNotificationPublishTest, SetIsFromIndirectProxyToExtendInfo_Pre
     EXPECT_EQ(request->GetExtendInfo()->GetStringParam(EXTENDINFO_PUBLISH_FOR_INDIRECT_PROXY), "1");
 }
 
+static bool IsNonSystemAppFlagSet(const sptr<NotificationRequest> &request)
+{
+    if (request == nullptr || request->GetExtendInfo() == nullptr) {
+        return false;
+    }
+    auto boolean = AAFwk::IBoolean::Query(request->GetExtendInfo()->GetParam(EXTENDINFO_PUBLISH_BY_NON_SYSTEM_APP));
+    return boolean != nullptr && AAFwk::Boolean::Unbox(boolean);
+}
+
+/**
+ * @tc.name: SetPublishByNonSystemAppToExtendInfo_NullRequest_00001
+ * @tc.desc: Test SetPublishByNonSystemAppToExtendInfo ignores a null request safely
+ * @tc.type: FUNC
+ * @tc.require: I00001
+ */
+HWTEST_F(AdvancedNotificationPublishTest, SetPublishByNonSystemAppToExtendInfo_NullRequest_00001,
+    Function | SmallTest | Level1)
+{
+    auto service = GetService();
+    sptr<NotificationRequest> nullRequest = nullptr;
+
+    service->SetPublishByNonSystemAppToExtendInfo(nullRequest);
+    EXPECT_EQ(nullRequest, nullptr);
+}
+
+/**
+ * @tc.name: SetPublishByNonSystemAppToExtendInfo_NonSystemApp_00001
+ * @tc.desc: Test SetPublishByNonSystemAppToExtendInfo stamps the flag on a request which is not published by a
+ *           system app and creates the extendInfo for it
+ * @tc.type: FUNC
+ * @tc.require: I00001
+ */
+HWTEST_F(AdvancedNotificationPublishTest, SetPublishByNonSystemAppToExtendInfo_NonSystemApp_00001,
+    Function | SmallTest | Level1)
+{
+    auto service = GetService();
+    sptr<NotificationRequest> request = new NotificationRequest();
+    EXPECT_EQ(request->GetExtendInfo(), nullptr);
+
+    service->SetPublishByNonSystemAppToExtendInfo(request);
+    EXPECT_TRUE(IsNonSystemAppFlagSet(request));
+}
+
+/**
+ * @tc.name: SetPublishByNonSystemAppToExtendInfo_SystemApp_00001
+ * @tc.desc: Test SetPublishByNonSystemAppToExtendInfo leaves a request published by a system app untouched
+ * @tc.type: FUNC
+ * @tc.require: I00001
+ */
+HWTEST_F(AdvancedNotificationPublishTest, SetPublishByNonSystemAppToExtendInfo_SystemApp_00001,
+    Function | SmallTest | Level1)
+{
+    auto service = GetService();
+    sptr<NotificationRequest> request = new NotificationRequest();
+    request->SetIsSystemApp(true);
+
+    service->SetPublishByNonSystemAppToExtendInfo(request);
+    EXPECT_EQ(request->GetExtendInfo(), nullptr);
+}
+
+/**
+ * @tc.name: SetPublishByNonSystemAppToExtendInfo_PreserveExistingExtendInfo_00001
+ * @tc.desc: Test SetPublishByNonSystemAppToExtendInfo reuses the existing extendInfo object, keeps its params
+ *           and stamps the flag
+ * @tc.type: FUNC
+ * @tc.require: I00001
+ */
+HWTEST_F(AdvancedNotificationPublishTest, SetPublishByNonSystemAppToExtendInfo_PreserveExistingExtendInfo_00001,
+    Function | SmallTest | Level1)
+{
+    auto service = GetService();
+    sptr<NotificationRequest> request = new NotificationRequest();
+    auto extendInfo = std::make_shared<AAFwk::WantParams>();
+    extendInfo->SetParam(EXTENDINFO_PUBLISH_BY_SA, AAFwk::String::Box("0"));
+    request->SetExtendInfo(extendInfo);
+
+    service->SetPublishByNonSystemAppToExtendInfo(request);
+    EXPECT_EQ(request->GetExtendInfo(), extendInfo);
+    EXPECT_EQ(request->GetExtendInfo()->GetStringParam(EXTENDINFO_PUBLISH_BY_SA), "0");
+    EXPECT_TRUE(IsNonSystemAppFlagSet(request));
+}
+
 /**
  * @tc.name: SetIsAgentControllerToExtendInfo_NullRequest_00001
  * @tc.desc: Test SetIsAgentControllerToExtendInfo ignores a null request safely.

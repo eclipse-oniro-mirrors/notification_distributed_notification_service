@@ -22,6 +22,9 @@
 #include "distributed_operation_helper.h"
 #include "screenlock_callback_interface.h"
 #include "screenlock_common.h"
+#include "ans_const_define.h"
+#include "ans_service_errors.h"
+#include "bool_wrapper.h"
 
 namespace OHOS {
 namespace AAFwk {
@@ -53,6 +56,77 @@ public:
         AAFwk::MockResetStartAbility();
     }
 };
+
+/**
+ * @tc.name      : IsPublishedByNonSystemApp_0100
+ * @tc.number    : IsPublishedByNonSystemApp_0100
+ * @tc.desc      : test only a notification carrying the non-system app flag is reported as non-system published
+ */
+HWTEST_F(DistributedOperationHelperTest, IsPublishedByNonSystemApp_0100, Function | SmallTest | Level1)
+{
+    EXPECT_FALSE(IsPublishedByNonSystemApp(nullptr));
+
+    sptr<NotificationRequest> request = new (std::nothrow) NotificationRequest();
+    ASSERT_NE(request, nullptr);
+    EXPECT_FALSE(IsPublishedByNonSystemApp(request));
+
+    auto extendInfo = std::make_shared<AAFwk::WantParams>();
+    request->SetExtendInfo(extendInfo);
+    EXPECT_FALSE(IsPublishedByNonSystemApp(request));
+
+    extendInfo->SetParam(EXTENDINFO_PUBLISH_BY_NON_SYSTEM_APP, AAFwk::Boolean::Box(false));
+    EXPECT_FALSE(IsPublishedByNonSystemApp(request));
+
+    extendInfo->SetParam(EXTENDINFO_PUBLISH_BY_NON_SYSTEM_APP, AAFwk::Boolean::Box(true));
+    EXPECT_TRUE(IsPublishedByNonSystemApp(request));
+}
+
+/**
+ * @tc.name      : LaunchJumpTarget_StartAbility_0100
+ * @tc.number    : LaunchJumpTarget_StartAbility_0100
+ * @tc.desc      : test a jump target without the flag is started with the service identity
+ */
+HWTEST_F(DistributedOperationHelperTest, LaunchJumpTarget_StartAbility_0100, Function | SmallTest | Level1)
+{
+    OperationInfo info;
+    info.want.SetUri(UNLOCK_TEST_URI);
+
+    EXPECT_EQ(LaunchJumpTarget(info), ERR_OK);
+    EXPECT_EQ(AAFwk::MockGetStartAbilityCallCount(), 1);
+    EXPECT_EQ(AAFwk::MockGetStartAbilityUri(), UNLOCK_TEST_URI);
+}
+
+/**
+ * @tc.name      : LaunchJumpTarget_TriggerWantAgent_0100
+ * @tc.number    : LaunchJumpTarget_TriggerWantAgent_0100
+ * @tc.desc      : test a jump target with the flag is never started with the service identity
+ */
+HWTEST_F(DistributedOperationHelperTest, LaunchJumpTarget_TriggerWantAgent_0100, Function | SmallTest | Level1)
+{
+    OperationInfo info;
+    info.triggerWantAgent = true;
+    info.want.SetUri(UNLOCK_TEST_URI);
+    info.wantAgent = std::make_shared<AbilityRuntime::WantAgent::WantAgent>();
+
+    // No want agent service is available in the test, so triggering the empty want agent fails.
+    EXPECT_NE(LaunchJumpTarget(info), ERR_OK);
+    EXPECT_EQ(AAFwk::MockGetStartAbilityCallCount(), 0);
+}
+
+/**
+ * @tc.name      : LaunchJumpTarget_NullWantAgent_0100
+ * @tc.number    : LaunchJumpTarget_NullWantAgent_0100
+ * @tc.desc      : test a jump target with the flag but without a want agent is rejected without starting an ability
+ */
+HWTEST_F(DistributedOperationHelperTest, LaunchJumpTarget_NullWantAgent_0100, Function | SmallTest | Level1)
+{
+    OperationInfo info;
+    info.triggerWantAgent = true;
+    info.want.SetUri(UNLOCK_TEST_URI);
+
+    EXPECT_EQ(LaunchJumpTarget(info), ERR_ANS_INNER_INVALID_PARAM);
+    EXPECT_EQ(AAFwk::MockGetStartAbilityCallCount(), 0);
+}
 
 #ifdef SCREENLOCK_MGR_ENABLE
 static void AddUnlockOperation(const std::string& eventId)
@@ -140,6 +214,32 @@ HWTEST_F(DistributedOperationHelperTest, UnlockScreenCallback_OnRemoteRequest_01
     // caller check with E_SCREENLOCK_TRANSACT_ERROR (a test process is not foundation). With the plain
     // IRemoteStub base class the transaction was rejected before dispatch as an unknown transaction.
     EXPECT_EQ(ret, ScreenLock::E_SCREENLOCK_TRANSACT_ERROR);
+}
+
+/**
+ * @tc.name      : UnlockScreenCallback_OnCallBack_0400
+ * @tc.number    : UnlockScreenCallback_OnCallBack_0400
+ * @tc.desc      : test a pending target with the flag is not started with the service identity after unlock
+ */
+HWTEST_F(DistributedOperationHelperTest, UnlockScreenCallback_OnCallBack_0400, Function | SmallTest | Level1)
+{
+    OperationInfo info;
+    info.deviceTypeId = UNLOCK_TEST_DEVICE_TYPE;
+    info.type = OperationType::DISTRIBUTE_OPERATION_JUMP;
+    info.eventId = UNLOCK_TEST_EVENT_ID;
+    info.triggerWantAgent = true;
+    info.want.SetUri(UNLOCK_TEST_URI);
+    info.wantAgent = std::make_shared<AbilityRuntime::WantAgent::WantAgent>();
+    OperationService::GetInstance().AddOperation(info);
+    sptr<UnlockScreenCallback> callback(new (std::nothrow) UnlockScreenCallback(UNLOCK_TEST_EVENT_ID));
+    ASSERT_TRUE(callback.GetRefPtr() != nullptr);
+
+    callback->OnCallBack(ScreenLock::ScreenChange::SCREEN_SUCC);
+
+    EXPECT_EQ(AAFwk::MockGetStartAbilityCallCount(), 0);
+    // The operation is consumed on success, so triggering it again must not start the ability either.
+    OperationService::GetInstance().TriggerOperation(UNLOCK_TEST_EVENT_ID);
+    EXPECT_EQ(AAFwk::MockGetStartAbilityCallCount(), 0);
 }
 #endif
 }  // namespace Notification

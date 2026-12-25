@@ -164,22 +164,33 @@ static ErrCode GetNotificationButtonWantPtr(const std::string& hashCode, const s
     return ERR_OK;
 }
 
-static std::shared_ptr<AAFwk::Want> GetNotificationWantPtr(const std::string& hashCode)
+static bool GetJumpTarget(const std::string& hashCode, OperationInfo &jumpInfo)
 {
     sptr<NotificationRequest> notificationRequest = nullptr;
     auto result = NotificationHelper::GetNotificationRequestByHashCode(hashCode, notificationRequest);
     if (result != ERR_OK || notificationRequest == nullptr) {
         ANS_LOGE("Check notificationRequest is null.");
-        return nullptr;
+        return false;
     }
 
-    std::shared_ptr<AbilityRuntime::WantAgent::WantAgent> wantAgentPtr = notificationRequest->GetWantAgent();
-    if (wantAgentPtr == nullptr) {
+    jumpInfo.wantAgent = notificationRequest->GetWantAgent();
+    if (jumpInfo.wantAgent == nullptr) {
         ANS_LOGE("Check wantAgentPtr is null.");
-        return nullptr;
+        return false;
     }
-
-    return AbilityRuntime::WantAgent::WantAgentHelper::GetWantFromProxy(wantAgentPtr);
+    // A notification published by a non-system app is launched as the want agent creator.
+    jumpInfo.triggerWantAgent = IsPublishedByNonSystemApp(notificationRequest);
+    if (jumpInfo.triggerWantAgent) {
+        return true;
+    }
+    std::shared_ptr<AAFwk::Want> wantPtr =
+        AbilityRuntime::WantAgent::WantAgentHelper::GetWantFromProxy(jumpInfo.wantAgent);
+    if (wantPtr == nullptr) {
+        ANS_LOGE("Check wantPtr is null.");
+        return false;
+    }
+    jumpInfo.want = *wantPtr;
+    return true;
 }
 
 void DistributedOperationService::ReplyOperationResponse(const std::string& hashCode,
@@ -258,13 +269,12 @@ int32_t DistributedOperationService::TriggerReplyApplication(const std::string& 
 }
 
 #ifdef SCREENLOCK_MGR_ENABLE
-static void TriggerJumpWhenScreenLocked(const std::shared_ptr<AAFwk::Want> &wantPtr, const int32_t deviceType)
+static void TriggerJumpWhenScreenLocked(const OperationInfo &jumpInfo, const int32_t deviceType)
 {
-    OperationInfo info;
+    OperationInfo info = jumpInfo;
     info.deviceTypeId = deviceType;
     info.type = OperationType::DISTRIBUTE_OPERATION_JUMP;
     info.eventId = std::to_string(GetCurrentTime());
-    info.want = *wantPtr;
     sptr<UnlockScreenCallback> listener(new (std::nothrow) UnlockScreenCallback(info.eventId));
     if (listener == nullptr) {
         ANS_LOGE("Create unlock screen callback failed.");
@@ -285,8 +295,8 @@ static void TriggerJumpWhenScreenLocked(const std::shared_ptr<AAFwk::Want> &want
 
 void DistributedOperationService::TriggerJumpApplication(const std::string& hashCode, const int32_t deviceType)
 {
-    auto wantPtr = GetNotificationWantPtr(hashCode);
-    if (wantPtr == nullptr) {
+    OperationInfo jumpInfo;
+    if (!GetJumpTarget(hashCode, jumpInfo)) {
         ANS_LOGE("Get pendingWantPtr is null.");
         return;
     }
@@ -309,12 +319,12 @@ void DistributedOperationService::TriggerJumpApplication(const std::string& hash
 
 #ifdef SCREENLOCK_MGR_ENABLE
     if (ScreenLock::ScreenLockManager::GetInstance()->IsScreenLocked()) {
-        TriggerJumpWhenScreenLocked(wantPtr, deviceType);
+        TriggerJumpWhenScreenLocked(jumpInfo, deviceType);
         return;
     }
 #endif
-    auto ret = AAFwk::AbilityManagerClient::GetInstance()->StartAbility(*wantPtr);
-    ANS_LOGI("StartAbility result:%{public}d", ret);
+    auto ret = LaunchJumpTarget(jumpInfo);
+    ANS_LOGI("Launch jump result:%{public}d", ret);
     if (ret == ERR_OK) {
         AnalyticsUtil::GetInstance().OperationalReporting(deviceType, HaOperationType::COLLABORATE_JUMP,
             NotificationConstant::SlotType::LIVE_VIEW);
