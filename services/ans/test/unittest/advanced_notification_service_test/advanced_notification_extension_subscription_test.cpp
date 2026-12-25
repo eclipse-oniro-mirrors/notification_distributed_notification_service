@@ -1021,6 +1021,32 @@ HWTEST_F(AdvancedNotificationExtensionSubscriptionTest, SetUserGrantedBundleStat
 }
 
 /**
+ * @tc.number    : SetUserGrantedBundleState_0700
+ * @tc.name      : SetUserGrantedBundleState
+ * @tc.desc      : Test disabling all granted bundles clears the stored list
+ */
+HWTEST_F(AdvancedNotificationExtensionSubscriptionTest, SetUserGrantedBundleState_0700, Function | SmallTest | Level1)
+{
+    MockGetTokenTypeFlag(ATokenTypeEnum::TOKEN_NATIVE);
+    MockIsVerfyPermisson(true);
+    MockIsNeedHapModuleInfos(true);
+    sptr<NotificationBundleOption> bundle = new NotificationBundleOption("bundleName", NON_SYSTEM_APP_UID);
+    std::vector<sptr<NotificationBundleOption>> extensionBundles = {
+        new NotificationBundleOption("bundleName", NON_SYSTEM_APP_UID),
+    };
+    ASSERT_EQ(NotificationPreferences::GetInstance()->SetExtensionSubscriptionBundles(
+        bundle, extensionBundles), ERR_OK);
+
+    ErrCode ret = advancedNotificationService_->SetUserGrantedBundleState(bundle, extensionBundles, false);
+    EXPECT_EQ(ret, ERR_OK);
+
+    std::vector<sptr<NotificationBundleOption>> after;
+    ASSERT_EQ(NotificationPreferences::GetInstance()->GetExtensionSubscriptionBundles(bundle, after), ERR_OK);
+    EXPECT_TRUE(after.empty());
+    MockIsNeedHapModuleInfos(false);
+}
+
+/**
  * @tc.number    : AdvancedNotificationServiceTest
  * @tc.name      : GetAllSubscriptionBundles
  * @tc.desc      : Test GetAllSubscriptionBundles
@@ -1368,7 +1394,7 @@ HWTEST_F(
     advancedNotificationService_->CheckExtensionServiceCondition(bundles, extensionBundleInfos, unsubscribedBundles);
     EXPECT_FALSE(bundles.empty());
     EXPECT_TRUE(extensionBundleInfos.empty());
-    EXPECT_FALSE(unsubscribedBundles.empty());
+    ASSERT_EQ(unsubscribedBundles.size(), 1U);
     EXPECT_EQ(unsubscribedBundles[0], bundleOption);
     MockIsVerfyPermisson(false);
     MockBluetoothRemoteDeviceGetPairStateEnabled(false);
