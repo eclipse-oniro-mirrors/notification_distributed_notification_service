@@ -1021,6 +1021,32 @@ HWTEST_F(AdvancedNotificationExtensionSubscriptionTest, SetUserGrantedBundleStat
 }
 
 /**
+ * @tc.number    : SetUserGrantedBundleState_0700
+ * @tc.name      : SetUserGrantedBundleState
+ * @tc.desc      : Test disabling all granted bundles clears the stored list
+ */
+HWTEST_F(AdvancedNotificationExtensionSubscriptionTest, SetUserGrantedBundleState_0700, Function | SmallTest | Level1)
+{
+    MockGetTokenTypeFlag(ATokenTypeEnum::TOKEN_NATIVE);
+    MockIsVerfyPermisson(true);
+    MockIsNeedHapModuleInfos(true);
+    sptr<NotificationBundleOption> bundle = new NotificationBundleOption("bundleName", NON_SYSTEM_APP_UID);
+    std::vector<sptr<NotificationBundleOption>> extensionBundles = {
+        new NotificationBundleOption("bundleName", NON_SYSTEM_APP_UID),
+    };
+    ASSERT_EQ(NotificationPreferences::GetInstance()->SetExtensionSubscriptionBundles(
+        bundle, extensionBundles), ERR_OK);
+
+    ErrCode ret = advancedNotificationService_->SetUserGrantedBundleState(bundle, extensionBundles, false);
+    EXPECT_EQ(ret, ERR_OK);
+
+    std::vector<sptr<NotificationBundleOption>> after;
+    ASSERT_EQ(NotificationPreferences::GetInstance()->GetExtensionSubscriptionBundles(bundle, after), ERR_OK);
+    EXPECT_TRUE(after.empty());
+    MockIsNeedHapModuleInfos(false);
+}
+
+/**
  * @tc.number    : AdvancedNotificationServiceTest
  * @tc.name      : GetAllSubscriptionBundles
  * @tc.desc      : Test GetAllSubscriptionBundles
@@ -1368,7 +1394,8 @@ HWTEST_F(
     advancedNotificationService_->CheckExtensionServiceCondition(bundles, extensionBundleInfos, unsubscribedBundles);
     EXPECT_FALSE(bundles.empty());
     EXPECT_TRUE(extensionBundleInfos.empty());
-    EXPECT_TRUE(unsubscribedBundles.empty());
+    ASSERT_EQ(unsubscribedBundles.size(), 1U);
+    EXPECT_EQ(unsubscribedBundles[0], bundleOption);
     MockIsVerfyPermisson(false);
     MockBluetoothRemoteDeviceGetPairStateEnabled(false);
 }
@@ -2694,9 +2721,11 @@ HWTEST_F(AdvancedNotificationExtensionSubscriptionTest, ClassifyNormalSubscriber
     std::vector<sptr<NotificationBundleOption>> bundles = { subscriberBundle };
     std::vector<std::pair<sptr<NotificationBundleOption>,
         std::vector<sptr<NotificationBundleOption>>>> subscribedBundleInfos;
-    advancedNotificationService_->ClassifyNormalSubscribers(bundles, subscribedBundleInfos);
+    std::vector<sptr<NotificationBundleOption>> unsubscribedBundles;
+    advancedNotificationService_->ClassifyNormalSubscribers(bundles, subscribedBundleInfos, unsubscribedBundles);
     EXPECT_EQ(subscribedBundleInfos.size(), 1U);
     EXPECT_EQ(subscribedBundleInfos[0].first->GetBundleName(), "bundle.ClassifyNormal.0100");
+    EXPECT_TRUE(unsubscribedBundles.empty());
 }
 
 /**
@@ -2713,8 +2742,40 @@ HWTEST_F(AdvancedNotificationExtensionSubscriptionTest, ClassifyNormalSubscriber
     std::vector<sptr<NotificationBundleOption>> bundles = { subscriberBundle };
     std::vector<std::pair<sptr<NotificationBundleOption>,
         std::vector<sptr<NotificationBundleOption>>>> subscribedBundleInfos;
-    advancedNotificationService_->ClassifyNormalSubscribers(bundles, subscribedBundleInfos);
+    std::vector<sptr<NotificationBundleOption>> unsubscribedBundles;
+    advancedNotificationService_->ClassifyNormalSubscribers(bundles, subscribedBundleInfos, unsubscribedBundles);
     EXPECT_TRUE(subscribedBundleInfos.empty());
+    ASSERT_EQ(unsubscribedBundles.size(), 1U);
+    EXPECT_EQ(unsubscribedBundles[0], subscriberBundle);
+}
+
+/**
+ * @tc.number    : ClassifyNormalSubscribers_0300
+ * @tc.name      : ClassifyNormalSubscribers
+ * @tc.desc      : Test ClassifyNormalSubscribers with mixed subscribed and unsubscribed bundles
+ */
+HWTEST_F(AdvancedNotificationExtensionSubscriptionTest, ClassifyNormalSubscribers_0300, Function | SmallTest | Level1)
+{
+    sptr<NotificationBundleOption> subscribedBundle =
+        new NotificationBundleOption("bundle.ClassifyNormal.0300.subscribed", NON_SYSTEM_APP_UID);
+    sptr<NotificationBundleOption> emptyBundle =
+        new NotificationBundleOption("bundle.ClassifyNormal.0300.empty", NON_SYSTEM_APP_UID);
+    sptr<NotificationBundleOption> grantedBundle =
+        new NotificationBundleOption("granted.ClassifyNormal.0300", NON_SYSTEM_APP_UID);
+    std::vector<sptr<NotificationBundleOption>> grantedBundles = { grantedBundle };
+    auto ret = NotificationPreferences::GetInstance()->SetExtensionSubscriptionBundles(
+        subscribedBundle, grantedBundles);
+    EXPECT_EQ(ret, ERR_OK);
+
+    std::vector<sptr<NotificationBundleOption>> bundles = { subscribedBundle, emptyBundle };
+    std::vector<std::pair<sptr<NotificationBundleOption>,
+        std::vector<sptr<NotificationBundleOption>>>> subscribedBundleInfos;
+    std::vector<sptr<NotificationBundleOption>> unsubscribedBundles;
+    advancedNotificationService_->ClassifyNormalSubscribers(bundles, subscribedBundleInfos, unsubscribedBundles);
+    ASSERT_EQ(subscribedBundleInfos.size(), 1U);
+    EXPECT_EQ(subscribedBundleInfos[0].first, subscribedBundle);
+    ASSERT_EQ(unsubscribedBundles.size(), 1U);
+    EXPECT_EQ(unsubscribedBundles[0], emptyBundle);
 }
 #endif
 
