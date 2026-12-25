@@ -35,6 +35,7 @@ bool MockReminderDataManager::callRefreshRemindersDueToSysTimeChange_ = false;
 bool MockReminderDataManager::callOnUserSwitch_ = false;
 bool MockReminderDataManager::callOnUserRemove_ = false;
 bool MockReminderDataManager::callOnUnlockScreen_ = false;
+bool MockReminderDataManager::callOnDisposedRuleChanged_ = false;
 bool MockReminderDataManager::callShowActiveReminder_ = false;
 bool MockReminderDataManager::callTerminateAlerting_ = false;
 bool MockReminderDataManager::callCloseReminder_ = false;
@@ -111,6 +112,7 @@ void MockReminderDataManager::ResetFlag()
     callOnUserSwitch_ = false;
     callOnUserRemove_ = false;
     callOnUnlockScreen_ = false;
+    callOnDisposedRuleChanged_ = false;
     callShowActiveReminder_ = false;
     callTerminateAlerting_ = false;
     callCloseReminder_ = false;
@@ -229,6 +231,11 @@ void ReminderDataManager::OnUserRemove(const int32_t& userId)
 void ReminderDataManager::OnUnlockScreen()
 {
     MockReminderDataManager::callOnUnlockScreen_ = true;
+}
+
+void ReminderDataManager::OnDisposedRuleChanged()
+{
+    MockReminderDataManager::callOnDisposedRuleChanged_ = true;
 }
 
 void ReminderDataManager::ShowActiveReminder(const EventFwk::Want& want)

@@ -895,6 +895,29 @@ void ReminderDataManager::TerminateAlerting(const sptr<ReminderRequest> &reminde
     store_->UpdateOrInsert(reminder);
 }
 
+void ReminderDataManager::OnDisposedRuleChanged()
+{
+    int32_t reminderId = alertingReminderId_;
+    bool isShare = alertingIdIsShared_;
+    if (reminderId == -1) {
+        ANSR_LOGD("No alerting reminder, ignore disposed rule change event.");
+        return;
+    }
+    sptr<ReminderRequest> reminder = FindReminderRequestLocked(reminderId, isShare);
+    if (reminder == nullptr) {
+        ANSR_LOGW("Disposed rule changed, but cannot find alerting reminder: %{public}d", reminderId);
+        return;
+    }
+    std::string bundleName = reminder->GetBundleName();
+    bool isForbidden = ReminderBundleManagerHelper::GetInstance().CheckControlRule(reminder->GetUserId(),
+        reminder->GetUid(), bundleName);
+    ANSR_LOGI("Disposed rule changed, bundle:%{public}s isForbidden:%{public}d",
+        bundleName.c_str(), isForbidden);
+    if (isForbidden) {
+        TerminateAlerting(reminder, "disposedRuleChanged");
+    }
+}
+
 void ReminderDataManager::UpdateAndSaveReminderLocked(
     const sptr<ReminderRequest> &reminder)
 {

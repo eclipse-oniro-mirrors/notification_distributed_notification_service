@@ -40,6 +40,7 @@ public:
     static bool callOnUserSwitch_;
     static bool callOnUserRemove_;
     static bool callOnUnlockScreen_;
+    static bool callOnDisposedRuleChanged_;
     static bool callShowActiveReminder_;
     static bool callTerminateAlerting_;
     static bool callCloseReminder_;

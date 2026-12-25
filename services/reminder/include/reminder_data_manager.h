@@ -189,6 +189,11 @@ public:
     void OnUserSwitch(const int32_t& userId);
 
     /**
+     * @brief Parent control disposed rule changed.
+     */
+    void OnDisposedRuleChanged();
+
+    /**
      * Publishs a scheduled reminder.
      *
      * @param reminder Indicates the reminder.

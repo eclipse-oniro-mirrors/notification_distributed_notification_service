@@ -30,6 +30,9 @@
 using namespace OHOS::EventFwk;
 namespace OHOS::Notification {
 static constexpr const char* UNLOCK_SCREEN_EVENT = "common.event.UNLOCK_SCREEN";
+static constexpr const char* PARENT_CONTROL_DISPOSED_RULE_CHANGED_EVENT =
+    "usual.event.PARENT_CONTROL_DISPOSED_RULE_CHANGED";
+static constexpr int32_t HEALTHY_DEVICE_USAGE_UID = 7007;
 
 void OnInputEvent(std::shared_ptr<MMI::KeyEvent> keyEvent)
 {
@@ -97,10 +100,17 @@ void ReminderEventManager::SubscribeEvent()
     screenSubscriberInfo.SetPublisherBundleName(AppExecFwk::Constants::SCENE_BOARD_BUNDLE_NAME);
     auto screenSubscriber = std::make_shared<ReminderEventSubscriber>(screenSubscriberInfo);
 
+    MatchingSkills disposedRuleMatchingSkills;
+    disposedRuleMatchingSkills.AddEvent(PARENT_CONTROL_DISPOSED_RULE_CHANGED_EVENT);
+    CommonEventSubscribeInfo disposedRuleSubscriberInfo(disposedRuleMatchingSkills);
+    disposedRuleSubscriberInfo.SetPublisherUid(HEALTHY_DEVICE_USAGE_UID);
+    auto disposedRuleSubscriber = std::make_shared<ReminderEventSubscriber>(disposedRuleSubscriberInfo);
+
     std::string identity = IPCSkeleton::ResetCallingIdentity();
     if (CommonEventManager::SubscribeCommonEvent(subscriber) &&
         CommonEventManager::SubscribeCommonEvent(customSubscriber) &&
-        CommonEventManager::SubscribeCommonEvent(screenSubscriber)) {
+        CommonEventManager::SubscribeCommonEvent(screenSubscriber) &&
+        CommonEventManager::SubscribeCommonEvent(disposedRuleSubscriber)) {
         ANSR_LOGD("SubscribeCommonEvent ok.");
     } else {
         ANSR_LOGW("SubscribeCommonEvent failed.");
@@ -224,8 +234,13 @@ void ReminderEventManager::ReminderEventSubscriber::OnReceiveEvent(const EventFw
         manager->OnUserRemove(data.GetCode());
         return;
     }
+    if (action == PARENT_CONTROL_DISPOSED_RULE_CHANGED_EVENT) {
+        manager->OnDisposedRuleChanged();
+        return;
+    }
     if (action.compare(UNLOCK_SCREEN_EVENT) == 0) {
         manager->OnUnlockScreen();
+        return;
     }
 }
 
