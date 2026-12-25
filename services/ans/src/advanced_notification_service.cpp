@@ -904,6 +904,7 @@ AnsStatus __attribute__((weak)) AdvancedNotificationService::PublishPreparedNoti
     Security::AccessToken::AccessTokenID tokenCaller = parameter.tokenCaller;
     bool isAgentController = AccessTokenHelper::VerifyCallerPermission(tokenCaller,
         OHOS_PERMISSION_NOTIFICATION_AGENT_CONTROLLER);
+    SetIsAgentControllerToExtendInfo(request, isAgentController);
 #ifdef ENABLE_ANS_PRIVILEGED_MESSAGE_EXT_WRAPPER
     AnsStatus privilegeResult = AdvancedNotificationReminderFlagsService::GetInstance()->HandlePrivilegeMessage(
         request, bundleOption, isAgentController);

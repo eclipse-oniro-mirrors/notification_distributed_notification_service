@@ -1622,6 +1622,11 @@ public:
         const bool status,
         const std::set<std::string> &unaffectDevice = {},
         uint32_t initReminderFlags = 0);
+    void SetPriorityCurrentFlagBit(
+        const NotificationConstant::ReminderFlag &bit,
+        const bool status,
+        uint32_t initReminderFlags = 0);
+
     void SetAppIndex(const int32_t &appIndex);
     int32_t GetAppIndex() const;
 
