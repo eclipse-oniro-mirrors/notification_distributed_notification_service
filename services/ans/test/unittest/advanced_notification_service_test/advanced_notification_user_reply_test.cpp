@@ -71,7 +71,7 @@ protected:
     /** @brief A want resolver that is never expected to run in these synchronous-failure cases. */
     static Domain::UserReplyService::WantResolver NoWantResolver()
     {
-        return [](const std::shared_ptr<NotificationActionButton>&, std::shared_ptr<AAFwk::Want>&) {
+        return [](const std::shared_ptr<AbilityRuntime::WantAgent::WantAgent>&, std::shared_ptr<AAFwk::Want>&) {
             ADD_FAILURE() << "want resolver must not run for a record that fails validation";
             return static_cast<ErrCode>(ERR_ANS_INNER_DISTRIBUTED_OPERATION_FAILED);
         };
@@ -220,7 +220,9 @@ HWTEST_F(AdvancedNotificationUserReplyTest, TriggerUserReply_201NoPermission, Fu
 HWTEST_F(AdvancedNotificationUserReplyTest, TriggerUserReply_1600007RecordMissing, Function | SmallTest | Level1)
 {
     sptr<NotificationOperationInfo> info = MakeInfo();
-    auto recordSource = [](const std::string&, Domain::UserReplyRecord&) { return false; };
+    auto recordSource = [](const std::string&, Domain::UserReplyRecord&) -> ErrCode {
+        return ERR_ANS_INNER_NOTIFICATION_NOT_EXISTS;
+    };
     auto queue = [](std::function<void()> task) {
         task();
         return static_cast<int32_t>(ERR_OK);
@@ -240,11 +242,10 @@ HWTEST_F(AdvancedNotificationUserReplyTest, TriggerUserReply_1600010RecordNotRep
     sptr<NotificationRequest> request = new (std::nothrow) NotificationRequest();
     ASSERT_NE(request, nullptr);
     request->SetSlotType(NotificationConstant::SlotType::SOCIAL_COMMUNICATION);
-    auto recordSource = [request](const std::string&, Domain::UserReplyRecord& record) {
-        record.request = request;
+    auto recordSource = [request, info](const std::string&, Domain::UserReplyRecord& record) -> ErrCode {
         record.ownerBundleName = "com.example.app";
         record.ownerUid = 20020123;
-        return true;
+        return Domain::UserReplyService::PrepareRecord(info, *request, record);
     };
     auto queue = [](std::function<void()> task) {
         task();
@@ -280,11 +281,10 @@ HWTEST_F(AdvancedNotificationUserReplyTest, TriggerUserReply_WantResolvedOffReco
     ASSERT_NE(button, nullptr);
     ASSERT_TRUE(liveView->AddReplyButton(button));
     request->SetContent(std::make_shared<NotificationContent>(liveView));
-    auto recordSource = [request](const std::string&, Domain::UserReplyRecord& record) {
-        record.request = request;
+    auto recordSource = [request, info](const std::string&, Domain::UserReplyRecord& record) -> ErrCode {
         record.ownerBundleName = "com.example.app";
         record.ownerUid = 20020123;
-        return true;
+        return Domain::UserReplyService::PrepareRecord(info, *request, record);
     };
     bool onQueue = false;
     bool wantResolvedOnQueue = false;
@@ -296,10 +296,9 @@ HWTEST_F(AdvancedNotificationUserReplyTest, TriggerUserReply_WantResolvedOffReco
     };
     int32_t wantResolverCalls = 0;
     auto wantResolver = [&onQueue, &wantResolvedOnQueue, &wantResolverCalls](
-        const std::shared_ptr<NotificationActionButton>& selected, std::shared_ptr<AAFwk::Want>& want) {
+        const std::shared_ptr<AbilityRuntime::WantAgent::WantAgent>&, std::shared_ptr<AAFwk::Want>& want) {
         wantResolverCalls++;
         wantResolvedOnQueue = onQueue;
-        EXPECT_NE(selected, nullptr);
         want = std::make_shared<AAFwk::Want>();  // no ability name: rejected by ResolveWant
         return static_cast<ErrCode>(ERR_OK);
     };

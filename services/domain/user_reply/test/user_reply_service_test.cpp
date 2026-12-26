@@ -93,18 +93,16 @@ protected:
         info->SetBtnIndex(buttonIndex);
         info->SetActionName("action");
         info->SetUserInput("hello");
-        auto recordSource = [&request, ownerUid](const std::string&, UserReplyRecord& record) {
+        auto recordSource = [&request, ownerUid, &info](const std::string&, UserReplyRecord& record) -> ErrCode {
             if (request == nullptr) {
-                return false;
+                return ERR_ANS_INNER_NOTIFICATION_NOT_EXISTS;
             }
-            record.request = request;
             record.ownerBundleName = BUNDLE;
             record.ownerUid = ownerUid;
-            return true;
+            return UserReplyService::PrepareRecord(info, *request, record);
         };
-        auto wantResolver = [&want](const std::shared_ptr<NotificationActionButton>& selected,
+        auto wantResolver = [&want](const std::shared_ptr<AbilityRuntime::WantAgent::WantAgent>&,
             std::shared_ptr<AAFwk::Want>& out) {
-            EXPECT_NE(selected, nullptr);
             out = want;
             return static_cast<ErrCode>(ERR_OK);
         };

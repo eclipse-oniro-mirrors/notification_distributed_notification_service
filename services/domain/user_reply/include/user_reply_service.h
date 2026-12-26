@@ -23,9 +23,9 @@
 
 #include "ans_service_errors.h"
 
-#include "notification_action_button.h"
 #include "notification_operation_info.h"
 #include "notification_request.h"
+#include "want_agent.h"
 
 #include "app_operation/app_operation_types.h"
 
@@ -36,9 +36,14 @@ class Want;
 namespace OHOS::Notification::Domain {
 class AppOperationRunner;
 
-/** @brief The notification record the entry found by hashcode. Only valid during SelectButton. */
+/**
+ * @brief The value snapshot of the notification record found by hashcode.
+ *
+ * It carries only copied identity values and the reference-counted WantAgent handle selected on the
+ * record queue. No pointer to the stored notification request, content or button may leave the
+ * record queue through this struct.
+ */
 struct UserReplyRecord {
-    sptr<NotificationRequest> request;
     /** @brief Owner bundle of the stored record, taken from NotificationRecord::bundleOption. */
     std::string ownerBundleName;
     /**
@@ -46,6 +51,12 @@ struct UserReplyRecord {
      *        set the request's ownerUid, so it is not used; the result channel checks the uid.
      */
     int32_t ownerUid {-1};
+    /** @brief App index copied from the stored request on the record queue. */
+    int32_t appIndex {-1};
+    /** @brief Receiver user id copied from the stored request on the record queue. */
+    int32_t receiverUserId {-1};
+    /** @brief The selected button's WantAgent handle; reference-counted and safe to resolve off queue. */
+    std::shared_ptr<AbilityRuntime::WantAgent::WantAgent> wantAgent;
 };
 
 /** @brief The target ability resolved from an implicit want (action/uri/entities/type). */
@@ -66,14 +77,19 @@ struct ResolvedTarget {
  */
 class UserReplyService {
 public:
-    /** @brief Looks up the notification record on the record owner's thread. */
-    using RecordSource = std::function<bool(const std::string& hashcode, UserReplyRecord& record)>;
     /**
-     * @brief Resolves the reply want on the IPC thread: a synchronous ability manager call.
+     * @brief Looks up the notification record on the record owner's thread and fills the value
+     *        snapshot. The stored request stays inside this queue-local callback; it is never
+     *        handed back to the caller.
      */
-    using WantResolver = std::function<ErrCode(const std::shared_ptr<NotificationActionButton>& button,
+    using RecordSource = std::function<ErrCode(const std::string& hashcode, UserReplyRecord& record)>;
+    /**
+     * @brief Resolves the reply want on the IPC thread from the WantAgent handle selected on the
+     *        record queue. The handle is reference-counted; the button itself stays on the queue.
+     */
+    using WantResolver = std::function<ErrCode(const std::shared_ptr<AbilityRuntime::WantAgent::WantAgent>& wantAgent,
         std::shared_ptr<AAFwk::Want>& want)>;
-    /** @brief Runs SelectButton on the record owner's serial queue and waits for it. */
+    /** @brief Runs the record preparation on the record owner's serial queue and waits for it. */
     using RecordQueueRunner = std::function<int32_t(std::function<void()>)>;
     /**
      * @brief Resolves the app index by the record owner uid. Called only when the stored request's
@@ -94,17 +110,20 @@ public:
 
     /**
      * @brief Accepts one user reply on the IPC thread; ERR_OK only means "accepted", the result
-     * arrives through callback. Only SelectButton runs on the record queue, the rest on the caller.
+     * arrives through callback. Only record preparation runs on the record queue, the rest on the caller.
      */
     static ErrCode Trigger(const sptr<NotificationOperationInfo>& operationInfo, RecordSource recordSource,
         WantResolver wantResolver, RecordQueueRunner runOnRecordQueue, AppIndexResolver appIndexResolver,
         TargetResolver targetResolver, RunnerSource runnerSource, ResultCallback callback);
 
+    /**
+     * @brief Validates the stored request on the record queue and fills the value snapshot. The
+     *        request reference is valid only for this call; the caller must not retain it.
+     */
+    static ErrCode PrepareRecord(const sptr<NotificationOperationInfo>& operationInfo,
+        const NotificationRequest& request, UserReplyRecord& record);
+
 private:
-    /** @brief On the record queue, without IPC: validates the record and selects the button. */
-    static ErrCode SelectButton(const sptr<NotificationOperationInfo>& operationInfo,
-        const UserReplyRecord& record, AppOperationRequest& request,
-        std::shared_ptr<NotificationActionButton>& button);
     /** @brief On the IPC thread: validates the want, resolves an implicit target when needed and
      *         names the target ability. */
     static ErrCode ResolveTarget(const std::shared_ptr<AAFwk::Want>& want, const UserReplyRecord& record,

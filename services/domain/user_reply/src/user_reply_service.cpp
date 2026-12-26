@@ -20,6 +20,7 @@
 #include <vector>
 
 #include "ans_log_wrapper.h"
+#include "notification_action_button.h"
 #include "notification_content.h"
 #include "notification_live_view_content.h"
 #include "want.h"
@@ -31,28 +32,24 @@ namespace OHOS {
 namespace Notification {
 namespace Domain {
 namespace {
-ErrCode CheckRecordReplyable(const sptr<NotificationRequest>& request,
+ErrCode CheckRecordReplyable(const NotificationRequest& request,
     std::vector<std::shared_ptr<NotificationActionButton>>& buttons)
 {
-    if (request == nullptr) {
-        ANS_LOGE("notification request is null.");
-        return ERR_ANS_INNER_NOTIFICATION_NOT_EXISTS;
-    }
     // Local live view with reply buttons, no collaboration or share. The live view status is not
     // checked: a reply continues a click the user already saw, the application handles the result.
-    if (!request->IsCommonLiveView()) {
+    if (!request.IsCommonLiveView()) {
         ANS_LOGE("notification is not a common live view, reply not supported.");
         return ERR_ANS_INNER_DISTRIBUTED_OPERATION_FAILED;
     }
-    if (request->GetDistributedCollaborate()) {
+    if (request.GetDistributedCollaborate()) {
         ANS_LOGE("notification is a collaboration live view, reply not supported.");
         return ERR_ANS_INNER_DISTRIBUTED_OPERATION_FAILED;
     }
-    if (request->IsSharedThirdpartyLiveView()) {
+    if (request.IsSharedThirdpartyLiveView()) {
         ANS_LOGE("notification is a shared live view, reply not supported.");
         return ERR_ANS_INNER_DISTRIBUTED_OPERATION_FAILED;
     }
-    auto content = request->GetContent();
+    auto content = request.GetContent();
     if (content == nullptr || content->GetNotificationContent() == nullptr) {
         ANS_LOGE("notification content is null.");
         return ERR_ANS_INNER_DISTRIBUTED_OPERATION_FAILED;
@@ -105,15 +102,11 @@ ErrCode UserReplyService::Trigger(const sptr<NotificationOperationInfo>& operati
 
     AppOperationRequest request;
     UserReplyRecord record;
-    std::shared_ptr<NotificationActionButton> button;
     const std::string hashcode = operationInfo->GetHashCode();
     ErrCode resolveResult = ERR_OK;
     int32_t queueResult = runOnRecordQueue([&]() {
-        if (!recordSource(hashcode, record)) {
-            resolveResult = ERR_ANS_INNER_NOTIFICATION_NOT_EXISTS;
-            return;
-        }
-        resolveResult = SelectButton(operationInfo, record, request, button);
+        // RecordSource owns the queue-local request handling; only the value snapshot leaves here.
+        resolveResult = recordSource(hashcode, record);
     });
     if (queueResult != ERR_OK) {
         ANS_LOGE("record queue unavailable %{public}d", queueResult);
@@ -122,6 +115,12 @@ ErrCode UserReplyService::Trigger(const sptr<NotificationOperationInfo>& operati
     if (resolveResult != ERR_OK) {
         return resolveResult;
     }
+    // Everything below is a copied value or a reference-counted WantAgent handle; the stored
+    // request and its content never leave the record queue.
+    request.target.bundleName = record.ownerBundleName;
+    request.target.appIndex = record.appIndex;
+    request.target.userId = record.receiverUserId;
+    request.target.uid = record.ownerUid;
     // A recovered live view may carry an invalid appIndex (an old persisted row can store -1). The
     // owner uid is still authoritative, so ask the bundle manager for the real index. This is a
     // synchronous IPC and therefore runs here, on the IPC thread, never on the record queue.
@@ -137,7 +136,7 @@ ErrCode UserReplyService::Trigger(const sptr<NotificationOperationInfo>& operati
 
     // Off the record owner's queue: want resolution is a synchronous ability manager call.
     std::shared_ptr<AAFwk::Want> want;
-    resolveResult = wantResolver(button, want);
+    resolveResult = wantResolver(record.wantAgent, want);
     if (resolveResult != ERR_OK) {
         return resolveResult;
     }
@@ -172,12 +171,11 @@ ErrCode UserReplyService::Trigger(const sptr<NotificationOperationInfo>& operati
     return status == AppOperationSubmitStatus::OK ? ERR_OK : ToSubmitErrorCode(status);
 }
 
-ErrCode UserReplyService::SelectButton(const sptr<NotificationOperationInfo>& operationInfo,
-    const UserReplyRecord& record, AppOperationRequest& request,
-    std::shared_ptr<NotificationActionButton>& button)
+ErrCode UserReplyService::PrepareRecord(const sptr<NotificationOperationInfo>& operationInfo,
+    const NotificationRequest& request, UserReplyRecord& record)
 {
     std::vector<std::shared_ptr<NotificationActionButton>> buttons;
-    ErrCode result = CheckRecordReplyable(record.request, buttons);
+    ErrCode result = CheckRecordReplyable(request, buttons);
     if (result != ERR_OK) {
         return result;
     }
@@ -186,25 +184,24 @@ ErrCode UserReplyService::SelectButton(const sptr<NotificationOperationInfo>& op
         ANS_LOGE("buttonIndex %{public}d out of range [0, %{public}zu).", index, buttons.size());
         return ERR_ANS_INNER_INVALID_PARAM;
     }
-    button = buttons[index];
+    // Only the reference-counted WantAgent handle leaves the record queue; the button belongs to
+    // the stored notification content and must not be dereferenced after this call returns.
+    record.wantAgent = buttons[index]->GetWantAgent();
     if (record.ownerBundleName.empty()) {
         ANS_LOGE("notification owner bundle is empty.");
         return ERR_ANS_INNER_DISTRIBUTED_OPERATION_FAILED;
     }
     // The target identity comes from the stored record; the want adds only ability/module names.
-    request.target.bundleName = record.ownerBundleName;
-    request.target.appIndex = record.request->GetAppIndex();
-    request.target.userId = record.request->GetReceiverUserId();
-    // From NotificationRecord::bundleOption, not the request's ownerUid (a proxy can set that).
-    request.target.uid = record.ownerUid;
-    if (request.target.uid < 0) {
+    record.appIndex = request.GetAppIndex();
+    record.receiverUserId = request.GetReceiverUserId();
+    if (record.ownerUid < 0) {
         // The result channel authenticates the application by uid; an invalid uid would only time out.
         ANS_LOGE("notification owner uid is invalid.");
         return ERR_ANS_INNER_DISTRIBUTED_OPERATION_FAILED;
     }
     ANS_LOGI("user reply selected button %{public}d, target bundle %{public}s uid %{public}d "
-        "user %{public}d appIndex %{public}d", index, request.target.bundleName.c_str(), request.target.uid,
-        request.target.userId, request.target.appIndex);
+        "user %{public}d appIndex %{public}d", index, record.ownerBundleName.c_str(), record.ownerUid,
+        record.receiverUserId, record.appIndex);
     return ERR_OK;
 }
 
