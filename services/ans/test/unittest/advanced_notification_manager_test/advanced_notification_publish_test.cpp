@@ -790,5 +790,76 @@ HWTEST_F(AdvancedNotificationPublishTest, ReportLiveViewSlotWithNonLiveViewConte
     EXPECT_NE(extraInfo.find(expectedDetail), std::string::npos);
 }
 
+/**
+ * @tc.name: ReportSystemLiveViewPublish_Skip_00001
+ * @tc.desc: Test ReportSystemLiveViewPublish does not report when the publish failed or when the
+ *           content type is not LOCAL_LIVE_VIEW.
+ * @tc.type: FUNC
+ * @tc.require: I00001
+ */
+HWTEST_F(AdvancedNotificationPublishTest, ReportSystemLiveViewPublish_Skip_00001,
+    Function | SmallTest | Level1)
+{
+    auto service = GetService();
+    DrainReportCache();
+    ResetPublishCommonEventCount();
+
+    sptr<NotificationRequest> systemLiveView = new NotificationRequest();
+    systemLiveView->SetSlotType(NotificationConstant::SlotType::LIVE_VIEW);
+    systemLiveView->SetContent(
+        std::make_shared<NotificationContent>(std::make_shared<NotificationLocalLiveViewContent>()));
+    // the publish flow failed: not reported
+    service->ReportSystemLiveViewPublish(systemLiveView, ERR_ANS_INNER_INVALID_PARAM);
+    // null request: not reported
+    service->ReportSystemLiveViewPublish(nullptr, ERR_OK);
+
+    sptr<NotificationRequest> commonLiveView = new NotificationRequest();
+    commonLiveView->SetSlotType(NotificationConstant::SlotType::LIVE_VIEW);
+    commonLiveView->SetContent(std::make_shared<NotificationContent>(std::make_shared<NotificationLiveViewContent>()));
+    // content type is LIVE_VIEW instead of LOCAL_LIVE_VIEW: not reported
+    service->ReportSystemLiveViewPublish(commonLiveView, ERR_OK);
+
+    NotificationAnalyticsUtil::ExecuteCacheList();
+    EXPECT_EQ(GetPublishCommonEventCount(), 0);
+}
+
+/**
+ * @tc.name: ReportSystemLiveViewPublish_Report_00001
+ * @tc.desc: Test ReportSystemLiveViewPublish reports a modify event of scene 1 / branch 33 that
+ *           records who published the system live view.
+ * @tc.type: FUNC
+ * @tc.require: I00001
+ */
+HWTEST_F(AdvancedNotificationPublishTest, ReportSystemLiveViewPublish_Report_00001,
+    Function | SmallTest | Level1)
+{
+    auto service = GetService();
+    sptr<NotificationRequest> request = new NotificationRequest();
+    request->SetSlotType(NotificationConstant::SlotType::LIVE_VIEW);
+    request->SetContent(
+        std::make_shared<NotificationContent>(std::make_shared<NotificationLocalLiveViewContent>()));
+    request->SetNotificationId(100);
+    request->SetCreatorUid(200);
+    request->SetCreatorBundleName("com.test.creator");
+    request->SetOwnerUid(300);
+    request->SetOwnerBundleName("com.test.owner");
+    std::string expectedDetail = "sysLiveView published, cuid:" + std::to_string(IPCSkeleton::GetCallingUid()) +
+        ", ct:" + std::to_string(static_cast<int32_t>(NotificationContent::Type::LOCAL_LIVE_VIEW)) +
+        ", id:100, crUid:200, crBn:com.test.creator, owUid:300, owBn:com.test.owner";
+    DrainReportCache();
+    ResetPublishCommonEventCount();
+
+    service->ReportSystemLiveViewPublish(request, ERR_OK);
+    NotificationAnalyticsUtil::ExecuteCacheList();
+
+    EXPECT_EQ(GetPublishCommonEventCount(), 1);
+    EventFwk::Want want = GetLastPublishedWant();
+    EXPECT_EQ(want.GetIntParam("slotType", -1), static_cast<int>(NotificationConstant::SlotType::LIVE_VIEW));
+    std::string extraInfo = want.GetStringParam("extraInfo");
+    EXPECT_NE(extraInfo.find("\"scene\":1"), std::string::npos);
+    EXPECT_NE(extraInfo.find("\"branch\":33"), std::string::npos);
+    EXPECT_NE(extraInfo.find(expectedDetail), std::string::npos);
+}
+
 }  // namespace Notification
 }  // namespace OHOS

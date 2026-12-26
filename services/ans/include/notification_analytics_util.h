@@ -102,6 +102,8 @@ enum EventBranchId {
     BRANCH_31 = 31,
     /** triggerUserReply: final result of one user reply (feature liveview-user-reply, 11.3). */
     BRANCH_32 = 32,
+    /** systemLiveViewPublish: one system live view (LOCAL_LIVE_VIEW content) was published successfully. */
+    BRANCH_33 = 33,
 };
 
 class OperationalMeta {
