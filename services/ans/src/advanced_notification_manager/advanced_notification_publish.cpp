@@ -274,6 +274,7 @@ ErrCode AdvancedNotificationService::Publish(const std::string &label, const spt
         return ansStatus.GetErrCode();
     }
     CheckRemovalWantAgent(request);
+    SetPublishByNonSystemAppToExtendInfo(request);
     do {
         ansStatus = publishProcess->PublishNotificationByApp(request);
         if (!ansStatus.Ok()) {
@@ -423,6 +424,22 @@ void AdvancedNotificationService::SetIsAgentControllerToExtendInfo(
     }
     extendInfo->SetParam(EXTENDINFO_PUBLISH_BY_AGENT_CONTROLLER,
         AAFwk::String::Box(std::to_string(isAgentController)));
+    request->SetExtendInfo(extendInfo);
+}
+
+void AdvancedNotificationService::SetPublishByNonSystemAppToExtendInfo(const sptr<NotificationRequest> &request)
+{
+    // Precondition: IsSystemApp of the request has been set from the calling token. The flag tells the
+    // distributed jump to trigger the want agent as its creator instead of starting the want with the
+    // service identity.
+    if (!request || request->IsSystemApp()) {
+        return;
+    }
+    std::shared_ptr<AAFwk::WantParams> extendInfo = request->GetExtendInfo();
+    if (!extendInfo) {
+        extendInfo = std::make_shared<AAFwk::WantParams>();
+    }
+    extendInfo->SetParam(EXTENDINFO_PUBLISH_BY_NON_SYSTEM_APP, AAFwk::Boolean::Box(true));
     request->SetExtendInfo(extendInfo);
 }
 

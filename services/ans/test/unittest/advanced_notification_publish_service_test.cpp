@@ -423,6 +423,44 @@ HWTEST_F(AnsPublishServiceTest, Publish_InvalidRequestNotStamped_00001, Function
 }
 
 /**
+ * @tc.name: Publish_NonSystemAppFlag_00001
+ * @tc.desc: Test Publish stamps the non-system app flag before the request enters PublishNotificationByApp
+ *           when the caller is not a system app, and leaves a system app request untouched.
+ * @tc.type: FUNC
+ * @tc.require: issue
+ */
+HWTEST_F(AnsPublishServiceTest, Publish_NonSystemAppFlag_00001, Function | SmallTest | Level1)
+{
+    sptr<NotificationRequest> request = new (std::nothrow) NotificationRequest();
+    ASSERT_NE(request, nullptr);
+    std::string label = "";
+    request->SetContent(std::make_shared<NotificationContent>(std::make_shared<NotificationNormalContent>()));
+    MockIsOsAccountExists(true);
+
+    MockGetTokenTypeFlag(Security::AccessToken::ATokenTypeEnum::TOKEN_HAP);
+    MockIsSystemApp(false);
+    advancedNotificationService_->Publish(label, request);
+    // The flag is stamped right before PublishNotificationByApp, no matter how the rest of the publish goes.
+    ASSERT_NE(request->GetExtendInfo(), nullptr);
+    EXPECT_FALSE(request->IsSystemApp());
+    auto boolean = AAFwk::IBoolean::Query(
+        request->GetExtendInfo()->GetParam(EXTENDINFO_PUBLISH_BY_NON_SYSTEM_APP));
+    ASSERT_NE(boolean, nullptr);
+    EXPECT_TRUE(AAFwk::Boolean::Unbox(boolean));
+
+    sptr<NotificationRequest> systemRequest = new (std::nothrow) NotificationRequest();
+    ASSERT_NE(systemRequest, nullptr);
+    systemRequest->SetContent(std::make_shared<NotificationContent>(
+        std::make_shared<NotificationNormalContent>()));
+    MockIsSystemApp(true);
+    advancedNotificationService_->Publish(label, systemRequest);
+    EXPECT_TRUE(systemRequest->IsSystemApp());
+    EXPECT_TRUE(systemRequest->GetExtendInfo() == nullptr ||
+        !systemRequest->GetExtendInfo()->HasParam(EXTENDINFO_PUBLISH_BY_NON_SYSTEM_APP));
+    MockIsSystemApp(true);
+}
+
+/**
  * @tc.name: DeleteByBundle_00001
  * @tc.desc: Test DeleteByBundle
  * @tc.type: FUNC

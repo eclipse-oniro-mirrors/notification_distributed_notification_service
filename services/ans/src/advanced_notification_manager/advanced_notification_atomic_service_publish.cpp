@@ -174,6 +174,7 @@ AnsStatus AdvancedNotificationService::ExecutePublishProcess(
         return ansStatus;
     }
 
+    SetPublishByNonSystemAppToExtendInfo(request);
     ansStatus = publishProcess->PublishNotificationByApp(request);
     if (!ansStatus.Ok()) {
         return ansStatus;

@@ -2686,6 +2686,7 @@ private:
     void SetIsFromSAToExtendInfo(const sptr<NotificationRequest> &request);
     void SetIsFromIndirectProxyToExtendInfo(const sptr<NotificationRequest> &request);
     void SetIsAgentControllerToExtendInfo(const sptr<NotificationRequest> &request, bool isAgentController);
+    void SetPublishByNonSystemAppToExtendInfo(const sptr<NotificationRequest> &request);
     void SetVersionCodeToExtendInfo(const sptr<NotificationRequest> &request);
     void SetLiveViewShareSwitchToExtendInfo(const sptr<NotificationRequest> &request);
     void SetCreateTimeToExtendInfo(const sptr<NotificationRequest> &request, int64_t createTime);

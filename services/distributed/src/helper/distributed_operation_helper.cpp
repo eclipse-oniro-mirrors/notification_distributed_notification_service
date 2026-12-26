@@ -15,6 +15,13 @@
 
 #include "distributed_operation_helper.h"
 
+#include <memory>
+
+#include "ans_const_define.h"
+#include "ans_service_errors.h"
+#include "bool_wrapper.h"
+#include "want_agent_helper.h"
+
 #ifdef SCREENLOCK_MGR_ENABLE
 #include "ipc_skeleton.h"
 #include "screenlock_common.h"
@@ -77,6 +84,36 @@ void UnlockScreenCallback::OnCallBack(int32_t screenLockResult)
 }
 #endif
 
+bool IsPublishedByNonSystemApp(const sptr<NotificationRequest> &request)
+{
+    if (request == nullptr) {
+        return false;
+    }
+    std::shared_ptr<AAFwk::WantParams> extendInfo = request->GetExtendInfo();
+    if (extendInfo == nullptr) {
+        return false;
+    }
+    auto boolean = AAFwk::IBoolean::Query(extendInfo->GetParam(EXTENDINFO_PUBLISH_BY_NON_SYSTEM_APP));
+    return boolean != nullptr && AAFwk::Boolean::Unbox(boolean);
+}
+
+int32_t LaunchJumpTarget(const OperationInfo &operationInfo)
+{
+    if (operationInfo.triggerWantAgent) {
+        if (operationInfo.wantAgent == nullptr) {
+            ANS_LOGE("Check wantAgent is null.");
+            return ERR_ANS_INNER_INVALID_PARAM;
+        }
+        // Trigger the want agent as its creator, the same way as a local notification click does.
+        std::shared_ptr<AAFwk::Want> want = std::make_shared<AAFwk::Want>();
+        AbilityRuntime::WantAgent::TriggerInfo triggerInfo("", nullptr, want, 0);
+        sptr<AbilityRuntime::WantAgent::CompletedDispatcher> data;
+        return AbilityRuntime::WantAgent::WantAgentHelper::TriggerWantAgent(
+            operationInfo.wantAgent, nullptr, triggerInfo, data, nullptr);
+    }
+    return IN_PROCESS_CALL(AAFwk::AbilityManagerClient::GetInstance()->StartAbility(operationInfo.want));
+}
+
 OperationService& OperationService::GetInstance()
 {
     static OperationService operationService;
@@ -115,7 +152,7 @@ void OperationService::TriggerOperation(std::string eventId)
         return;
     }
     if (iter->second.type == OperationType::DISTRIBUTE_OPERATION_JUMP) {
-        auto ret = IN_PROCESS_CALL(AAFwk::AbilityManagerClient::GetInstance()->StartAbility(iter->second.want));
+        auto ret = LaunchJumpTarget(iter->second);
         std::string errorReason = "pull up success";
         if (ret == ERR_OK) {
             AnalyticsUtil::GetInstance().OperationalReporting(iter->second.deviceTypeId,

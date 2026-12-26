@@ -24,6 +24,7 @@
 #include "ans_log_wrapper.h"
 #include "ability_manager_client.h"
 #include "power_mgr_client.h"
+#include "notification_request.h"
 #ifdef SCREENLOCK_MGR_ENABLE
 #include "screenlock_callback_interface.h"
 #endif
@@ -37,7 +38,11 @@ struct OperationInfo {
     int32_t deviceTypeId;
     OperationType type;
     std::string eventId;
+    // When triggerWantAgent is true the jump launches wantAgent as its creator, otherwise want is started with
+    // the service identity.
+    bool triggerWantAgent {false};
     AAFwk::Want want;
+    std::shared_ptr<AbilityRuntime::WantAgent::WantAgent> wantAgent;
 };
 
 #ifdef SCREENLOCK_MGR_ENABLE
@@ -68,6 +73,22 @@ private:
     ffrt::mutex operationMutex_;
     std::map<std::string, OperationInfo> operationInfoMaps_;
 };
+
+/**
+ * @brief Checks whether a notification was published by a non-system app through PublishNotificationByApp.
+ *
+ * @param request Indicates the notification request to check.
+ * @return Returns true if the notification carries the flag, otherwise false.
+ */
+bool IsPublishedByNonSystemApp(const sptr<NotificationRequest> &request);
+
+/**
+ * @brief Launches the jump target stored in operationInfo.
+ *
+ * @param operationInfo Indicates the operation whose target is launched.
+ * @return Returns the launch result.
+ */
+int32_t LaunchJumpTarget(const OperationInfo &operationInfo);
 }
 }
 #endif // BASE_NOTIFICATION_DISTRIBUTED_NOTIFICATION_OPERATION_SERVICE_H

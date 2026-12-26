@@ -129,6 +129,7 @@ extern const std::string EXTENDINFO_RECOVER_INPROGRESS;
 extern const std::string EXTENDINFO_PUBLISH_BY_SA;
 extern const std::string EXTENDINFO_PUBLISH_FOR_INDIRECT_PROXY;
 extern const std::string EXTENDINFO_PUBLISH_BY_AGENT_CONTROLLER;
+extern const std::string EXTENDINFO_PUBLISH_BY_NON_SYSTEM_APP;
 
 const static std::string DEFAULT_TEMPLATE_PATH("/system/etc/notification_template/external.json");
 
