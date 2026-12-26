@@ -809,7 +809,7 @@ AnsStatus AdvancedNotificationService::FillNotificationRecord(
         }
     }
 
-    return AnsStatus();
+    return RestoreRecoveredSystemLiveViewBundleOption(record);
 }
 
 std::shared_ptr<NotificationRecord> AdvancedNotificationService::MakeNotificationRecord(

@@ -53,7 +53,11 @@ NtfRdbStoreWrapper::NtfRdbStoreWrapper(const NotificationRdbConfig& config, cons
 
 NtfRdbStoreWrapper::~NtfRdbStoreWrapper()
 {
-    CancelIdleRelease();
+    // Do not call into the FFRT runtime from a destructor: static destructors can run after
+    // the global FFRT runtime has been torn down. The timer callback only holds a weak
+    // reference, so it is safe to drop the raw handle here and let an expired callback no-op.
+    std::lock_guard<ffrt::mutex> lock(idleReleaseMutex_);
+    idleReleaseHandle_ = nullptr;
 }
 
 int64_t NtfRdbStoreWrapper::NowMs()
@@ -94,14 +98,26 @@ void NtfRdbStoreWrapper::ScheduleIdleRelease()
     if (timeoutMs <= 0) {
         return;
     }
+    // The callback must never touch a destroyed wrapper: capture a weak reference and let the
+    // callback keep the object alive only while it really runs.
+    std::weak_ptr<NtfRdbStoreWrapper> weakSelf = weak_from_this();
+    if (weakSelf.expired()) {
+        ANS_LOGD("Notification rdb idle release disabled: wrapper has no shared owner");
+        return;
+    }
     std::lock_guard<ffrt::mutex> lock(idleReleaseMutex_);
     if (idleReleaseHandle_ != nullptr) {
         return;
     }
-    idleReleaseHandle_ = ffrt::submit_h([this, timeoutMs]() {
-        this->HandleIdleRelease(timeoutMs);
+    ffrt::task_handle handle = ffrt::submit_h([weakSelf, timeoutMs]() {
+        std::shared_ptr<NtfRdbStoreWrapper> self = weakSelf.lock();
+        if (self == nullptr) {
+            return;
+        }
+        self->HandleIdleRelease(timeoutMs);
     }, {}, {}, ffrt::task_attr().delay(timeoutMs * MICROSECONDS_PER_MILLISECOND)
         .name("AnsRdbIdleRelease"));
+    idleReleaseHandle_ = static_cast<ffrt_task_handle_t>(static_cast<void*>(handle));
     if (idleReleaseHandle_ == nullptr) {
         ANS_LOGW("Failed to arm notification rdb idle release timer");
         return;
@@ -114,7 +130,7 @@ void NtfRdbStoreWrapper::CancelIdleRelease()
 {
     std::lock_guard<ffrt::mutex> lock(idleReleaseMutex_);
     if (idleReleaseHandle_ != nullptr) {
-        ffrt::skip(idleReleaseHandle_);
+        ffrt_skip(idleReleaseHandle_);
         idleReleaseHandle_ = nullptr;
     }
 }

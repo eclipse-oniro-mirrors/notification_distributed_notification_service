@@ -52,8 +52,11 @@ struct StatisticsWrapperInfo {
  *
  * The wrapper maintains a default table and may create per-user tables for specific user ids.
  * Reads and deletes may operate on multiple tables depending on the user id.
+ *
+ * The idle release timer captures a weak reference to the wrapper, so a timer callback can
+ * never touch an object that is already being destroyed.
  */
-class NtfRdbStoreWrapper {
+class NtfRdbStoreWrapper : public std::enable_shared_from_this<NtfRdbStoreWrapper> {
 public:
     /**
      * @brief Construct the wrapper.
@@ -332,7 +335,7 @@ private:
     ffrt::mutex idleReleaseMutex_;
 
     /** Pending one-shot idle release task, null when not armed. */
-    ffrt::task_handle idleReleaseHandle_ {nullptr};
+    ffrt_task_handle_t idleReleaseHandle_ {nullptr};
 };
 } // namespace Notification::Infra
 } // namespace OHOS

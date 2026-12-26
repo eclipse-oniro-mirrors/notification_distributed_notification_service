@@ -105,11 +105,18 @@ void AdvancedNotificationServiceAbility::OnStart()
     }
     service_->CreateDialogManager();
 
+    bool isCleanupMode = NotificationModeMgr::GetInstance()->IsModeActive(NotificationModeMgr::Mode::CLEANUP);
+    if (!isCleanupMode) {
+        // Queue live view recovery before publishing the SA so early owner updates wait
+        // behind the recovery task on notificationSvrQueue_ and cannot miss recovered records.
+        RecoverLiveViewOnStart();
+    }
+
     if (!Publish(service_)) {
         return;
     }
 
-    if (NotificationModeMgr::GetInstance()->IsModeActive(NotificationModeMgr::Mode::CLEANUP)) {
+    if (isCleanupMode) {
         ANS_LOGW("Cleanup mode, skip remaining init and send register ready");
         ProcessRegisterReady();
         return;
@@ -130,7 +137,6 @@ void AdvancedNotificationServiceAbility::OnStart()
 #ifdef NOTIFICATION_EXTENSION_SUBSCRIPTION_SUPPORTED
     service_->TryStartExtensionSubscribeService();
 #endif
-    RecoverLiveViewOnStart();
 }
 
 void AdvancedNotificationServiceAbility::RecoverLiveViewOnStart()
