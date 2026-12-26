@@ -2695,6 +2695,7 @@ private:
         bool isAgentController, bool isSystemComp);
     bool IsLiveViewSlotWithNonLiveViewContent(const sptr<NotificationRequest> &request);
     void ReportLiveViewSlotWithNonLiveViewContent(const sptr<NotificationRequest> &request, ErrCode errCode);
+    void ReportSystemLiveViewPublish(const sptr<NotificationRequest> &request, ErrCode errCode);
 
     bool IsReasonClickDelete(const int32_t removeReason);
     void CheckRemovalWantAgent(const sptr<NotificationRequest> &request);

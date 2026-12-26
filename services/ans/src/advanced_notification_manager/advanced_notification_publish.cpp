@@ -227,7 +227,9 @@ ErrCode AdvancedNotificationService::Publish(const std::string &label, const spt
 
     SetChainIdToExtraInfo(request, traceId);
     if (request->GetDistributedCollaborate()) {
-        return CollaboratePublish(request);
+        ErrCode collaborateResult = CollaboratePublish(request);
+        ReportSystemLiveViewPublish(request, collaborateResult);
+        return collaborateResult;
     }
 
     if (IsAtomicServiceCreateOrUpdateByUninstall(request)) {
@@ -235,6 +237,7 @@ ErrCode AdvancedNotificationService::Publish(const std::string &label, const spt
         if (!ansStatus.Ok()) {
             NotificationAnalyticsUtil::ReportPublishFailedEvent(request, ansStatus.BuildMessage(true));
         }
+        ReportSystemLiveViewPublish(request, ansStatus.GetErrCode());
         return ansStatus.GetErrCode();
     }
 
@@ -267,6 +270,7 @@ ErrCode AdvancedNotificationService::Publish(const std::string &label, const spt
             NotificationAnalyticsUtil::ReportPublishFailedEvent(request, ansStatus.BuildMessage(true));
         }
         ReportLiveViewSlotWithNonLiveViewContent(request, ansStatus.GetErrCode());
+        ReportSystemLiveViewPublish(request, ansStatus.GetErrCode());
         return ansStatus.GetErrCode();
     }
     CheckRemovalWantAgent(request);
@@ -325,6 +329,7 @@ ErrCode AdvancedNotificationService::Publish(const std::string &label, const spt
 
     NotificationAnalyticsUtil::ReportAllBundlesSlotEnabled();
     SendPublishHiSysEvent(request, ansStatus.GetErrCode());
+    ReportSystemLiveViewPublish(request, ansStatus.GetErrCode());
     ReportLiveViewSlotWithNonLiveViewContent(request, ansStatus.GetErrCode());
     return ansStatus.GetErrCode();
 }
@@ -443,6 +448,28 @@ void AdvancedNotificationService::ReportLiveViewSlotWithNonLiveViewContent(
     HaMetaMessage message = HaMetaMessage(EventSceneId::SCENE_1, EventBranchId::BRANCH_5)
         .SlotType(static_cast<int32_t>(request->GetSlotType()))
         .Message("type unmatch, cuid:" + std::to_string(IPCSkeleton::GetCallingUid()) +
+            ", ct:" + std::to_string(static_cast<int32_t>(request->GetNotificationType())) +
+            ", id:" + std::to_string(request->GetNotificationId()) +
+            ", crUid:" + std::to_string(request->GetCreatorUid()) +
+            ", crBn:" + request->GetCreatorBundleName() +
+            ", owUid:" + std::to_string(request->GetOwnerUid()) +
+            ", owBn:" + request->GetOwnerBundleName());
+    NotificationAnalyticsUtil::ReportModifyEvent(message);
+}
+
+void AdvancedNotificationService::ReportSystemLiveViewPublish(
+    const sptr<NotificationRequest> &request, ErrCode errCode)
+{
+    // Only a system live view (LOCAL_LIVE_VIEW content) that was published successfully is reported:
+    // a failed publish is not a published live view and is already covered by the publish-failed events.
+    if (errCode != ERR_OK || request == nullptr ||
+        request->GetNotificationType() != NotificationContent::Type::LOCAL_LIVE_VIEW) {
+        return;
+    }
+
+    HaMetaMessage message = HaMetaMessage(EventSceneId::SCENE_1, EventBranchId::BRANCH_33)
+        .SlotType(static_cast<int32_t>(request->GetSlotType()))
+        .Message("sysLiveView published, cuid:" + std::to_string(IPCSkeleton::GetCallingUid()) +
             ", ct:" + std::to_string(static_cast<int32_t>(request->GetNotificationType())) +
             ", id:" + std::to_string(request->GetNotificationId()) +
             ", crUid:" + std::to_string(request->GetCreatorUid()) +
@@ -706,6 +733,7 @@ ErrCode AdvancedNotificationService::PublishNotificationForIndirectProxy(const s
         NotificationAnalyticsUtil::ReportPublishFailedEvent(request, message);
         return result;
     }
+    ReportSystemLiveViewPublish(request, ERR_OK);
     return ERR_OK;
 }
 
