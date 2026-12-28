@@ -30,7 +30,6 @@
 #include "ans_service_errors.h"
 #include "bundle_manager_helper.h"
 #include "ipc_skeleton.h"
-#include "notification_action_button.h"
 #include "notification_analytics_util.h"
 #include "notification_record.h"
 #include "app_operation/app_operation_runner_holder.h"
@@ -127,17 +126,22 @@ ErrCode AdvancedNotificationService::TriggerUserReply(const std::string& operati
     const std::string hashcode = operationInfo->GetHashCode();
     ANS_LOGI("TriggerUserReply hashcode %{public}s", hashcode.c_str());
 
-    auto recordSource = [this](const std::string& key, Domain::UserReplyRecord& record) -> bool {
+    auto recordSource = [this, operationInfo](const std::string& key, Domain::UserReplyRecord& record) -> ErrCode {
         std::shared_ptr<NotificationRecord> item = GetFromNotificationList(key);
         if (item == nullptr || item->notification == nullptr) {
-            return false;
+            return ERR_ANS_INNER_NOTIFICATION_NOT_EXISTS;
         }
-        record.request = item->notification->GetNotificationRequestPoint();
+        // Queue-local: the request is validated and copied into the value snapshot right here, then
+        // the pointer goes out of scope. It is never handed back to the IPC thread.
+        sptr<NotificationRequest> request = item->notification->GetNotificationRequestPoint();
+        if (request == nullptr) {
+            return ERR_ANS_INNER_NOTIFICATION_NOT_EXISTS;
+        }
         // The reply target is the record owner from NotificationRecord::bundleOption, not the
         // request's ownerUid (a proxy can set it); the result channel authenticates by uid.
         record.ownerBundleName = (item->bundleOption != nullptr) ? item->bundleOption->GetBundleName() : "";
         record.ownerUid = (item->bundleOption != nullptr) ? item->bundleOption->GetUid() : -1;
-        return record.request != nullptr;
+        return Domain::UserReplyService::PrepareRecord(operationInfo, *request, record);
     };
     auto runOnRecordQueue = [this](std::function<void()> task) {
         return notificationSvrQueue_.SyncSubmit(task);
@@ -146,12 +150,8 @@ ErrCode AdvancedNotificationService::TriggerUserReply(const std::string& operati
     // record queue, so a slow ability manager cannot stall it; only the button's ref-counted
     // want agent leaves the queue. GetWantFromProxy reads the want stored in the PendingWant
     // record itself and keeps working after an application upgrade removed the AMS-side record.
-    auto wantResolver = [](const std::shared_ptr<NotificationActionButton>& button,
+    auto wantResolver = [](const std::shared_ptr<AbilityRuntime::WantAgent::WantAgent>& wantAgent,
         std::shared_ptr<AAFwk::Want>& want) -> ErrCode {
-        if (button == nullptr) {
-            return ERR_ANS_INNER_INVALID_PARAM;
-        }
-        std::shared_ptr<AbilityRuntime::WantAgent::WantAgent> wantAgent = button->GetWantAgent();
         if (wantAgent != nullptr) {
             want = AbilityRuntime::WantAgent::WantAgentHelper::GetWantFromProxy(wantAgent);
         }
@@ -167,14 +167,14 @@ ErrCode AdvancedNotificationService::TriggerUserReply(const std::string& operati
     // decides which application may be started in the background.
     auto targetResolver = [](const std::shared_ptr<AAFwk::Want>& want, const Domain::UserReplyRecord& record,
         Domain::ResolvedTarget& target) -> ErrCode {
-        if (want == nullptr || record.request == nullptr || record.ownerBundleName.empty()) {
+        if (want == nullptr || record.ownerBundleName.empty()) {
             return ERR_ANS_INNER_DISTRIBUTED_OPERATION_FAILED;
         }
         AAFwk::Want queryWant = *want;
         queryWant.SetElementName(record.ownerBundleName, "");
         std::vector<AppExecFwk::AbilityInfo> abilityInfos;
         int32_t flags = static_cast<int32_t>(AppExecFwk::GetAbilityInfoFlag::GET_ABILITY_INFO_DEFAULT);
-        int32_t userId = record.request->GetReceiverUserId();
+        int32_t userId = record.receiverUserId;
         if (!BundleManagerHelper::GetInstance()->QueryAbilityInfosV9(queryWant, flags, userId, abilityInfos)) {
             ANS_LOGE("resolve implicit reply target failed, bundle %{public}s", record.ownerBundleName.c_str());
             return ERR_ANS_INNER_DISTRIBUTED_OPERATION_FAILED;

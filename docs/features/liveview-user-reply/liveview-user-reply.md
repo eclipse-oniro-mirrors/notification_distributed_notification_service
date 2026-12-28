@@ -709,7 +709,7 @@ sequenceDiagram
 
 - **协同**：由闭源统一处理；
 - **分享**：由 SystemUI 负责；
-- **ANS 只保留回复受理侧的兜底**：`UserReplyService::SelectButton` 对 `GetDistributedCollaborate()` 或 `IsSharedThirdpartyLiveView()` 的记录返回 1600010，避免历史残留记录被回复到错误设备。
+- **ANS 只保留回复受理侧的兜底**：`UserReplyService::PrepareRecord` 对 `GetDistributedCollaborate()` 或 `IsSharedThirdpartyLiveView()` 的记录返回 1600010，避免历史残留记录被回复到错误设备。
 
 发布侧不再因为 `replyButtons` 覆盖 `LIVE_VIEW_SHARE_FUNC_SWITCH_KEY`，也不再修改 `SmartReminderCenter::IsCollaborationAllowed` 的协同判定。`replyButtons` 只按实况内容的更新规则合并，不参与协同/分享决策。
 
@@ -1641,8 +1641,8 @@ frameworks/
 | 决策 | 落点 |
 |---|---|
 | ARCH-DEC-001 固定方法名（再次修订） | `UserReply::METHOD = "com.ohos.liveview.receiveUserReply"`（`user_reply_constants.h`）；消息为方法名 + 按钮 Want + 结果 proxy（`AppOperationRunner::DispatchMessage`），应用按自己 Want 的参数区分操作 |
-| ARCH-DEC-008 按下标严格匹配 | `UserReplyService::SelectButton`，越界返回 401 |
-| ARCH-DEC-006/009/027 身份字段取记录 | `SelectButton`：bundle/appIndex/userId/uid 来自 `NotificationRequest`，wantAgent 只提供 ability/module |
+| ARCH-DEC-008 按下标严格匹配 | `UserReplyService::PrepareRecord`，越界返回 401 |
+| ARCH-DEC-006/009/027 身份字段取记录 | `PrepareRecord`：bundle/uid 来自 `NotificationRecord::bundleOption`，appIndex/userId 来自 `NotificationRequest`，wantAgent 只提供 ability/module |
 | OPEN-023 目标进程 pid 的确定方式 | `ProcessRunGuard::QueryProcess`：连接建立后，appmgr 按 uid 唯一候选，否则 ability 管理器按 `ElementName + uid` |
 | ARCH-DEC-020 单闹钟 + 截止时刻表 | `DeadlineTable`；引擎首个截止时刻启动失败返回 `ERR_ANS_INNER_REPLY_TIMER_FAILED` |
 | ARCH-DEC-030 同步返回点 | `AdvancedNotificationService::TriggerUserReply` 在 IPC 返回前只做校验、主队列查记录与解析 Want、`Submit` 登记 |

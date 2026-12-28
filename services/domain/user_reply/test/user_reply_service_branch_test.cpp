@@ -101,6 +101,7 @@ protected:
         int32_t ownerUid {UID};
         std::shared_ptr<AAFwk::Want> want {MakeValidWant()};
         bool recordFound {true};
+        bool mutateRequestAfterQueue {false};
         int32_t queueResult {ERR_OK};
         int32_t wantResolverResult {ERR_OK};
         int32_t targetResolverResult {ERR_OK};
@@ -108,6 +109,7 @@ protected:
         int32_t wantResolverCalls {0};
         int32_t appIndexResolverCalls {0};
         int32_t targetResolverCalls {0};
+        int32_t targetResolverUserId {-1};
         int32_t resolvedAppIndex {0};
         std::string resolvedBundleName {BUNDLE};
         std::string resolvedModuleName {"entry"};
@@ -134,17 +136,16 @@ protected:
             operationInfo->SetHashCode("hash");
             operationInfo->SetBtnIndex(buttonIndex);
         }
-        auto recordSource = [&wiring](const std::string&, UserReplyRecord& record) {
+        auto recordSource = [&wiring, operationInfo](const std::string&, UserReplyRecord& record) -> ErrCode {
             wiring.recordSourceCalls++;
-            if (!wiring.recordFound) {
-                return false;
+            if (!wiring.recordFound || wiring.request == nullptr) {
+                return ERR_ANS_INNER_NOTIFICATION_NOT_EXISTS;
             }
-            record.request = wiring.request;
             record.ownerBundleName = wiring.ownerBundleName;
             record.ownerUid = wiring.ownerUid;
-            return true;
+            return UserReplyService::PrepareRecord(operationInfo, *wiring.request, record);
         };
-        auto wantResolver = [&wiring](const std::shared_ptr<NotificationActionButton>&,
+        auto wantResolver = [&wiring](const std::shared_ptr<AbilityRuntime::WantAgent::WantAgent>&,
             std::shared_ptr<AAFwk::Want>& out) {
             wiring.wantResolverCalls++;
             out = wiring.want;
@@ -153,6 +154,10 @@ protected:
         auto queue = [&wiring](std::function<void()> task) {
             if (wiring.queueResult == ERR_OK) {
                 task();
+                if (wiring.mutateRequestAfterQueue && wiring.request != nullptr) {
+                    // Simulate a concurrent update after the queue task produced its snapshot.
+                    wiring.request->SetReceiverUserId(999);
+                }
             }
             return wiring.queueResult;
         };
@@ -160,9 +165,10 @@ protected:
             wiring.appIndexResolverCalls++;
             return wiring.resolvedAppIndex;
         };
-        auto targetResolver = [&wiring](const std::shared_ptr<AAFwk::Want>&, const UserReplyRecord&,
+        auto targetResolver = [&wiring](const std::shared_ptr<AAFwk::Want>&, const UserReplyRecord& record,
             ResolvedTarget& target) -> ErrCode {
             wiring.targetResolverCalls++;
+            wiring.targetResolverUserId = record.receiverUserId;
             if (wiring.targetResolverResult != ERR_OK) {
                 return static_cast<ErrCode>(wiring.targetResolverResult);
             }
@@ -204,15 +210,13 @@ HWTEST_F(UserReplyServiceBranchTest, Trigger_IncompleteInput_401_001, Function |
     sptr<NotificationOperationInfo> info = new (std::nothrow) NotificationOperationInfo();
     ASSERT_NE(info, nullptr);
     info->SetHashCode("hash");
-    UserReplyRecord record;
-    auto recordSource = [&wiring](const std::string&, UserReplyRecord& r) {
+    auto recordSource = [&wiring](const std::string&, UserReplyRecord& r) -> ErrCode {
         wiring.recordSourceCalls++;
-        r.request = wiring.request;
         r.ownerBundleName = BUNDLE;
         r.ownerUid = UID;
-        return true;
+        return ERR_OK;
     };
-    auto wantResolver = [](const std::shared_ptr<NotificationActionButton>&,
+    auto wantResolver = [](const std::shared_ptr<AbilityRuntime::WantAgent::WantAgent>&,
         std::shared_ptr<AAFwk::Want>&) {
         return static_cast<ErrCode>(ERR_OK);
     };
@@ -592,6 +596,30 @@ HWTEST_F(UserReplyServiceBranchTest, Trigger_ImplicitWant_ResolvedAndValidated_0
     AppReports(0);
     ASSERT_FALSE(codes_.empty());
     EXPECT_EQ(codes_.back(), ERR_OK);
+}
+
+/**
+ * @tc.name: Trigger_RecordSnapshotSurvivesRequestMutation_001
+ * @tc.desc: The identity used after the record queue is a copied snapshot: a request mutation that
+ *           happens after the queue task returned must not change the user id handed to the target
+ *           resolver.
+ * @tc.type: FUNC
+ * @tc.require: issue
+ */
+HWTEST_F(UserReplyServiceBranchTest, Trigger_RecordSnapshotSurvivesRequestMutation_001,
+    Function | SmallTest | Level1)
+{
+    CreateRunner();
+    Wiring wiring;
+    ASSERT_NE(wiring.request, nullptr);
+    wiring.request->SetReceiverUserId(100);
+    wiring.want = std::make_shared<AAFwk::Want>();
+    wiring.want->SetAction("com.example.action.REPLY");
+    wiring.mutateRequestAfterQueue = true;
+    EXPECT_EQ(Trigger(wiring), ERR_OK);
+    f->Drain();
+    EXPECT_EQ(wiring.targetResolverCalls, 1);
+    EXPECT_EQ(wiring.targetResolverUserId, 100);
 }
 
 /**
