@@ -48,6 +48,7 @@
 #include "notification_analytics_util.h"
 
 #include "bool_wrapper.h"
+#include "string_wrapper.h"
 #include "advanced_notification_inline.h"
 #include "notification_analytics_util.h"
 #include "advanced_datashare_helper.h"
@@ -86,6 +87,29 @@ constexpr const char *SUPPORT_INTEGELLIGENT_SCENE = "true";
 constexpr int32_t CLEAR_SLOT_FROM_AVSEESAION = 1;
 constexpr int32_t CLEAR_SLOT_FROM_RSS = 2;
 constexpr const char *PERSIST_EDM_NOTIFICATION_DISABLE =  "persist.edm.notification_disable";
+
+namespace {
+void SetDirectAgencyToExtendInfo(const sptr<NotificationRequest> &request)
+{
+    std::shared_ptr<AAFwk::WantParams> extendInfo = request->GetExtendInfo();
+    if (extendInfo == nullptr) {
+        extendInfo = std::make_shared<AAFwk::WantParams>();
+    }
+    extendInfo->SetParam(EXTENDINFO_PUBLISH_BY_DIRECT_AGENCY, AAFwk::String::Box("1"));
+    request->SetExtendInfo(extendInfo);
+}
+
+bool PrepareDirectAgencyRequest(const sptr<NotificationRequest> &request, int32_t &uid)
+{
+    if (!request->IsAgentNotification()) {
+        return false;
+    }
+    uid = request->GetOwnerUid();
+    request->SetIsAgentNotification(false);
+    SetDirectAgencyToExtendInfo(request);
+    return true;
+}
+}
 
 ErrCode AdvancedNotificationService::SetDefaultNotificationEnabled(
     const sptr<NotificationBundleOption> &bundleOption, bool enabled)
@@ -780,13 +804,7 @@ AnsStatus AdvancedNotificationService::PublishNotificationBySa(const sptr<Notifi
         std::make_shared<NotificationBundleOption>("", uid);
         request->SetAgentBundle(agentBundle);
     }
-    bool directAgency = false;
-
-    if (request->IsAgentNotification()) {
-        uid = request->GetOwnerUid();
-        request->SetIsAgentNotification(false);
-        directAgency = true;
-    }
+    bool directAgency = PrepareDirectAgencyRequest(request, uid);
     if (uid <= 0) {
         return AnsStatus::InvalidUid("createUid failed" + std::to_string(uid),
             EventSceneId::SCENE_4, EventBranchId::BRANCH_1);

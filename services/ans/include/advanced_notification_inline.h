@@ -30,6 +30,8 @@
 namespace OHOS {
 namespace Notification {
 constexpr int32_t SECONDS_IN_ONE_DAY = 24 * 3600;
+struct NotificationRecord;
+AnsStatus RestoreRecoveredSystemLiveViewBundleOption(const std::shared_ptr<NotificationRecord> &record);
 inline std::string GetClientBundleNameByUid(int32_t callingUid)
 {
     std::string bundle;

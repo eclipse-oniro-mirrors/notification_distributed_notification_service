@@ -380,6 +380,7 @@ void AdvancedNotificationService::SetIsFromSAToExtendInfo(const sptr<Notificatio
     }
     bool isSubsystem = AccessTokenHelper::VerifyNativeToken(IPCSkeleton::GetCallingTokenID());
     extendInfo->SetParam(EXTENDINFO_PUBLISH_BY_SA, AAFwk::String::Box(std::to_string(isSubsystem)));
+    extendInfo->SetParam(EXTENDINFO_PUBLISH_BY_DIRECT_AGENCY, AAFwk::String::Box("0"));
     request->SetExtendInfo(extendInfo);
     if (!IsFromAccountNotification(request)) {
         return;

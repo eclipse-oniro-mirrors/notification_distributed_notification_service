@@ -2687,7 +2687,7 @@ HWTEST_F(NtfRdbStoreWrapperTest, IdleRelease_1100, Function | SmallTest | Level1
     config.idleReleaseTimeoutMs = 60000;
     const NtfRdbHook hooks;
     const std::set<RdbEventHandlerType> eventHandlerTypes;
-    NtfRdbStoreWrapper rdbWrapper(config, hooks, eventHandlerTypes);
+    auto rdbWrapper = std::make_shared<NtfRdbStoreWrapper>(config, hooks, eventHandlerTypes);
     auto mockRdbStore = std::make_shared<MockRdbStore>();
     SetMockRdbStoreResults({mockRdbStore});
     auto mockResultSet = std::make_shared<MockAbsSharedResultSet>();
@@ -2695,12 +2695,12 @@ HWTEST_F(NtfRdbStoreWrapperTest, IdleRelease_1100, Function | SmallTest | Level1
     SetMockGoToFirstRowErrCodes({NativeRdb::E_OK});
     SetMockGetStringValuesAndErrCodes({"normal_table"}, {NativeRdb::E_OK});
     SetMockGoToNextRowErrCodes({NativeRdb::E_ERROR});
-    ASSERT_EQ(rdbWrapper.Init(), NativeRdb::E_OK);
+    ASSERT_EQ(rdbWrapper->Init(), NativeRdb::E_OK);
 
-    rdbWrapper.HandleIdleRelease(60000);
-    EXPECT_TRUE(rdbWrapper.IsStoreOpen());
-    EXPECT_NE(rdbWrapper.idleReleaseHandle_, nullptr);
-    rdbWrapper.CancelIdleRelease();
+    rdbWrapper->HandleIdleRelease(60000);
+    EXPECT_TRUE(rdbWrapper->IsStoreOpen());
+    EXPECT_NE(rdbWrapper->idleReleaseHandle_, nullptr);
+    rdbWrapper->CancelIdleRelease();
 }
 
 /**
@@ -2742,7 +2742,7 @@ HWTEST_F(NtfRdbStoreWrapperTest, IdleRelease_1300, Function | SmallTest | Level1
     config.idleReleaseTimeoutMs = 60000;
     const NtfRdbHook hooks;
     const std::set<RdbEventHandlerType> eventHandlerTypes;
-    NtfRdbStoreWrapper rdbWrapper(config, hooks, eventHandlerTypes);
+    auto rdbWrapper = std::make_shared<NtfRdbStoreWrapper>(config, hooks, eventHandlerTypes);
     auto mockRdbStore = std::make_shared<MockRdbStore>();
     SetMockRdbStoreResults({mockRdbStore});
     auto mockResultSet = std::make_shared<MockAbsSharedResultSet>();
@@ -2750,12 +2750,12 @@ HWTEST_F(NtfRdbStoreWrapperTest, IdleRelease_1300, Function | SmallTest | Level1
     SetMockGoToFirstRowErrCodes({NativeRdb::E_OK});
     SetMockGetStringValuesAndErrCodes({"normal_table"}, {NativeRdb::E_OK});
     SetMockGoToNextRowErrCodes({NativeRdb::E_ERROR});
-    ASSERT_EQ(rdbWrapper.Init(), NativeRdb::E_OK);
-    ASSERT_NE(rdbWrapper.idleReleaseHandle_, nullptr);
+    ASSERT_EQ(rdbWrapper->Init(), NativeRdb::E_OK);
+    ASSERT_NE(rdbWrapper->idleReleaseHandle_, nullptr);
     // Init on an opened store only refreshes the timestamp, it must not arm a second timer.
-    EXPECT_EQ(rdbWrapper.Init(), NativeRdb::E_OK);
-    EXPECT_EQ(rdbWrapper.Destroy(), NativeRdb::E_OK);
-    EXPECT_EQ(rdbWrapper.idleReleaseHandle_, nullptr);
+    EXPECT_EQ(rdbWrapper->Init(), NativeRdb::E_OK);
+    EXPECT_EQ(rdbWrapper->Destroy(), NativeRdb::E_OK);
+    EXPECT_EQ(rdbWrapper->idleReleaseHandle_, nullptr);
 }
 
 /**
@@ -2783,5 +2783,30 @@ HWTEST_F(NtfRdbStoreWrapperTest, IdleRelease_1400, Function | SmallTest | Level1
     rdbWrapper.lastUsedTimeMs_ = 0;
     EXPECT_EQ(rdbWrapper.InsertData("key", "value", -1), NativeRdb::E_OK);
     EXPECT_GT(rdbWrapper.lastUsedTimeMs_, 0);
+}
+
+/**
+ * @tc.name: IdleRelease_1500
+ * @tc.desc: Verify a wrapper without shared ownership does not arm a timer that could outlive it.
+ * @tc.type: FUNC
+ * @tc.require: issue
+ */
+HWTEST_F(NtfRdbStoreWrapperTest, IdleRelease_1500, Function | SmallTest | Level1)
+{
+    NotificationRdbConfig config;
+    config.idleReleaseTimeoutMs = 60000;
+    const NtfRdbHook hooks;
+    const std::set<RdbEventHandlerType> eventHandlerTypes;
+    NtfRdbStoreWrapper rdbWrapper(config, hooks, eventHandlerTypes);
+    auto mockRdbStore = std::make_shared<MockRdbStore>();
+    SetMockRdbStoreResults({mockRdbStore});
+    auto mockResultSet = std::make_shared<MockAbsSharedResultSet>();
+    SetMockQuerySqlResults({mockResultSet});
+    SetMockGoToFirstRowErrCodes({NativeRdb::E_OK});
+    SetMockGetStringValuesAndErrCodes({"normal_table"}, {NativeRdb::E_OK});
+    SetMockGoToNextRowErrCodes({NativeRdb::E_ERROR});
+    ASSERT_EQ(rdbWrapper.Init(), NativeRdb::E_OK);
+    // A stack object has no shared owner, so no timer must be armed for it.
+    EXPECT_EQ(rdbWrapper.idleReleaseHandle_, nullptr);
 }
 } // OHOS::Notification::Infra

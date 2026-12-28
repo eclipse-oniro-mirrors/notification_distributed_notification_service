@@ -38,6 +38,7 @@
 #include <memory>
 #include <set>
 #include "notification_analytics_util.h"
+#include "ans_const_define.h"
 #include "aes_gcm_helper.h"
 #include "notification_want_params_helper.h"
 
@@ -1281,6 +1282,31 @@ ErrCode AdvancedNotificationService::StartPublishDelayedNotification(const std::
         NotificationConstant::TRIGGER_TEN_MINUTES_REASON_DELETE);
 
     return ERR_OK;
+}
+
+AnsStatus RestoreRecoveredSystemLiveViewBundleOption(
+    const std::shared_ptr<NotificationRecord> &record)
+{
+    if (record == nullptr || record->request == nullptr || record->notification == nullptr) {
+        return AnsStatus();
+    }
+    auto extendInfo = record->request->GetExtendInfo();
+    bool isDirectAgency = record->request->IsSystemLiveView() &&
+        record->request->GetCreatorUid() != DEFAULT_UID &&
+        extendInfo != nullptr && extendInfo->HasParam(EXTENDINFO_PUBLISH_BY_DIRECT_AGENCY) &&
+        extendInfo->GetStringParam(EXTENDINFO_PUBLISH_BY_DIRECT_AGENCY) == "1";
+    if (!isDirectAgency) {
+        return AnsStatus();
+    }
+    sptr<NotificationBundleOption> creatorBundleOption =
+        new (std::nothrow) NotificationBundleOption("", record->request->GetCreatorUid());
+    if (creatorBundleOption == nullptr) {
+        ANS_LOGE("Failed to create creator bundle option.");
+        return AnsStatus(ERR_ANS_INNER_NO_MEMORY, "Failed to create creator bundle option.");
+    }
+    creatorBundleOption->SetAppInstanceKey(record->request->GetAppInstanceKey());
+    record->bundleOption = creatorBundleOption;
+    return AnsStatus();
 }
 
 bool AdvancedNotificationService::IsUpdateSystemLiveviewByOwner(const sptr<NotificationRequest> &request)

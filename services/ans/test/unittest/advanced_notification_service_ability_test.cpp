@@ -478,5 +478,33 @@ HWTEST_F(
     std::string value;
     EXPECT_NE(NotificationPreferences::GetInstance()->GetKvFromDb(plainKey, value, RECOVER_TEST_USER_ID), ERR_OK);
 }
+
+/**
+ * @tc.number    : AdvancedNotificationServiceAbilityTest_02600
+ * @tc.name      : ANS_AdvancedNotificationServiceAbility_02600
+ * @tc.desc      : OnStart queues live view recovery before publishing the SA.
+ */
+HWTEST_F(
+    AdvancedNotificationServiceAbilityTest, AdvancedNotificationServiceAbilityTest_02600, Function | SmallTest | Level1)
+{
+    auto service = AdvancedNotificationService::GetInstance();
+    ASSERT_NE(service, nullptr);
+    service->notificationSvrQueue_.SyncSubmit(std::function<void()>([] {}));
+    service->recoveredLiveViewUserIds_.clear();
+    service->recoverReplayUserIds_.clear();
+
+    const std::string plainKey = "ans_live_view_onstart_order_key";
+    ASSERT_EQ(NotificationPreferences::GetInstance()->SetKvToDb(
+        plainKey, BuildExpiredLiveViewRow(), RECOVER_TEST_USER_ID), ERR_OK);
+    (void)NotificationPreferences::GetInstance()->DeleteKvFromDb("ans_recover_fail_count", RECOVER_TEST_USER_ID);
+
+    AdvancedNotificationServiceAbility test(1, true);
+    test.OnStart();
+    service->notificationSvrQueue_.SyncSubmit(std::function<void()>([] {}));
+
+    EXPECT_EQ(service->recoveredLiveViewUserIds_.count(RECOVER_TEST_USER_ID), 1U);
+    std::string value;
+    EXPECT_NE(NotificationPreferences::GetInstance()->GetKvFromDb(plainKey, value, RECOVER_TEST_USER_ID), ERR_OK);
+}
 }  // namespace Notification
 }  // namespace OHOS
