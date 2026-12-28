@@ -164,6 +164,9 @@ ErrCode AdvancedNotificationService::TriggerUserReply(const std::string& operati
         }
         if (!wants.empty()) {
             want = wants.front();
+        } else {
+            ANS_LOGW("GetWantsFromProxy returned empty wants list");
+            want = nullptr;
         }
         return ERR_OK;
     };
