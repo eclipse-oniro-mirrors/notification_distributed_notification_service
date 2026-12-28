@@ -39,6 +39,8 @@
 #include "common_event_manager.h"
 #include "ability_manager_client.h"
 #include "in_process_call_wrapper.h"
+#include "iservice_registry.h"
+#include "system_ability_definition.h"
 
 #ifdef PLAYER_FRAMEWORK_ENABLE
 #include "audio_stream_info.h"
