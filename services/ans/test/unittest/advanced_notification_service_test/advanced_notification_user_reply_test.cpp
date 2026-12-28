@@ -15,6 +15,9 @@
 
 #include <gtest/gtest.h>
 
+#include <memory>
+#include <vector>
+
 #define private public
 #include "advanced_notification_service.h"
 #undef private
@@ -23,17 +26,42 @@
 #include "ans_service_errors.h"
 #include "mock_accesstoken_kit.h"
 #include "mock_distributed_operation_callback.h"
+#include "notification.h"
 #include "notification_action_button.h"
+#include "notification_bundle_option.h"
 #include "notification_content.h"
 #include "notification_live_view_content.h"
 #include "notification_operation_info.h"
+#include "notification_record.h"
 #include "notification_request.h"
 #include "app_operation/app_operation_runner.h"
 #include "user_reply_service.h"
 #include "want.h"
+#include "want_agent.h"
+#include "want_agent_helper.h"
 
 using namespace testing::ext;
 using namespace OHOS::Security::AccessToken;
+
+namespace {
+int g_getWantsFromProxyCallCount = 0;
+OHOS::ErrCode g_getWantsFromProxyResult = OHOS::ERR_OK;
+std::vector<std::shared_ptr<OHOS::AAFwk::Want>> g_getWantsFromProxyWants;
+} // namespace
+
+namespace OHOS {
+namespace AbilityRuntime {
+namespace WantAgent {
+ErrCode WantAgentHelper::GetWantsFromProxy(const std::shared_ptr<WantAgent> &,
+    std::vector<std::shared_ptr<AAFwk::Want>> &wants)
+{
+    g_getWantsFromProxyCallCount++;
+    wants = g_getWantsFromProxyWants;
+    return g_getWantsFromProxyResult;
+}
+} // namespace WantAgent
+} // namespace AbilityRuntime
+} // namespace OHOS
 
 namespace OHOS {
 namespace Notification {
@@ -48,6 +76,9 @@ public:
         MockGetTokenTypeFlag(ATokenTypeEnum::TOKEN_INVALID);
         MockIsSystemApp(false);
         MockIsVerfyPermisson(true);
+        g_getWantsFromProxyCallCount = 0;
+        g_getWantsFromProxyResult = ERR_OK;
+        g_getWantsFromProxyWants.clear();
         service_ = new (std::nothrow) AdvancedNotificationService();
     }
     void TearDown() override
@@ -56,6 +87,9 @@ public:
         MockGetTokenTypeFlag(ATokenTypeEnum::TOKEN_INVALID);
         MockIsSystemApp(false);
         MockIsVerfyPermisson(true);
+        g_getWantsFromProxyCallCount = 0;
+        g_getWantsFromProxyResult = ERR_OK;
+        g_getWantsFromProxyWants.clear();
     }
 
 protected:
@@ -66,6 +100,46 @@ protected:
             info->SetHashCode(hashcode);
         }
         return info;
+    }
+
+    /** @brief Builds a stored common live view record carrying one reply button. */
+    static std::shared_ptr<NotificationRecord> MakeReplyRecord(const std::string& hashcode,
+        const std::shared_ptr<AbilityRuntime::WantAgent::WantAgent>& wantAgent)
+    {
+        sptr<NotificationRequest> request = new (std::nothrow) NotificationRequest();
+        if (request == nullptr) {
+            return nullptr;
+        }
+        request->SetSlotType(NotificationConstant::SlotType::LIVE_VIEW);
+        auto liveView = std::make_shared<NotificationLiveViewContent>();
+        if (liveView == nullptr) {
+            return nullptr;
+        }
+        std::shared_ptr<NotificationActionButton> button =
+            NotificationActionButton::Create(nullptr, "reply", wantAgent);
+        if (button == nullptr || !liveView->AddReplyButton(button)) {
+            return nullptr;
+        }
+        request->SetContent(std::make_shared<NotificationContent>(liveView));
+
+        auto record = std::make_shared<NotificationRecord>();
+        if (record == nullptr) {
+            return nullptr;
+        }
+        record->request = request;
+        sptr<Notification> notification = new (std::nothrow) Notification(request);
+        if (notification == nullptr) {
+            return nullptr;
+        }
+        notification->SetKey(hashcode);
+        record->notification = notification;
+        sptr<NotificationBundleOption> bundleOption =
+            new (std::nothrow) NotificationBundleOption("com.example.app", 20020123);
+        if (bundleOption == nullptr) {
+            return nullptr;
+        }
+        record->bundleOption = bundleOption;
+        return record;
     }
 
     /** @brief A want resolver that is never expected to run in these synchronous-failure cases. */
@@ -352,6 +426,158 @@ HWTEST_F(AdvancedNotificationUserReplyTest, TriggerUserReply_NativeCallerRecordM
         ERR_ANS_INNER_NOTIFICATION_NOT_EXISTS);
     EXPECT_EQ(callback->GetOperationResult(), -1);
     EXPECT_EQ(service_->GetFromNotificationList("no-such-record"), nullptr);
+}
+
+/**
+ * @tc.name: TriggerUserReply_1600010EmptyWantsClearsReplyWant
+ * @tc.desc: When GetWantsFromProxy succeeds with an empty list, the reply want is explicitly
+ *           cleared and the request fails as an invalid reply target (1600010) without invoking
+ *           the result callback.
+ * @tc.type: FUNC
+ * @tc.require: issue
+ */
+HWTEST_F(AdvancedNotificationUserReplyTest, TriggerUserReply_1600010EmptyWantsClearsReplyWant,
+    Function | SmallTest | Level1)
+{
+    ASSERT_NE(service_, nullptr);
+    const std::string hashcode = "hash-empty-wants";
+    sptr<NotificationOperationInfo> info = MakeInfo(hashcode);
+    ASSERT_NE(info, nullptr);
+    info->SetBtnIndex(0);
+
+    auto wantAgent = std::make_shared<AbilityRuntime::WantAgent::WantAgent>();
+    ASSERT_NE(wantAgent, nullptr);
+    auto record = MakeReplyRecord(hashcode, wantAgent);
+    ASSERT_NE(record, nullptr);
+    service_->notificationList_.push_back(record);
+
+    MockGetTokenTypeFlag(ATokenTypeEnum::TOKEN_NATIVE);
+    MockIsVerfyPermisson(true);
+    sptr<MockOperationCallback> callback = new (std::nothrow) MockOperationCallback();
+    ASSERT_NE(callback, nullptr);
+    MockOperationCallback::ResetOperationResult();
+
+    EXPECT_EQ(service_->TriggerUserReply(USER_REPLY_OPERATION_NAME, info, callback),
+        ERR_ANS_INNER_DISTRIBUTED_OPERATION_FAILED);
+    EXPECT_EQ(g_getWantsFromProxyCallCount, 1);
+    EXPECT_EQ(callback->GetOperationResult(), -1);
+
+    service_->notificationList_.clear();
+}
+
+/**
+ * @tc.name: TriggerUserReply_1600010GetWantsFromProxyFailed
+ * @tc.desc: A failure from GetWantsFromProxy is mapped to an invalid reply target (1600010) and
+ *           the result callback is not invoked.
+ * @tc.type: FUNC
+ * @tc.require: issue
+ */
+HWTEST_F(AdvancedNotificationUserReplyTest, TriggerUserReply_1600010GetWantsFromProxyFailed,
+    Function | SmallTest | Level1)
+{
+    ASSERT_NE(service_, nullptr);
+    const std::string hashcode = "hash-wants-error";
+    sptr<NotificationOperationInfo> info = MakeInfo(hashcode);
+    ASSERT_NE(info, nullptr);
+    info->SetBtnIndex(0);
+
+    auto wantAgent = std::make_shared<AbilityRuntime::WantAgent::WantAgent>();
+    ASSERT_NE(wantAgent, nullptr);
+    auto record = MakeReplyRecord(hashcode, wantAgent);
+    ASSERT_NE(record, nullptr);
+    service_->notificationList_.push_back(record);
+
+    MockGetTokenTypeFlag(ATokenTypeEnum::TOKEN_NATIVE);
+    MockIsVerfyPermisson(true);
+    sptr<MockOperationCallback> callback = new (std::nothrow) MockOperationCallback();
+    ASSERT_NE(callback, nullptr);
+    MockOperationCallback::ResetOperationResult();
+    g_getWantsFromProxyResult = ERR_ANS_INNER_DISTRIBUTED_OPERATION_FAILED;
+
+    EXPECT_EQ(service_->TriggerUserReply(USER_REPLY_OPERATION_NAME, info, callback),
+        ERR_ANS_INNER_DISTRIBUTED_OPERATION_FAILED);
+    EXPECT_EQ(g_getWantsFromProxyCallCount, 1);
+    EXPECT_EQ(callback->GetOperationResult(), -1);
+
+    service_->notificationList_.clear();
+}
+
+/**
+ * @tc.name: TriggerUserReply_1600010NullWantAgent
+ * @tc.desc: A reply button without a WantAgent fails as an invalid reply target (1600010) without
+ *           querying the ability manager and without invoking the result callback.
+ * @tc.type: FUNC
+ * @tc.require: issue
+ */
+HWTEST_F(AdvancedNotificationUserReplyTest, TriggerUserReply_1600010NullWantAgent,
+    Function | SmallTest | Level1)
+{
+    ASSERT_NE(service_, nullptr);
+    const std::string hashcode = "hash-null-want-agent";
+    sptr<NotificationOperationInfo> info = MakeInfo(hashcode);
+    ASSERT_NE(info, nullptr);
+    info->SetBtnIndex(0);
+
+    auto record = MakeReplyRecord(hashcode, nullptr);
+    ASSERT_NE(record, nullptr);
+    service_->notificationList_.push_back(record);
+
+    MockGetTokenTypeFlag(ATokenTypeEnum::TOKEN_NATIVE);
+    MockIsVerfyPermisson(true);
+    sptr<MockOperationCallback> callback = new (std::nothrow) MockOperationCallback();
+    ASSERT_NE(callback, nullptr);
+    MockOperationCallback::ResetOperationResult();
+
+    EXPECT_EQ(service_->TriggerUserReply(USER_REPLY_OPERATION_NAME, info, callback),
+        ERR_ANS_INNER_DISTRIBUTED_OPERATION_FAILED);
+    EXPECT_EQ(g_getWantsFromProxyCallCount, 0);
+    EXPECT_EQ(callback->GetOperationResult(), -1);
+
+    service_->notificationList_.clear();
+}
+
+/**
+ * @tc.name: TriggerUserReply_FirstWantSelected_1600001
+ * @tc.desc: When GetWantsFromProxy returns multiple wants, the first one is used as the reply
+ *           target. With no runner available the accepted reply then fails to schedule (1600001).
+ * @tc.type: FUNC
+ * @tc.require: issue
+ */
+HWTEST_F(AdvancedNotificationUserReplyTest, TriggerUserReply_FirstWantSelected_1600001,
+    Function | SmallTest | Level1)
+{
+    ASSERT_NE(service_, nullptr);
+    const std::string hashcode = "hash-multi-wants";
+    sptr<NotificationOperationInfo> info = MakeInfo(hashcode);
+    ASSERT_NE(info, nullptr);
+    info->SetBtnIndex(0);
+
+    auto wantAgent = std::make_shared<AbilityRuntime::WantAgent::WantAgent>();
+    ASSERT_NE(wantAgent, nullptr);
+    auto record = MakeReplyRecord(hashcode, wantAgent);
+    ASSERT_NE(record, nullptr);
+    service_->notificationList_.push_back(record);
+
+    auto firstWant = std::make_shared<AAFwk::Want>();
+    ASSERT_NE(firstWant, nullptr);
+    firstWant->SetElementName("", "com.example.app", "EntryAbility", "entry");
+    auto secondWant = std::make_shared<AAFwk::Want>();
+    ASSERT_NE(secondWant, nullptr);
+    secondWant->SetElementName("", "com.other.app", "OtherAbility", "entry");
+    g_getWantsFromProxyWants = {firstWant, secondWant};
+
+    MockGetTokenTypeFlag(ATokenTypeEnum::TOKEN_NATIVE);
+    MockIsVerfyPermisson(true);
+    sptr<MockOperationCallback> callback = new (std::nothrow) MockOperationCallback();
+    ASSERT_NE(callback, nullptr);
+    MockOperationCallback::ResetOperationResult();
+
+    EXPECT_EQ(service_->TriggerUserReply(USER_REPLY_OPERATION_NAME, info, callback),
+        ERR_ANS_INNER_REPLY_SCHEDULE_FAILED);
+    EXPECT_EQ(g_getWantsFromProxyCallCount, 1);
+    EXPECT_EQ(callback->GetOperationResult(), -1);
+
+    service_->notificationList_.clear();
 }
 } // namespace Notification
 } // namespace OHOS
