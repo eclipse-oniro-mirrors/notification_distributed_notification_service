@@ -148,12 +148,22 @@ ErrCode AdvancedNotificationService::TriggerUserReply(const std::string& operati
     };
     // Resolving the want is a synchronous ability manager call on the IPC thread, never on the
     // record queue, so a slow ability manager cannot stall it; only the button's ref-counted
-    // want agent leaves the queue. GetWantFromProxy reads the want stored in the PendingWant
+    // want agent leaves the queue. GetWantsFromProxy reads the wants stored in the PendingWant
     // record itself and keeps working after an application upgrade removed the AMS-side record.
+    // A want agent may carry multiple wants; use the first one as specified.
     auto wantResolver = [](const std::shared_ptr<AbilityRuntime::WantAgent::WantAgent>& wantAgent,
         std::shared_ptr<AAFwk::Want>& want) -> ErrCode {
-        if (wantAgent != nullptr) {
-            want = AbilityRuntime::WantAgent::WantAgentHelper::GetWantFromProxy(wantAgent);
+        if (wantAgent == nullptr) {
+            return ERR_OK;
+        }
+        std::vector<std::shared_ptr<AAFwk::Want>> wants;
+        ErrCode result = AbilityRuntime::WantAgent::WantAgentHelper::GetWantsFromProxy(wantAgent, wants);
+        if (result != ERR_OK) {
+            ANS_LOGE("GetWantsFromProxy failed %{public}d", result);
+            return ERR_ANS_INNER_DISTRIBUTED_OPERATION_FAILED;
+        }
+        if (!wants.empty()) {
+            want = wants.front();
         }
         return ERR_OK;
     };
