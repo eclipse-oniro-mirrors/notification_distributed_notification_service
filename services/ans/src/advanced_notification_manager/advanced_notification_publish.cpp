@@ -227,9 +227,7 @@ ErrCode AdvancedNotificationService::Publish(const std::string &label, const spt
 
     SetChainIdToExtraInfo(request, traceId);
     if (request->GetDistributedCollaborate()) {
-        ErrCode collaborateResult = CollaboratePublish(request);
-        ReportSystemLiveViewPublish(request, collaborateResult);
-        return collaborateResult;
+        return CollaboratePublish(request);
     }
 
     if (IsAtomicServiceCreateOrUpdateByUninstall(request)) {
@@ -454,7 +452,7 @@ void AdvancedNotificationService::ReportSystemLiveViewPublish(
 
     HaMetaMessage message = HaMetaMessage(EventSceneId::SCENE_1, EventBranchId::BRANCH_33)
         .SlotType(static_cast<int32_t>(request->GetSlotType()))
-        .Message("sysLiveView published, cuid:" + std::to_string(IPCSkeleton::GetCallingUid()) +
+        .Message("sysLiveView published, cuid:" + std::to_string(IPCSkeleton::GetCallingAppUid()) +
             ", ct:" + std::to_string(static_cast<int32_t>(request->GetNotificationType())) +
             ", id:" + std::to_string(request->GetNotificationId()) +
             ", crUid:" + std::to_string(request->GetCreatorUid()) +
