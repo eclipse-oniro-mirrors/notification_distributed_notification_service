@@ -3839,8 +3839,9 @@ HWTEST_F(NotificationRequestTest, UpdateByOwnerAllowedJson_0100, Level1)
 namespace {
 std::shared_ptr<AbilityRuntime::WantAgent::WantAgent> MakeWantAgentForRequest()
 {
-    AbilityRuntime::WantAgent::WantAgentInfo paramsInfo;
-    return AbilityRuntime::WantAgent::WantAgentHelper::GetWantAgent(paramsInfo);
+    // Constructed directly: WantAgentHelper::GetWantAgent goes through the want agent service,
+    // which rejects the unit test process, and the cases only compare the shared_ptr identity.
+    return std::make_shared<AbilityRuntime::WantAgent::WantAgent>();
 }
 
 bool HasNonSystemAppFlag(const NotificationRequest &request)
