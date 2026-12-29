@@ -31,6 +31,7 @@
 #include "pixel_map.h"
 #undef private
 #undef protected
+#include "ans_const_define.h"
 #include "want_agent_helper.h"
 #include "bool_wrapper.h"
 #include "string_wrapper.h"
@@ -3833,6 +3834,224 @@ HWTEST_F(NotificationRequestTest, UpdateByOwnerAllowedJson_0100, Level1)
     ASSERT_NE(malformed, nullptr);
     EXPECT_FALSE(malformed->IsUpdateByOwnerAllowed());
     delete malformed;
+}
+
+namespace {
+std::shared_ptr<AbilityRuntime::WantAgent::WantAgent> MakeWantAgentForRequest()
+{
+    AbilityRuntime::WantAgent::WantAgentInfo paramsInfo;
+    return AbilityRuntime::WantAgent::WantAgentHelper::GetWantAgent(paramsInfo);
+}
+
+bool HasNonSystemAppFlag(const NotificationRequest &request)
+{
+    if (request.GetExtendInfo() == nullptr) {
+        return false;
+    }
+    auto boolean = AAFwk::IBoolean::Query(
+        request.GetExtendInfo()->GetParam(EXTENDINFO_PUBLISH_BY_NON_SYSTEM_APP));
+    return boolean != nullptr && AAFwk::Boolean::Unbox(boolean);
+}
+
+sptr<NotificationRequest> MakeNonSystemAppLiveViewRequest(int32_t notificationId,
+    NotificationLiveViewContent::LiveViewStatus status)
+{
+    // A live view published by a third-party app: the service stamps the flag into extendInfo.
+    auto request = MakeLiveViewRequest(notificationId, status);
+    if (request == nullptr) {
+        return nullptr;
+    }
+    request->SetWantAgent(MakeWantAgentForRequest());
+    auto extendInfo = std::make_shared<AAFwk::WantParams>();
+    extendInfo->SetParam(EXTENDINFO_PUBLISH_BY_NON_SYSTEM_APP, AAFwk::Boolean::Box(true));
+    request->SetExtendInfo(extendInfo);
+    return request;
+}
+}  // namespace
+
+/**
+ * @tc.name: FillMissingParameters_InheritNonSystemAppFlagIncremental_0100
+ * @tc.desc: An incremental update without want agent inherits the stored want agent together with
+ *           the non-system app flag, even when the update carries no extendInfo.
+ * @tc.type: FUNC
+ * @tc.require: issue
+ */
+HWTEST_F(NotificationRequestTest, FillMissingParameters_InheritNonSystemAppFlagIncremental_0100, Level1)
+{
+    auto oldRequest = MakeNonSystemAppLiveViewRequest(10,
+        NotificationLiveViewContent::LiveViewStatus::LIVE_VIEW_CREATE);
+    ASSERT_NE(oldRequest, nullptr);
+    auto oldWantAgent = oldRequest->GetWantAgent();
+    ASSERT_NE(oldWantAgent, nullptr);
+    auto oldExtendInfo = oldRequest->GetExtendInfo();
+
+    NotificationRequest newRequest(10);
+    newRequest.SetSlotType(NotificationConstant::SlotType::LIVE_VIEW);
+    auto newLiveView = std::make_shared<NotificationLiveViewContent>();
+    newLiveView->SetLiveViewStatus(NotificationLiveViewContent::LiveViewStatus::LIVE_VIEW_INCREMENTAL_UPDATE);
+    newRequest.SetContent(std::make_shared<NotificationContent>(newLiveView));
+    ASSERT_EQ(newRequest.GetExtendInfo(), nullptr);
+
+    newRequest.FillMissingParameters(oldRequest);
+
+    EXPECT_EQ(newRequest.GetWantAgent(), oldWantAgent);
+    ASSERT_NE(newRequest.GetExtendInfo(), nullptr);
+    EXPECT_NE(newRequest.GetExtendInfo(), oldExtendInfo);
+    EXPECT_TRUE(HasNonSystemAppFlag(newRequest));
+    // The stored request is only read.
+    EXPECT_TRUE(HasNonSystemAppFlag(*oldRequest));
+}
+
+/**
+ * @tc.name: FillMissingParameters_InheritNonSystemAppFlagFullUpdate_0100
+ * @tc.desc: A full update without want agent inherits the flag the same way and keeps the params
+ *           of its own extendInfo.
+ * @tc.type: FUNC
+ * @tc.require: issue
+ */
+HWTEST_F(NotificationRequestTest, FillMissingParameters_InheritNonSystemAppFlagFullUpdate_0100, Level1)
+{
+    auto oldRequest = MakeNonSystemAppLiveViewRequest(10,
+        NotificationLiveViewContent::LiveViewStatus::LIVE_VIEW_CREATE);
+    ASSERT_NE(oldRequest, nullptr);
+    ASSERT_NE(oldRequest->GetWantAgent(), nullptr);
+
+    NotificationRequest newRequest(10);
+    newRequest.SetSlotType(NotificationConstant::SlotType::LIVE_VIEW);
+    auto newLiveView = std::make_shared<NotificationLiveViewContent>();
+    newLiveView->SetLiveViewStatus(NotificationLiveViewContent::LiveViewStatus::LIVE_VIEW_FULL_UPDATE);
+    newRequest.SetContent(std::make_shared<NotificationContent>(newLiveView));
+    auto newExtendInfo = std::make_shared<AAFwk::WantParams>();
+    newExtendInfo->SetParam(EXTENDINFO_PUBLISH_BY_SA, AAFwk::String::Box("0"));
+    newRequest.SetExtendInfo(newExtendInfo);
+
+    newRequest.FillMissingParameters(oldRequest);
+
+    EXPECT_EQ(newRequest.GetWantAgent(), oldRequest->GetWantAgent());
+    EXPECT_EQ(newRequest.GetExtendInfo(), newExtendInfo);
+    EXPECT_EQ(newExtendInfo->GetStringParam(EXTENDINFO_PUBLISH_BY_SA), "0");
+    EXPECT_TRUE(HasNonSystemAppFlag(newRequest));
+}
+
+/**
+ * @tc.name: FillMissingParameters_OwnWantAgentKeepsFlagState_0100
+ * @tc.desc: An update that carries its own want agent keeps the flag state of its publisher.
+ * @tc.type: FUNC
+ * @tc.require: issue
+ */
+HWTEST_F(NotificationRequestTest, FillMissingParameters_OwnWantAgentKeepsFlagState_0100, Level1)
+{
+    auto oldRequest = MakeNonSystemAppLiveViewRequest(10,
+        NotificationLiveViewContent::LiveViewStatus::LIVE_VIEW_CREATE);
+    ASSERT_NE(oldRequest, nullptr);
+    ASSERT_NE(oldRequest->GetWantAgent(), nullptr);
+
+    NotificationRequest newRequest(10);
+    newRequest.SetSlotType(NotificationConstant::SlotType::LIVE_VIEW);
+    auto newLiveView = std::make_shared<NotificationLiveViewContent>();
+    newLiveView->SetLiveViewStatus(NotificationLiveViewContent::LiveViewStatus::LIVE_VIEW_INCREMENTAL_UPDATE);
+    newRequest.SetContent(std::make_shared<NotificationContent>(newLiveView));
+    auto newWantAgent = MakeWantAgentForRequest();
+    ASSERT_NE(newWantAgent, nullptr);
+    newRequest.SetWantAgent(newWantAgent);
+
+    newRequest.FillMissingParameters(oldRequest);
+
+    EXPECT_EQ(newRequest.GetWantAgent(), newWantAgent);
+    EXPECT_FALSE(HasNonSystemAppFlag(newRequest));
+}
+
+/**
+ * @tc.name: FillMissingParameters_DropStaleNonSystemAppFlag_0100
+ * @tc.desc: When the inherited want agent was not published by a non-system app, the flag stamped on
+ *           the update is dropped so that the flag keeps describing the inherited want agent.
+ * @tc.type: FUNC
+ * @tc.require: issue
+ */
+HWTEST_F(NotificationRequestTest, FillMissingParameters_DropStaleNonSystemAppFlag_0100, Level1)
+{
+    // The stored live view was published by a system app: no flag.
+    auto oldRequest = MakeLiveViewRequest(10, NotificationLiveViewContent::LiveViewStatus::LIVE_VIEW_CREATE);
+    ASSERT_NE(oldRequest, nullptr);
+    oldRequest->SetWantAgent(MakeWantAgentForRequest());
+    ASSERT_NE(oldRequest->GetWantAgent(), nullptr);
+    auto oldExtendInfo = std::make_shared<AAFwk::WantParams>();
+    oldExtendInfo->SetParam(EXTENDINFO_PUBLISH_BY_SA, AAFwk::String::Box("0"));
+    oldRequest->SetExtendInfo(oldExtendInfo);
+
+    NotificationRequest newRequest(10);
+    newRequest.SetSlotType(NotificationConstant::SlotType::LIVE_VIEW);
+    auto newLiveView = std::make_shared<NotificationLiveViewContent>();
+    newLiveView->SetLiveViewStatus(NotificationLiveViewContent::LiveViewStatus::LIVE_VIEW_INCREMENTAL_UPDATE);
+    newRequest.SetContent(std::make_shared<NotificationContent>(newLiveView));
+    auto newExtendInfo = std::make_shared<AAFwk::WantParams>();
+    newExtendInfo->SetParam(EXTENDINFO_PUBLISH_BY_NON_SYSTEM_APP, AAFwk::Boolean::Box(true));
+    newExtendInfo->SetParam(EXTENDINFO_PUBLISH_BY_SA, AAFwk::String::Box("0"));
+    newRequest.SetExtendInfo(newExtendInfo);
+
+    newRequest.FillMissingParameters(oldRequest);
+
+    EXPECT_EQ(newRequest.GetWantAgent(), oldRequest->GetWantAgent());
+    EXPECT_EQ(newRequest.GetExtendInfo(), newExtendInfo);
+    EXPECT_FALSE(newExtendInfo->HasParam(EXTENDINFO_PUBLISH_BY_NON_SYSTEM_APP));
+    EXPECT_EQ(newExtendInfo->GetStringParam(EXTENDINFO_PUBLISH_BY_SA), "0");
+}
+
+/**
+ * @tc.name: FillMissingParameters_DropStaleNonSystemAppFlagNoOldExtendInfo_0100
+ * @tc.desc: The flag of the update is dropped as well when the stored request has no extendInfo.
+ * @tc.type: FUNC
+ * @tc.require: issue
+ */
+HWTEST_F(NotificationRequestTest, FillMissingParameters_DropStaleNonSystemAppFlagNoOldExtendInfo_0100, Level1)
+{
+    auto oldRequest = MakeLiveViewRequest(10, NotificationLiveViewContent::LiveViewStatus::LIVE_VIEW_CREATE);
+    ASSERT_NE(oldRequest, nullptr);
+    oldRequest->SetWantAgent(MakeWantAgentForRequest());
+    ASSERT_NE(oldRequest->GetWantAgent(), nullptr);
+    ASSERT_EQ(oldRequest->GetExtendInfo(), nullptr);
+
+    NotificationRequest newRequest(10);
+    newRequest.SetSlotType(NotificationConstant::SlotType::LIVE_VIEW);
+    auto newLiveView = std::make_shared<NotificationLiveViewContent>();
+    newLiveView->SetLiveViewStatus(NotificationLiveViewContent::LiveViewStatus::LIVE_VIEW_INCREMENTAL_UPDATE);
+    newRequest.SetContent(std::make_shared<NotificationContent>(newLiveView));
+    auto newExtendInfo = std::make_shared<AAFwk::WantParams>();
+    newExtendInfo->SetParam(EXTENDINFO_PUBLISH_BY_NON_SYSTEM_APP, AAFwk::Boolean::Box(true));
+    newRequest.SetExtendInfo(newExtendInfo);
+
+    newRequest.FillMissingParameters(oldRequest);
+
+    EXPECT_EQ(newRequest.GetWantAgent(), oldRequest->GetWantAgent());
+    EXPECT_EQ(newRequest.GetExtendInfo(), newExtendInfo);
+    EXPECT_FALSE(newExtendInfo->HasParam(EXTENDINFO_PUBLISH_BY_NON_SYSTEM_APP));
+}
+
+/**
+ * @tc.name: FillMissingParameters_NoWantAgentKeepsOwnFlag_0100
+ * @tc.desc: Without any want agent to inherit the update keeps its own flag untouched.
+ * @tc.type: FUNC
+ * @tc.require: issue
+ */
+HWTEST_F(NotificationRequestTest, FillMissingParameters_NoWantAgentKeepsOwnFlag_0100, Level1)
+{
+    auto oldRequest = MakeLiveViewRequest(10, NotificationLiveViewContent::LiveViewStatus::LIVE_VIEW_CREATE);
+    ASSERT_NE(oldRequest, nullptr);
+
+    NotificationRequest newRequest(10);
+    newRequest.SetSlotType(NotificationConstant::SlotType::LIVE_VIEW);
+    auto newLiveView = std::make_shared<NotificationLiveViewContent>();
+    newLiveView->SetLiveViewStatus(NotificationLiveViewContent::LiveViewStatus::LIVE_VIEW_INCREMENTAL_UPDATE);
+    newRequest.SetContent(std::make_shared<NotificationContent>(newLiveView));
+    auto newExtendInfo = std::make_shared<AAFwk::WantParams>();
+    newExtendInfo->SetParam(EXTENDINFO_PUBLISH_BY_NON_SYSTEM_APP, AAFwk::Boolean::Box(true));
+    newRequest.SetExtendInfo(newExtendInfo);
+
+    newRequest.FillMissingParameters(oldRequest);
+
+    EXPECT_EQ(newRequest.GetWantAgent(), nullptr);
+    EXPECT_EQ(newRequest.GetExtendInfo(), newExtendInfo);
+    EXPECT_TRUE(HasNonSystemAppFlag(newRequest));
 }
 } // namespace Notification
 } // namespace OHOS

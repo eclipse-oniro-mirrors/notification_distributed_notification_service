@@ -3381,6 +3381,31 @@ void DropUntrustedEventControl(const std::shared_ptr<AAFwk::WantParams> &extraIn
         extraInfo->Remove(EVENT_CONTROL_KEY);
     }
 }
+
+void InheritPublishByNonSystemAppFlag(NotificationRequest &target, const sptr<NotificationRequest> &oldRequest)
+{
+    // The flag describes who supplied the want agent attached to the record. When an update inherits
+    // the want agent of the stored request (for example a system app updating a live view published
+    // by a third-party app, which usually carries no want agent), the flag is inherited as well,
+    // otherwise the distributed jump would start the inherited third-party want with the
+    // service identity again.
+    auto oldExtendInfo = oldRequest->GetExtendInfo();
+    std::shared_ptr<AAFwk::WantParams> extendInfo = target.GetExtendInfo();
+    if (oldExtendInfo == nullptr || !oldExtendInfo->HasParam(EXTENDINFO_PUBLISH_BY_NON_SYSTEM_APP)) {
+        // The inherited want agent was not published by a non-system app: the flag of the update no
+        // longer describes it and is dropped.
+        if (extendInfo != nullptr) {
+            extendInfo->Remove(EXTENDINFO_PUBLISH_BY_NON_SYSTEM_APP);
+        }
+        return;
+    }
+    if (!extendInfo) {
+        extendInfo = std::make_shared<AAFwk::WantParams>();
+    }
+    extendInfo->SetParam(EXTENDINFO_PUBLISH_BY_NON_SYSTEM_APP,
+        oldExtendInfo->GetParam(EXTENDINFO_PUBLISH_BY_NON_SYSTEM_APP));
+    target.SetExtendInfo(extendInfo);
+}
 }  // namespace
 
 void NotificationRequest::FillMissingParameters(const sptr<NotificationRequest> &oldRequest)
@@ -3409,6 +3434,11 @@ void NotificationRequest::FillMissingParameters(const sptr<NotificationRequest> 
     }
     if (wantAgent_ == nullptr) {
         wantAgent_ = oldRequest->wantAgent_;
+        // The flag follows the inherited want agent, so the distributed jump keeps treating the
+        // want agent as the one published by the third-party app.
+        if (wantAgent_ != nullptr) {
+            InheritPublishByNonSystemAppFlag(*this, oldRequest);
+        }
     }
 
     if (notificationContent_ == nullptr) {
