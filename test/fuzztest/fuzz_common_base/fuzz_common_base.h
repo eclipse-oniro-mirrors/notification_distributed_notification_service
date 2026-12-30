@@ -23,6 +23,7 @@
 #include <unistd.h>
 #include "securec.h"
 #include <fuzzer/FuzzedDataProvider.h>
+#include "fuzz_env.h"
 
 extern "C" {
 void NativeTokenGet(const std::vector<std::string> &permissions);

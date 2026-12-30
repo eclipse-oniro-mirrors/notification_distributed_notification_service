@@ -19,13 +19,18 @@ config("public_config") {
 
 static_library("fuzz_common_base") {
   public_configs = [ ":public_config" ]
-  sources = [ "fuzz_common_base.cpp" ]
+  sources = [
+    "fuzz_common_base.cpp",
+    "fuzz_env.cpp",
+  ]
   cflags = [
     "-g",
     "-O0",
     "-Wno-unused-variable",
     "-fno-omit-frame-pointer",
   ]
+
+  deps = [ "${frameworks_module_ans_path}:ans_innerkits" ]
 
   external_deps = [
     "access_token:libaccesstoken_sdk",

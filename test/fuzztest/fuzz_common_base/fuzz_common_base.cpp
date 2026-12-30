@@ -13,125 +13,32 @@
  * limitations under the License.
  */
 
-#include "accesstoken_kit.h"
-#include "access_token.h"
-#include "access_token_error.h"
-#include "nativetoken_kit.h"
-#include "token_setproc.h"
 #include "fuzz_common_base.h"
+#include "fuzz_env.h"
 #include <iostream>
 #include <fstream>
 
 extern "C" {
-using namespace OHOS::Security::AccessToken;
+using OHOS::Notification::FuzzTest::FuzzEnv;
+using OHOS::Notification::FuzzTest::FuzzTokenType;
 
 void MockRandomToken(FuzzedDataProvider *fdp, const std::vector<std::string> &permissions)
 {
-    int caseNum = fdp->ConsumeIntegralInRange(0, 3);
-    switch (caseNum) {
-        case 0:
-            NativeTokenGet(permissions);
-            break;
-        case 1:
-            SystemHapTokenGet(permissions);
-            break;
-        case 2:
-        default:
-            NormalHapTokenGet();
-    }
+    FuzzEnv::GetInstance().SetupToken(fdp, permissions);
 }
 
 void NativeTokenGet(const std::vector<std::string> &permissions)
 {
-    uint64_t tokenId;
-    size_t size = permissions.size();
-    const char **perms = new const char *[size];
-    for (size_t i = 0; i < permissions.size(); i++) {
-        perms[i] = permissions[i].c_str();
-    }
-    
-    NativeTokenInfoParams infoInstance = {
-        .dcapsNum = 0,
-        .permsNum = size,
-        .aclsNum = 0,
-        .dcaps = nullptr,
-        .perms = perms,
-        .acls = nullptr,
-        .aplStr = "system_core",
-    };
-
-    infoInstance.processName = "AnsFuzzTest";
-    tokenId = GetAccessTokenId(&infoInstance);
-    SetSelfTokenID(tokenId);
-    AccessTokenKit::ReloadNativeTokenInfo();
-    delete []perms;
+    FuzzEnv::GetInstance().SetupTokenWithPermissions(FuzzTokenType::NATIVE, permissions);
 }
 
 void SystemHapTokenGet(const std::vector<std::string> &permissions)
 {
-    HapPolicyParams hapPolicyPrams = {
-        .apl = APL_SYSTEM_CORE,
-        .domain = "test.fuzz.ans",
-        .permList = {},
-        .permStateList = {}
-    };
-    
-    for (auto permission : permissions) {
-        PermissionStateFull permStateFull = {
-            .permissionName = permission,
-            .isGeneral = false,
-            .resDeviceID = {"device 1", "device 2"},
-            .grantStatus = {PermissionState::PERMISSION_GRANTED, PermissionState::PERMISSION_GRANTED},
-            .grantFlags = {1, 2}
-        };
-        PermissionDef permDef = {
-            .permissionName = permission,
-            .bundleName = "test.fuzz.ans",
-            .grantMode = 1,
-            .availableLevel = APL_SYSTEM_CORE,
-            .label = "label3",
-            .labelId = 1,
-            .description = "break the door",
-            .descriptionId = 1,
-        };
-        hapPolicyPrams.permList.emplace_back(permDef);
-        hapPolicyPrams.permStateList.emplace_back(permStateFull);
-    }
-
-    HapInfoParams hapInfoParams = {
-        .userID = 100,
-        .bundleName = "test.fuzz.ans",
-        .instIndex = 0,
-        .appIDDesc = "test.fuzz.ans",
-        .apiVersion = 12,
-        .isSystemApp = true
-    };
-
-    AccessTokenIDEx tokenIdEx = {0};
-    tokenIdEx = AccessTokenKit::AllocHapToken(hapInfoParams, hapPolicyPrams);
-    SetSelfTokenID(tokenIdEx.tokenIDEx);
+    FuzzEnv::GetInstance().SetupTokenWithPermissions(FuzzTokenType::SYSTEM_HAP, permissions);
 }
 
 void NormalHapTokenGet()
 {
-    HapPolicyParams hapPolicyPrams = {
-        .apl = APL_NORMAL,
-        .domain = "test.fuzz.ans",
-        .permList = {},
-        .permStateList = {}
-    };
-
-    HapInfoParams hapInfoParams = {
-        .userID = 100,
-        .bundleName = "test.fuzz.ans",
-        .instIndex = 0,
-        .appIDDesc = "test.fuzz.ans",
-        .apiVersion = 12,
-        .isSystemApp = false
-    };
-
-    AccessTokenIDEx tokenIdEx = {0};
-    tokenIdEx = AccessTokenKit::AllocHapToken(hapInfoParams, hapPolicyPrams);
-    SetSelfTokenID(tokenIdEx.tokenIDEx);
+    FuzzEnv::GetInstance().SetupTokenWithPermissions(FuzzTokenType::NORMAL_HAP, {});
 }
 }
