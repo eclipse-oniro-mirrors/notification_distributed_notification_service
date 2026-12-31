@@ -50,7 +50,7 @@ int32_t UnlockScreenCallback::OnRemoteRequest(uint32_t code, MessageParcel &data
         ANS_LOGE("Remote descriptor not the same as local descriptor.");
         return ScreenLock::E_SCREENLOCK_TRANSACT_ERROR;
     }
-    if (IPCSkeleton::GetCallingUid() != FOUNDATION_UID) {
+    if (IPCSkeleton::GetCallingAppUid() != FOUNDATION_UID) {
         ANS_LOGE("Callback caller is not the screenlock service.");
         return ScreenLock::E_SCREENLOCK_TRANSACT_ERROR;
     }

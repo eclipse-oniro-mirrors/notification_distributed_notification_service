@@ -708,7 +708,7 @@ HWTEST_F(AppOperationRunnerBranchTest, ResultProxy_TargetCaller_Accepted_001, Fu
     int32_t got = -1;
     int32_t calls = 0;
     // Off a binder thread the caller is whatever the IPC skeleton reports; that drives the branch.
-    int32_t callingUid = IPCSkeleton::GetCallingUid();
+    int32_t callingUid = IPCSkeleton::GetCallingAppUid();
     sptr<AppOperationResultStub> proxy = new AppOperationResultStub(callingUid, [&got, &calls](int32_t c) {
         got = c;
         calls++;
@@ -734,7 +734,7 @@ HWTEST_F(AppOperationRunnerBranchTest, ResultProxy_TargetCaller_Accepted_001, Fu
  */
 HWTEST_F(AppOperationRunnerBranchTest, ResultProxy_NoListener_Accepted_001, Function | SmallTest | Level1)
 {
-    sptr<AppOperationResultStub> proxy = new AppOperationResultStub(IPCSkeleton::GetCallingUid(), nullptr);
+    sptr<AppOperationResultStub> proxy = new AppOperationResultStub(IPCSkeleton::GetCallingAppUid(), nullptr);
     MessageParcel data;
     data.WriteInt32(3);
     MessageParcel reply;
@@ -756,7 +756,7 @@ HWTEST_F(AppOperationRunnerBranchTest, ResultProxy_Invalidate_Idempotent_001, Fu
 {
     int32_t calls = 0;
     sptr<AppOperationResultStub> proxy =
-        new AppOperationResultStub(IPCSkeleton::GetCallingUid(), [&calls](int32_t) { calls++; });
+        new AppOperationResultStub(IPCSkeleton::GetCallingAppUid(), [&calls](int32_t) { calls++; });
     proxy->Invalidate();
     proxy->Invalidate();
     MessageParcel data;

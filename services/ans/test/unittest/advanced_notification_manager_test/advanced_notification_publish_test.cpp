@@ -897,7 +897,7 @@ HWTEST_F(AdvancedNotificationPublishTest, ReportLiveViewSlotWithNonLiveViewConte
     request->SetCreatorBundleName("com.test.creator");
     request->SetOwnerUid(300);
     request->SetOwnerBundleName("com.test.owner");
-    std::string expectedDetail = "type unmatch, cuid:" + std::to_string(IPCSkeleton::GetCallingUid()) +
+    std::string expectedDetail = "type unmatch, cuid:" + std::to_string(IPCSkeleton::GetCallingAppUid()) +
         ", ct:" + std::to_string(static_cast<int32_t>(NotificationContent::Type::BASIC_TEXT)) +
         ", id:100, crUid:200, crBn:com.test.creator, owUid:300, owBn:com.test.owner";
     DrainReportCache();
@@ -968,7 +968,7 @@ HWTEST_F(AdvancedNotificationPublishTest, ReportSystemLiveViewPublish_Report_000
     request->SetCreatorBundleName("com.test.creator");
     request->SetOwnerUid(300);
     request->SetOwnerBundleName("com.test.owner");
-    std::string expectedDetail = "sysLiveView published, cuid:" + std::to_string(IPCSkeleton::GetCallingUid()) +
+    std::string expectedDetail = "sysLiveView published, cuid:" + std::to_string(IPCSkeleton::GetCallingAppUid()) +
         ", ct:" + std::to_string(static_cast<int32_t>(NotificationContent::Type::LOCAL_LIVE_VIEW)) +
         ", id:100, crUid:200, crBn:com.test.creator, owUid:300, owBn:com.test.owner";
     DrainReportCache();
