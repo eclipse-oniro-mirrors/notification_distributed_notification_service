@@ -158,7 +158,12 @@ int32_t PublishReminderSync(::ohos::reminderAgentManager::manager::ParamReminder
     int32_t reminderId = -1;
     int32_t ret = OHOS::Notification::ReminderHelper::PublishReminder(*reminder, reminderId);
     if (ret != ERR_OK) {
-        ::taihe::set_business_error(ret, ReminderAgentManagerNapi::Common::GetErrCodeMsg(ret));
+        // The internal code ERR_REMINDER_NOT_APPLY_CAPABILITY must not be exposed
+        // to applications; translate it to the public code 1700002 here while the
+        // message is still looked up with the internal code.
+        int32_t externalCode = (ret == ReminderAgentManagerNapi::Common::ERR_REMINDER_NOT_APPLY_CAPABILITY)
+            ? static_cast<int32_t>(ReminderAgentManagerNapi::Common::ERR_REMINDER_NUMBER_OVERLOAD) : ret;
+        ::taihe::set_business_error(externalCode, ReminderAgentManagerNapi::Common::GetErrCodeMsg(ret));
         HistogramBoolReport("BackgroundTasksKit.reminderAgentManager.publishReminder", false);
         return -1;
     }

@@ -86,8 +86,10 @@ ErrCode ReminderAgentService::PublishReminder(const ReminderRequest& reminder, i
     IN_PROCESS_CALL(NotificationHelper::AllowUseReminder(bundleName, isAllowUseReminder));
 #endif
     if (!isAllowUseReminder) {
-        ANSR_LOGW("The number of reminders exceeds the limit[0].");
-        return ERR_REMINDER_NUMBER_OVERLOAD;
+        ANSR_LOGW("Publish reminder failed: the app has not applied for the agent reminder development "
+            "capability or the signature is incorrect, the number of available reminders is 0, "
+            "bundleName: %{public}s.", bundleName.c_str());
+        return ERR_REMINDER_NOT_APPLY_CAPABILITY;
     }
     ErrCode ret = InitReminderRequest(tarReminder, bundleName, callingUid);
     if (ret != ERR_OK) {

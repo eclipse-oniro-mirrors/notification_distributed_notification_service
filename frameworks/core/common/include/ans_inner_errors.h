@@ -130,6 +130,15 @@ enum ReminderErrorCode : uint32_t {
     ERR_REMINDER_PARAM_ERROR,
 };
 
+// Internal reminder error code, which must never be exposed to applications directly.
+// It indicates that the caller has not applied for the agent reminder development
+// capability or its signature is incorrect, so the number of available reminders is 0.
+// The JS-NAPI and ArkTS-ANI framework layers must translate it back to
+// ERR_REMINDER_NUMBER_OVERLOAD (1700002) with a specific message.
+// Keep the value in sync with ERR_REMINDER_NOT_APPLY_CAPABILITY in
+// frameworks/reminder_ani/include/reminder_ani_common.h.
+constexpr int32_t ERR_REMINDER_NOT_APPLY_CAPABILITY = 230001;
+
 // Notification error msg
 extern std::string MANDATORY_PARAMETER_ARE_LEFT_UNSPECIFIED;
 extern std::string INCORRECT_PARAMETER_TYPES;
