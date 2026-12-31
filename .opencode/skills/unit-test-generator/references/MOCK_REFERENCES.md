@@ -85,7 +85,7 @@ public:
     static void JoinWorkThread();
     static void StopWorkThread();
     static pid_t GetCallingPid();
-    static pid_t GetCallingUid();
+    static pid_t GetCallingAppUid();
     static std::string GetLocalDeviceID();
     static Security::AccessToken::AccessTokenID GetCallingTokenID();
     static std::string GetCallingDeviceID();

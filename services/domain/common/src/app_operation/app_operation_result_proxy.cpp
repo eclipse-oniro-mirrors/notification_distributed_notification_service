@@ -48,7 +48,7 @@ int AppOperationResultStub::OnRemoteRequest(uint32_t code, MessageParcel& data, 
         reply.WriteInt32(REPLY_STALE);
         return ERR_NONE;
     }
-    int32_t callingUid = IPCSkeleton::GetCallingUid();
+    int32_t callingUid = IPCSkeleton::GetCallingAppUid();
     if (callingUid != expectedUid_) {
         ANS_LOGE("result proxy: caller uid %{public}d is not the target application", callingUid);
         reply.WriteInt32(REPLY_FORBIDDEN);

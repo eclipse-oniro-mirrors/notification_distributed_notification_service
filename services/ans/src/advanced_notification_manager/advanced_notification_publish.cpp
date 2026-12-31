@@ -463,7 +463,7 @@ void AdvancedNotificationService::ReportLiveViewSlotWithNonLiveViewContent(
     }
     HaMetaMessage message = HaMetaMessage(EventSceneId::SCENE_1, EventBranchId::BRANCH_5)
         .SlotType(static_cast<int32_t>(request->GetSlotType()))
-        .Message("type unmatch, cuid:" + std::to_string(IPCSkeleton::GetCallingUid()) +
+        .Message("type unmatch, cuid:" + std::to_string(IPCSkeleton::GetCallingAppUid()) +
             ", ct:" + std::to_string(static_cast<int32_t>(request->GetNotificationType())) +
             ", id:" + std::to_string(request->GetNotificationId()) +
             ", crUid:" + std::to_string(request->GetCreatorUid()) +

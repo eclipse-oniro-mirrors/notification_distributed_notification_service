@@ -819,7 +819,7 @@ AnsStatus AdvancedNotificationService::PublishNotificationBySa(const sptr<Notifi
         HaMetaMessage message = HaMetaMessage(EventSceneId::SCENE_4, EventBranchId::BRANCH_16)
             .SlotType(static_cast<int32_t>(request->GetSlotType()))
             .Message("SA inProgress, cuid:" +
-                std::to_string(IPCSkeleton::GetCallingUid()) +
+                std::to_string(IPCSkeleton::GetCallingAppUid()) +
                 ", ct:" + std::to_string(static_cast<int32_t>(request->GetNotificationType())) +
                 ", id:" + std::to_string(request->GetNotificationId()) +
                 ", crUid:" + std::to_string(request->GetCreatorUid()) +
